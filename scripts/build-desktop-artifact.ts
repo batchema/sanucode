@@ -15,6 +15,8 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { listMacSigningIdentities, type MacSigningIdentity } from "@t3tools/shared/macCodeSigning";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
@@ -183,6 +185,7 @@ interface BuildCliInput {
   readonly outputDir: Option.Option<string>;
   readonly skipBuild: Option.Option<boolean>;
   readonly keepStage: Option.Option<boolean>;
+  readonly sign: Option.Option<string>;
   readonly signed: Option.Option<boolean>;
   readonly verbose: Option.Option<boolean>;
   readonly mockUpdates: Option.Option<boolean>;
@@ -968,6 +971,7 @@ interface ResolvedBuildOptions {
   readonly outputDir: string;
   readonly skipBuild: boolean;
   readonly keepStage: boolean;
+  readonly localIdentity: string | undefined;
   readonly signed: boolean;
   readonly verbose: boolean;
   readonly mockUpdates: boolean;
@@ -1823,6 +1827,15 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   const skipBuild = resolveBooleanFlag(input.skipBuild, env.skipBuild);
   const keepStage = resolveBooleanFlag(input.keepStage, env.keepStage);
   const signed = resolveBooleanFlag(input.signed, env.signed);
+  const localBuild = platform === "mac" && target === "dir" && !signed && hostPlatform === "darwin";
+  if (!localBuild && Option.isSome(input.sign)) {
+    return yield* new LocalMacSigningError({
+      message: "--sign requires a local Mac directory build without --signed.",
+    });
+  }
+  const localIdentity = localBuild
+    ? yield* resolveLocalMacIdentity(Option.getOrUndefined(input.sign))
+    : undefined;
   const verbose = resolveBooleanFlag(input.verbose, env.verbose);
 
   const mockUpdates = resolveBooleanFlag(input.mockUpdates, env.mockUpdates);
@@ -1848,6 +1861,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     outputDir,
     skipBuild,
     keepStage,
+    localIdentity,
     signed,
     verbose,
     mockUpdates,
@@ -3716,51 +3730,59 @@ class LocalMacSigningError extends Schema.TaggedError<LocalMacSigningError>()(
 ) {}
 
 export const selectLocalMacIdentity = Effect.fn("desktopArtifact.selectLocalMacIdentity")(
-  function* (output: string, setting: string) {
-    const fingerprints = new Set<string>();
-    for (const [, hash] of output.matchAll(/^\s*\d+\)\s+([A-F0-9]{40}) "Apple Development: /gimu)) {
-      if (hash) fingerprints.add(hash.toUpperCase());
+  function* (identities: readonly MacSigningIdentity[], setting: string) {
+    if (setting === "auto") {
+      if (identities.length > 1) {
+        yield* Effect.logWarning(
+          "Multiple Apple Development identities. Using ad hoc signing. Choose a certificate in Settings → About → Code signing or use --sign.",
+        );
+      }
+      return identities.length === 1 ? identities[0]?.fingerprint : undefined;
     }
-    if (setting !== "auto") {
-      const pin = setting.toUpperCase();
-      if (fingerprints.has(pin)) return pin;
+    const matches = identities.filter(
+      ({ fingerprint, name }) => fingerprint === setting.toUpperCase() || name === setting,
+    );
+    if (matches.length !== 1) {
       return yield* new LocalMacSigningError({
         message:
-          "No valid Apple Development identity matches ~/.sanucode/mac-signing. Use the fingerprint from security find-identity -v -p codesigning or off.",
+          "Expected one matching Apple Development certificate. Choose one in Settings → About → Code signing or use --sign with a fingerprint from security find-identity -v -p codesigning.",
       });
     }
-    if (fingerprints.size > 1) {
-      yield* Effect.logWarning(
-        "Multiple Apple Development identities. Keeping the ad hoc signature. Put one fingerprint from security find-identity -v -p codesigning in ~/.sanucode/mac-signing to sign updates.",
-      );
-    }
-    return fingerprints.size === 1 ? [...fingerprints][0] : undefined;
+    return matches[0]?.fingerprint;
   },
 );
 
+const decodeSigningSettings = Schema.decodeEffect(
+  fromLenientJson(
+    Schema.Struct({
+      macCodeSigning: Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
+
+const resolveLocalMacIdentity = Effect.fn("desktopArtifact.resolveLocalMacIdentity")(function* (
+  override: string | undefined,
+) {
+  const settingsFile = yield* Config.String("SANUCODE_DESKTOP_SETTINGS").pipe(
+    Config.withDefault(""),
+  );
+  if (!settingsFile && override === undefined) return;
+  const fs = yield* FileSystem.FileSystem;
+  const setting =
+    override ??
+    (settingsFile && (yield* fs.exists(settingsFile))
+      ? (yield* decodeSigningSettings(yield* fs.readFileString(settingsFile))).macCodeSigning
+      : undefined) ??
+    "auto";
+  if (setting === "adhoc") return;
+  return yield* selectLocalMacIdentity(yield* listMacSigningIdentities(), setting);
+});
+
 const signLocalMacApps = Effect.fn("desktopArtifact.signLocalMacApps")(function* (
   stageDistDir: string,
-  settingsFile: string,
+  identity: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const setting = (yield* fs.exists(settingsFile))
-    ? (yield* fs.readFileString(settingsFile)).trim()
-    : "auto";
-  if (setting === "off") return;
-  const command = "/usr/bin/security find-identity -v -p codesigning";
-  const result = yield* spawnAndCollectOutput(
-    ChildProcess.make("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"]),
-  );
-  if (result.exitCode !== 0) {
-    return yield* new BuildCommandFailedError({
-      command,
-      exitCode: result.exitCode,
-      stderrTail: result.stderr,
-    });
-  }
-  const identity = yield* selectLocalMacIdentity(result.stdout, setting);
-  if (!identity) return;
-
   const path = yield* Path.Path;
   const entitlements = path.join(yield* fs.makeTempDirectoryScoped(), "entitlements.plist");
   yield* fs.writeFileString(entitlements, renderMacEntitlements());
@@ -3782,7 +3804,7 @@ const signLocalMacApps = Effect.fn("desktopArtifact.signLocalMacApps")(function*
       catch: (cause) =>
         new LocalMacSigningError({
           message:
-            "Local signing failed. Check Keychain access or put off in ~/.sanucode/mac-signing to build without a certificate.",
+            "Local signing failed. Check Keychain access or choose Ad hoc in Settings → About → Code signing or with --sign adhoc.",
           cause,
         }),
     });
@@ -4488,17 +4510,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
 
-  if (
-    options.platform === "mac" &&
-    options.target === "dir" &&
-    !options.signed &&
-    hostPlatform === "darwin"
-  ) {
-    const settingsFile = yield* Config.String("SANUCODE_LOCAL_SIGNING_FILE").pipe(
-      Config.withDefault(""),
-    );
-    if (settingsFile) yield* signLocalMacApps(stageDistDir, settingsFile);
-  }
+  if (options.localIdentity) yield* signLocalMacApps(stageDistDir, options.localIdentity);
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
@@ -4595,6 +4607,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
   keepStage: Flag.Boolean("keep-stage").pipe(
     Flag.withDescription("Keep temporary staging files (env: T3CODE_DESKTOP_KEEP_STAGE)."),
+    Flag.optional,
+  ),
+  sign: Flag.String("sign").pipe(
+    Flag.withDescription(
+      "Override local Mac signing for one build (auto, adhoc, Apple Development name or fingerprint).",
+    ),
     Flag.optional,
   ),
   signed: Flag.Boolean("signed").pipe(

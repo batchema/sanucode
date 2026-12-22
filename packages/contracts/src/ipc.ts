@@ -349,6 +349,18 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
 });
 
+export const MacCodeSigningPreference = Schema.Union([
+  Schema.Literals(["auto", "adhoc"]),
+  Schema.String.check(Schema.isPattern(/^[A-F0-9]{40}$/u)),
+]);
+export const MacCodeSigningState = Schema.Struct({
+  selection: MacCodeSigningPreference,
+  identities: Schema.NullOr(
+    Schema.Array(Schema.Struct({ fingerprint: Schema.String, name: Schema.String })),
+  ),
+});
+export type MacCodeSigningState = typeof MacCodeSigningState.Type;
+
 export const DesktopCliCommandStateSchema = Schema.Struct({
   supported: Schema.Boolean,
   installedPath: Schema.NullOr(Schema.String),
@@ -1141,6 +1153,10 @@ export interface DesktopBridge {
   getRelayTelemetryEnabled: () => boolean | null;
   getPathForFile: (file: File) => string;
   getClientPlatform: () => string;
+  macCodeSigning?: {
+    getState: () => Promise<MacCodeSigningState>;
+    setSelection: (selection: string) => Promise<void>;
+  };
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;

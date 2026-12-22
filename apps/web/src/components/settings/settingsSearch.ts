@@ -1144,6 +1144,14 @@ const SETTINGS_SEARCH_ITEMS = [
     releaseChannelOnly: true,
   },
   {
+    id: "mac-code-signing",
+    title: msg("Code signing"),
+    to: "/settings/about",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("Apple Development certificate Keychain ad hoc build")],
+  },
+  {
     id: "cli-command",
     title: msg("t3 command"),
     to: "/settings/about",

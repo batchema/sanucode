@@ -50,15 +50,16 @@ the build, and opens the app again, so an agent in Sanu Code can run it as its l
 ends when the app quits. It needs `tmux` (`brew install tmux`) and logs to
 `~/.sanucode/update.log`.
 
-**Build Latest** and `sn build` sign the Mac app locally when your keychain has exactly one
-valid Apple Development identity. The private key stays in Keychain. macOS may ask for access
-again the first time you switch identities. With no identity or several, builds keep their ad hoc
-signature and macOS may repeat permission prompts after updates.
+On macOS, **Settings → About → Code signing** applies to the next **Build Latest** or
+`sn build` on this Mac. **Automatic** uses the only valid Apple Development certificate
+in Keychain. If there are none or several, it uses **Ad hoc** signing, which can cause
+macOS to ask for access again after updates. Choose a specific certificate to keep a
+consistent identity. If that certificate becomes unavailable, the build stops.
 
-To select an identity, run `security find-identity -v -p codesigning` and put the 40-character
-fingerprint from an Apple Development entry in `~/.sanucode/mac-signing`. If the selected identity is
-unavailable, the build stops. Put `off` in that file to disable local signing or remove it to restore
-automatic selection. The build log includes signing errors.
+Override the setting for one build with `sn build --sign adhoc`, `sn build --sign auto`, or
+`sn build --sign "Apple Development: …"`. Use the full name or 40-character fingerprint from
+`security find-identity -v -p codesigning`. Use the fingerprint if two certificates share a name.
+The private key stays in Keychain.
 
 Once you use the app, stop using
 `sn app`: each encrypts saved connections with its own key, so neither can read the other's. If

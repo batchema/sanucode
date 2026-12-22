@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { parseMacSigningIdentities } from "@t3tools/shared/macCodeSigning";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
@@ -919,12 +920,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const distribution = `  1) ${other} "Developer ID Application: Example"`;
       const dev = `  2) ${first} "Apple Development: Example"`;
       const both = `${dev}\n  3) ${other} "Apple Development: Other"`;
-      assert.isUndefined(yield* selectLocalMacIdentity(distribution, "auto"));
-      assert.equal(yield* selectLocalMacIdentity(`${distribution}\n${dev}\n${dev}`, "auto"), first);
-      assert.isUndefined(yield* selectLocalMacIdentity(both, "auto"));
-      assert.equal(yield* selectLocalMacIdentity(both, other.toLowerCase()), other);
-      const error = yield* Effect.flip(selectLocalMacIdentity(`${distribution}\n${dev}`, other));
-      assert.equal(error._tag, "LocalMacSigningError");
+      const select = (output: string, setting: string) =>
+        selectLocalMacIdentity(parseMacSigningIdentities(output), setting);
+      assert.isUndefined(yield* select(distribution, "auto"));
+      assert.equal(yield* select(`${distribution}\n${dev}\n${dev}`, "auto"), first);
+      assert.isUndefined(yield* select(both, "auto"));
+      assert.equal(yield* select(both, other.toLowerCase()), other);
+      assert.equal(yield* select(both, "Apple Development: Example"), first);
+      const sameNames = both.replace("Other", "Example");
+      assert.equal(
+        (yield* Effect.flip(select(sameNames, "Apple Development: Example")))._tag,
+        "LocalMacSigningError",
+      );
+      assert.equal(
+        (yield* Effect.flip(select(`${distribution}\n${dev}`, other)))._tag,
+        "LocalMacSigningError",
+      );
     }),
   );
 

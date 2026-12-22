@@ -2,7 +2,7 @@
 # Sanu Code: runs this fork from source beside an installed T3 Code, with its own data in ~/.sanucode.
 #   sanucode           serve the web app (extra flags pass through, e.g. --share --built)
 #   sanucode app       open the desktop app (shares data with the web app; run one at a time)
-#   sanucode build     build the Mac app or the production Linux server
+#   sanucode build     build the Mac app (optional --sign auto|adhoc|identity) or Linux server
 #   sanucode update    install the Mac app sn build made and open it, quitting Sanu Code first
 #   sanucode import    replace Sanu Code's threads and preferences with a fresh copy of T3 Code's
 #   sanucode install   link `sanucode` and `sn` in ~/.local/bin to this checkout
@@ -302,7 +302,7 @@ case "${1:-}" in
     fi
     # Either one adds an update feed, and T3 Code's would replace Sanu Code with T3 Code.
     unset GITHUB_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
-    SANUCODE_LOCAL_SIGNING_FILE="$home/mac-signing" \
+    SANUCODE_DESKTOP_SETTINGS="$home/userdata/desktop-settings.json" \
       vp env exec --node "$node_version" vp run dist:desktop:artifact \
         --platform mac --target dir --output-dir "$building" "$@"
 

@@ -132,6 +132,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
+  ...(clientPlatform === "darwin"
+    ? {
+        macCodeSigning: {
+          getState: () => ipcRenderer.invoke(IpcChannels.GET_MAC_CODE_SIGNING_CHANNEL),
+          setSelection: (selection: string) =>
+            ipcRenderer.invoke(IpcChannels.SET_MAC_CODE_SIGNING_CHANNEL, selection),
+        },
+      }
+    : {}),
   restartAudioService: () => ipcRenderer.invoke(IpcChannels.RESTART_AUDIO_SERVICE_CHANNEL),
   setNotificationBadge: (badge) =>
     ipcRenderer.invoke(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, badge),
