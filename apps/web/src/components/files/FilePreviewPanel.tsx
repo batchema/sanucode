@@ -181,6 +181,8 @@ import {
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
+type MarkdownView = MarkdownEditor | "sanu-writer-source";
+
 interface FilePreviewPanelProps {
   workspaceMode?: boolean;
   environmentId: EnvironmentId;
@@ -1670,7 +1672,7 @@ function FilePreviewPanelContent({
   const positionKey = useContext(PreviewPositionKey);
   const [preferredEditor] = useMarkdownEditorPreference();
   const [choices, setChoices] = useState<
-    { key: string; reveal: number | null; editor: MarkdownEditor; preference: MarkdownEditor }[]
+    { key: string; reveal: number | null; editor: MarkdownView; preference: MarkdownEditor }[]
   >([]);
   const currentChoice = choices.find(
     (choice) =>
@@ -1679,7 +1681,7 @@ function FilePreviewPanelContent({
       choice.preference === preferredEditor,
   );
   const selectEditor = (
-    editor: MarkdownEditor,
+    editor: MarkdownView,
     key = positionKey,
     reveal: number | null = revealRequestId,
   ) => {
@@ -1708,10 +1710,10 @@ function FilePreviewPanelContent({
     !file.data.readOnly &&
     !file.data.truncated &&
     (writingThisFile || file.data.byteLength <= 128 * 1024);
-  const editingDocument =
-    canWriteDocument &&
-    (currentChoice?.editor ?? (revealLine === null ? preferredEditor : "t3-viewer")) ===
-      "sanu-writer";
+  const markdownView =
+    currentChoice?.editor ?? (revealLine === null ? preferredEditor : "t3-viewer");
+  const writerSelected = canWriteDocument && markdownView !== "t3-viewer";
+  const editingDocument = writerSelected && markdownView === "sanu-writer";
   // Only an uninterrupted editing session may grow past the entry limit.
   if (editingDocument && !writingThisFile) {
     setWriting({ key: positionKey, reveal: revealRequestId });
@@ -1719,7 +1721,7 @@ function FilePreviewPanelContent({
     setWriting(null);
   }
   const renderMarkdown =
-    !editingDocument && markdownRenderable && renderMarkdownPreferred && revealHandled;
+    !writerSelected && markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
@@ -1841,7 +1843,7 @@ function FilePreviewPanelContent({
   const rendered = isMermaid
     ? renderMermaid
     : isMarkdown
-      ? renderMarkdown
+      ? editingDocument || renderMarkdown
       : tableDelimiter
         ? renderTable
         : renderBrowserFile;
@@ -2036,15 +2038,19 @@ function FilePreviewPanelContent({
           {canWriteDocument ? (
             <MarkdownEditorSelect
               compact
-              value={editingDocument ? "sanu-writer" : "t3-viewer"}
+              value={writerSelected ? "sanu-writer" : "t3-viewer"}
               onChange={selectEditor}
             />
           ) : null}
-          {!editingDocument && canToggleRendered && renderedMode ? (
+          {canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
               pressed={rendered}
               onPress={() => {
+                if (writerSelected) {
+                  selectEditor(editingDocument ? "sanu-writer-source" : "sanu-writer");
+                  return;
+                }
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
                 setHandledReveal(
