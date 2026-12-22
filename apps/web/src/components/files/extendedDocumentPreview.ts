@@ -762,6 +762,8 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
     if (groups.length > 100) throw new PreviewError({ code: "notebook-too-many-outputs" });
     return {
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
+      ...(typeof cell.id === "string" ? { id: cell.id } : {}),
+      ...(typeof cell.execution_count === "number" ? { executionCount: cell.execution_count } : {}),
       source: notebookText(cell.source),
       outputs: Array.from(groups, (group) => {
         if (group.kind === "stream") {

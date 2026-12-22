@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
+import { updateNotebookCell } from "./notebookEdit";
 import { openEpub } from "./epubPreview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -261,6 +262,35 @@ describe("document preview contents", () => {
       if (result.type !== "document") throw new Error("Expected document");
       expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${text}</p>`);
     }
+  });
+
+  it("saves results alongside newer edits without overwriting changed or moved cells", () => {
+    const cell = {
+      id: "a",
+      cell_type: "code",
+      source: ["x = 1\n", "x"],
+      metadata: { tags: ["keep"] },
+    };
+    const note = { id: "b", cell_type: "markdown", source: "Edited while running" };
+    const original = { nbformat: 4, metadata: { custom: true }, cells: [cell, note] };
+    const expected = {
+      kind: "code" as const,
+      id: cell.id,
+      source: cell.source.join(""),
+      outputs: [],
+    };
+    const outputs = [{ output_type: "stream", name: "stdout", text: "1" }];
+    const result = { action: "run" as const, execution_count: 1, outputs, failed: false };
+    const saved = updateNotebookCell(JSON.stringify(original), 0, expected, result);
+    expect(JSON.parse(saved!)).toEqual({
+      ...original,
+      cells: [{ ...cell, execution_count: 1, outputs }, note],
+    });
+    const edited = updateNotebookCell(saved!, 0, expected, "x = 2\nx");
+    expect(JSON.parse(edited!).cells[0].source).toEqual(["x = 2\n", "x"]);
+    expect(updateNotebookCell(edited!, 0, expected, result)).toBeNull();
+    expect(updateNotebookCell(saved!, 1, expected, result)).toBeNull();
+    expect(updateNotebookCell("{", 0, expected, result)).toBeNull();
   });
 
   it("reads saved notebook cells and preferred outputs without executing code", () => {

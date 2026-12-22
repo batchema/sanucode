@@ -350,6 +350,9 @@ import {
   ProjectSearchEntriesInput,
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
+  NotebookInput,
+  NotebookResult,
+  NotebookError,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "./project.ts";
@@ -545,6 +548,7 @@ export const WS_METHODS = {
   projectsReadFile: "projects.readFile",
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
+  projectsNotebook: "projects.notebook",
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
@@ -1832,6 +1836,12 @@ const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
   error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsNotebookRpc = Rpc.make(WS_METHODS.projectsNotebook, {
+  payload: NotebookInput,
+  success: NotebookResult,
+  error: Schema.Union([NotebookError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   payload: ProjectWriteFileInput,
   success: ProjectWriteFileResult,
@@ -2964,6 +2974,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsImportThreadRpc,
   WsProjectsFinishThreadMoveRpc,
   WsThreadsMoveWorkspaceRpc,
+  WsProjectsNotebookRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

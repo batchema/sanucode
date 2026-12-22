@@ -87,6 +87,7 @@ describe("RPC authorization scopes", () => {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);
     }
     for (const method of [
+      WS_METHODS.projectsNotebook,
       WS_METHODS.terminalAttach,
       WS_METHODS.terminalOpen,
       WS_METHODS.terminalWrite,

@@ -268,6 +268,10 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    notebook: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:notebook",
+      tag: WS_METHODS.projectsNotebook,
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,

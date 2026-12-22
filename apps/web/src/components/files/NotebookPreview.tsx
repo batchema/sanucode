@@ -1,4 +1,6 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
+import { CheckIcon, PencilIcon, PlayIcon } from "lucide-react";
+import { Spinner } from "~/components/ui/spinner";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -9,7 +11,11 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { Button } from "~/components/ui/button";
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
-import { FileSurfaceNotice, selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import {
+  FileSurfaceAction,
+  FileSurfaceNotice,
+  selectRenderedContentOnSelectAll,
+} from "./fileSurfaceChrome";
 import type { OfficeWorkerResult } from "./officePreviewProtocol";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
@@ -37,6 +43,10 @@ function notebookCellFileName(kind: "code" | "raw", language: string) {
   return `cell.${FORMAT_TO_EXTENSION.get(normalized) ?? normalized}`;
 }
 
+function focusCell(node: HTMLTextAreaElement | null) {
+  node?.focus();
+}
+
 function NotebookSource(props: { readonly name: string; readonly text: string }) {
   const [height, setHeight] = useState(() =>
     Math.min(360, props.text.split("\n", 18).length * 20 + 16),
@@ -54,10 +64,17 @@ function NotebookSource(props: { readonly name: string; readonly text: string })
 export default function NotebookPreview(props: {
   readonly notebook: Extract<OfficeWorkerResult, { type: "notebook" }>;
   readonly sizeBytes?: number | undefined;
+  readonly editor?: {
+    running: number | null;
+    run: (index: number) => boolean;
+    change: (index: number, source: string) => void;
+  };
 }) {
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
+  const editor = props.editor;
+  const [editing, setEditing] = useState<number | null>(null);
   const positionKey = useContext(PreviewPositionKey);
   const [saved] = useState(() => savedPositions.get(positionKey));
   const [visible, setVisible] = useState(saved?.visible ?? 20);
@@ -140,25 +157,29 @@ export default function NotebookPreview(props: {
   }, [outputCount]);
   return (
     <>
-      <div
-        className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
-        role="status"
-      >
-        {gt`${plural(
-          { count: props.notebook.cells.length },
-          {
-            one: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cell`,
-            other: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cells`,
-          },
-        )}`}{" "}
-        · {props.notebook.language}
-        {props.sizeBytes !== undefined
-          ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, messages, locale)}`
-          : ""}
-      </div>
-      <FileSurfaceNotice>
-        <T>Saved outputs only. Code is never executed.</T>
-      </FileSurfaceNotice>
+      {!editor ? (
+        <>
+          <div
+            className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
+            role="status"
+          >
+            {gt`${plural(
+              { count: props.notebook.cells.length },
+              {
+                one: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cell`,
+                other: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cells`,
+              },
+            )}`}{" "}
+            · {props.notebook.language}
+            {props.sizeBytes !== undefined
+              ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, messages, locale)}`
+              : ""}
+          </div>
+          <FileSurfaceNotice>
+            <T>Saved outputs only. Code is never executed.</T>
+          </FileSurfaceNotice>
+        </>
+      ) : null}
       <div
         ref={scroll}
         className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
@@ -177,10 +198,55 @@ export default function NotebookPreview(props: {
                 aria-label={gt`Cell ${{ number: String(index + 1) }}`}
                 className="min-w-0 overflow-hidden rounded-md border border-border/60"
               >
-                <div className="border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                  {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
+                <div className="flex items-center gap-1 border-b border-border/60 bg-muted/30 px-2 py-1 text-xs text-muted-foreground">
+                  {editor && cell.kind === "code" ? (
+                    <FileSurfaceAction
+                      label={gt`Run cell ${{ number: String(index + 1) }}`}
+                      disabled={editor.running !== null}
+                      onPress={() => void editor.run(index)}
+                    >
+                      {editor.running === index ? <Spinner size="sm" /> : <PlayIcon />}
+                    </FileSurfaceAction>
+                  ) : null}
+                  <span className="mr-auto">
+                    {editor && cell.kind === "code" ? `[${cell.executionCount ?? " "}] ` : null}
+                    {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
+                  </span>
+                  {editor ? (
+                    <FileSurfaceAction
+                      label={
+                        editing === index
+                          ? gt`Done editing`
+                          : gt`Edit cell ${{ number: String(index + 1) }}`
+                      }
+                      onPress={() => setEditing(editing === index ? null : index)}
+                    >
+                      {editing === index ? <CheckIcon /> : <PencilIcon />}
+                    </FileSurfaceAction>
+                  ) : null}
                 </div>
-                {cell.kind === "markdown" ? (
+                {editor && editing === index ? (
+                  <textarea
+                    ref={focusCell}
+                    className="block max-h-96 min-h-20 w-full resize-y bg-background px-3 py-2 font-mono text-sm leading-5 field-sizing-content outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
+                    aria-label={gt`Cell ${{ number: String(index + 1) }}`}
+                    spellCheck={false}
+                    value={cell.source}
+                    onChange={(event) => editor.change(index, event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return;
+                      if (event.key === "Escape") setEditing(null);
+                      if (event.key === "Enter" && event.shiftKey) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (cell.kind === "code" && !editor.run(index)) return;
+                        const next = index + 1;
+                        if (next === visible) setVisible(visible + 20);
+                        setEditing(next < props.notebook.cells.length ? next : null);
+                      }
+                    }}
+                  />
+                ) : cell.kind === "markdown" ? (
                   <ChatMarkdown
                     text={cell.source}
                     cwd={undefined}
