@@ -302,8 +302,9 @@ case "${1:-}" in
     fi
     # Either one adds an update feed, and T3 Code's would replace Sanu Code with T3 Code.
     unset GITHUB_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
-    vp env exec --node "$node_version" vp run dist:desktop:artifact \
-      --platform mac --target dir --output-dir "$building" "$@"
+    SANUCODE_LOCAL_SIGNING_FILE="$home/mac-signing" \
+      vp env exec --node "$node_version" vp run dist:desktop:artifact \
+        --platform mac --target dir --output-dir "$building" "$@"
 
     set -- "$building"/mac*/"Sanu Code.app"
     if [ ! -d "$1" ]; then

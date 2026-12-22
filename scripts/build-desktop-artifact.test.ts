@@ -28,6 +28,7 @@ import {
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
+  selectLocalMacIdentity,
   resolveMergedStageDependencies,
   StagePackageMutationOutsideStageError,
   stageWslRuntimeArchive,
@@ -908,6 +909,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       );
       assert.isNotEmpty(packaging);
       for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
+    }),
+  );
+
+  it.effect("only signs local builds with an unambiguous Apple Development identity", () =>
+    Effect.gen(function* () {
+      const first = "A".repeat(40);
+      const other = "B".repeat(40);
+      const distribution = `  1) ${other} "Developer ID Application: Example"`;
+      const dev = `  2) ${first} "Apple Development: Example"`;
+      const both = `${dev}\n  3) ${other} "Apple Development: Other"`;
+      assert.isUndefined(yield* selectLocalMacIdentity(distribution, "auto"));
+      assert.equal(yield* selectLocalMacIdentity(`${distribution}\n${dev}\n${dev}`, "auto"), first);
+      assert.isUndefined(yield* selectLocalMacIdentity(both, "auto"));
+      assert.equal(yield* selectLocalMacIdentity(both, other.toLowerCase()), other);
+      const error = yield* Effect.flip(selectLocalMacIdentity(`${distribution}\n${dev}`, other));
+      assert.equal(error._tag, "LocalMacSigningError");
     }),
   );
 

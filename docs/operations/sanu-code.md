@@ -48,8 +48,19 @@ The menu requires the build tools above and `tmux`. It stages its build separate
 `sn build`. To install a build from your checkout instead, run `sn build`, then `sn update`. `sn update` quits Sanu Code, installs
 the build, and opens the app again, so an agent in Sanu Code can run it as its last step; its turn
 ends when the app quits. It needs `tmux` (`brew install tmux`) and logs to
-`~/.sanucode/update.log`. The app is unsigned, so macOS may ask again for permissions such as
-folder access after each update. Once you use the app, stop using
+`~/.sanucode/update.log`.
+
+**Build Latest** and `sn build` sign the Mac app locally when your keychain has exactly one
+valid Apple Development identity. The private key stays in Keychain. macOS may ask for access
+again the first time you switch identities. With no identity or several, builds keep their ad hoc
+signature and macOS may repeat permission prompts after updates.
+
+To select an identity, run `security find-identity -v -p codesigning` and put the 40-character
+fingerprint from an Apple Development entry in `~/.sanucode/mac-signing`. If the selected identity is
+unavailable, the build stops. Put `off` in that file to disable local signing or remove it to restore
+automatic selection. The build log includes signing errors.
+
+Once you use the app, stop using
 `sn app`: each encrypts saved connections with its own key, so neither can read the other's. If
 saved connections stop loading or saving, quit Sanu Code, rename
 `~/.sanucode/userdata/connection-catalog.json`, and pair them again.
