@@ -6,6 +6,7 @@ import {
   LinkIcon,
   ListIcon,
   ListChecksIcon,
+  MoveHorizontalIcon,
   QuoteIcon,
   Redo2Icon,
   Undo2Icon,
@@ -20,7 +21,15 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { toastManager } from "~/components/ui/toast";
+import { cn } from "~/lib/utils";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
 import {
   changeFileSaveSession,
@@ -32,6 +41,7 @@ import { setProjectFileQueryData } from "./projectFilesQueryState";
 import { DocumentAssistant } from "./DocumentAssistant";
 
 const VIM = "Vim";
+const DocumentWidth = Schema.Literals(["comfortable", "wide", "full"]);
 
 type Props = FileSaveTarget & {
   contents: string;
@@ -49,6 +59,12 @@ export default function DocumentEditor(props: Props) {
   const last = useRef(contents);
   const [selected, setSelected] = useState(false);
   const [vim, setVim] = useLocalStorage("sanucode.document.vim", false, Schema.Boolean);
+  const [width, setWidth] = useLocalStorage("sanucode.document.width", "wide", DocumentWidth);
+  const widthLabels = {
+    comfortable: gt`Comfortable`,
+    wide: gt`Wide`,
+    full: gt`Full width`,
+  };
   const [chat, setChat] = useState<"closed" | "open" | "hidden">("closed");
   const [version, setVersion] = useState(0);
   useFileSaveSession({ environmentId, cwd, relativePath }, onPendingChange);
@@ -162,6 +178,24 @@ export default function DocumentEditor(props: Props) {
               <QuoteIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          <Select
+            value={width}
+            onValueChange={(value) => {
+              if (value !== null) setWidth(value);
+            }}
+          >
+            <SelectTrigger size="compact" variant="ghost" aria-label={gt`Document width`}>
+              <MoveHorizontalIcon />
+              <SelectValue>{widthLabels[width]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false} matchTriggerWidth={false}>
+              {DocumentWidth.literals.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {widthLabels[value]}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
           <TextFieldSpeechControls speech={{ ...speech, ownerKey, shortcutLabel: null }} />
           <FileSurfaceAction
             label={gt`Document chat`}
@@ -172,7 +206,14 @@ export default function DocumentEditor(props: Props) {
           </FileSurfaceAction>
         </div>
       </div>
-      <div className="min-h-0 flex-1" ref={container} />
+      <div
+        ref={container}
+        className={cn(
+          "min-h-0 flex-1",
+          width === "wide" && "[&_.document-page]:max-w-5xl!",
+          width === "full" && "[&_.document-page]:max-w-none!",
+        )}
+      />
       {chat !== "closed" ? (
         <DocumentAssistant
           key={version}
