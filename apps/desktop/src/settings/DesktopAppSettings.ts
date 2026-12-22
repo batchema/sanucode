@@ -1,4 +1,5 @@
 import {
+  MacCodeSigningPreference,
   DesktopServerExposureModeSchema,
   DesktopUpdateChannelSchema,
   type DesktopServerExposureMode,
@@ -34,6 +35,7 @@ const CustomFrontend = Schema.Union([
 export type CustomFrontend = typeof CustomFrontend.Type;
 
 export interface DesktopSettings {
+  readonly macCodeSigning: string;
   readonly customFrontend: CustomFrontend | null;
   readonly localEnvironmentEnabled: boolean;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
@@ -76,6 +78,7 @@ export const DEFAULT_MAIN_WINDOW_SIZE = {
 } as const;
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+  macCodeSigning: "auto",
   customFrontend: null,
   localEnvironmentEnabled: true,
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
@@ -104,6 +107,7 @@ const optionalReadableKey = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
 
 const DesktopSettingsDocument = Schema.Struct({
+  macCodeSigning: optionalReadableKey(MacCodeSigningPreference),
   customFrontend: optionalReadableKey(CustomFrontend),
   localEnvironmentEnabled: optionalReadableKey(Schema.Boolean),
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
@@ -162,6 +166,9 @@ export class DesktopAppSettings extends Context.Service<
   {
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
+    readonly setMacCodeSigning: (
+      selection: string,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setCustomFrontend: (
       frontend: CustomFrontend | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -237,6 +244,7 @@ function normalizeDesktopSettingsDocument(
     (parsed.wslBackendEnabled === undefined && parsed.wslMode === "wsl");
 
   return {
+    macCodeSigning: parsed.macCodeSigning ?? "auto",
     customFrontend: parsed.customFrontend ?? null,
     localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
@@ -262,6 +270,8 @@ function toDesktopSettingsDocument(
 ): DesktopSettingsDocument {
   const document: Mutable<DesktopSettingsDocument> = {};
 
+  if (settings.macCodeSigning !== defaults.macCodeSigning)
+    document.macCodeSigning = settings.macCodeSigning;
   if (settings.customFrontend) document.customFrontend = settings.customFrontend;
   if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled) {
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
@@ -608,6 +618,9 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setWslOnly(settings, enabled));
     }),
+    setMacCodeSigning: Effect.fn("desktop.settings.setMacCodeSigning")((macCodeSigning) =>
+      persist((settings) => ({ ...settings, macCodeSigning })),
+    ),
     setCustomFrontend: Effect.fn("desktop.settings.setCustomFrontend")((customFrontend) =>
       persist((settings) => ({ ...settings, customFrontend })),
     ),
@@ -676,6 +689,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")(function (enabled) {
           return update((settings) => setWslOnly(settings, enabled));
         }),
+        setMacCodeSigning: Effect.fn("DesktopAppSettings.setMacCodeSigning")((macCodeSigning) =>
+          update((settings) => ({ ...settings, macCodeSigning })),
+        ),
         setCustomFrontend: Effect.fn("DesktopAppSettings.setCustomFrontend")((customFrontend) =>
           update((settings) => ({ ...settings, customFrontend })),
         ),

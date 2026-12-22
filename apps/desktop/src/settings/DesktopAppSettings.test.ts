@@ -105,12 +105,15 @@ describe("DesktopSettings", () => {
           yield* settings.setWslBackendEnabled(true);
           yield* settings.setWslDistro("Ubuntu");
           yield* settings.setServerExposureMode("network-accessible");
+          yield* settings.setMacCodeSigning("adhoc");
           const before = yield* settings.get;
           assert.isTrue((yield* settings.setLocalEnvironmentEnabled(false)).changed);
           assert.deepEqual(yield* settings.load, { ...before, localEnvironmentEnabled: false });
           assert.isFalse((yield* settings.setLocalEnvironmentEnabled(false)).changed);
           yield* settings.setLocalEnvironmentEnabled(true);
           assert.deepEqual(yield* settings.load, before);
+          yield* settings.setMacCodeSigning("auto");
+          assert.equal((yield* settings.load).macCodeSigning, "auto");
         }),
       ),
   );
@@ -253,6 +256,7 @@ describe("DesktopSettings", () => {
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
+          macCodeSigning: "auto",
           mainWindowBounds: null,
           mainWindowMaximized: false,
           serverExposureMode: "local-only",
@@ -283,6 +287,7 @@ describe("DesktopSettings", () => {
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
+          macCodeSigning: "auto",
           mainWindowBounds: null,
           mainWindowMaximized: false,
           serverExposureMode: "local-only",

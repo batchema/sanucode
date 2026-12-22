@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./macCodeSigning": "./src/macCodeSigning.ts",
     "./threadMove": "./src/threadMove.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",

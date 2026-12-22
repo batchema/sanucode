@@ -15,6 +15,8 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { listMacSigningIdentities, type MacSigningIdentity } from "@t3tools/shared/macCodeSigning";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
@@ -36,6 +38,7 @@ import {
   findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
+import signMacApp from "./sign-macos.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -182,6 +185,7 @@ interface BuildCliInput {
   readonly outputDir: Option.Option<string>;
   readonly skipBuild: Option.Option<boolean>;
   readonly keepStage: Option.Option<boolean>;
+  readonly sign: Option.Option<string>;
   readonly signed: Option.Option<boolean>;
   readonly verbose: Option.Option<boolean>;
   readonly mockUpdates: Option.Option<boolean>;
@@ -967,6 +971,7 @@ interface ResolvedBuildOptions {
   readonly outputDir: string;
   readonly skipBuild: boolean;
   readonly keepStage: boolean;
+  readonly localIdentity: string | undefined;
   readonly signed: boolean;
   readonly verbose: boolean;
   readonly mockUpdates: boolean;
@@ -1398,10 +1403,7 @@ export function renderMacPasskeyEntitlements(
     <true/>`
     : "";
 
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-  <dict>
+  return renderMacEntitlements(`
     <key>com.apple.application-identifier</key>
     <string>${escapeXml(`${configuration.teamId}.${configuration.appId}`)}</string>
     <key>com.apple.developer.team-identifier</key>
@@ -1409,7 +1411,14 @@ export function renderMacPasskeyEntitlements(
     <key>com.apple.developer.associated-domains</key>
     <array>
 ${associatedDomains}
-    </array>${keychainAccessGroups}${browserPasskeys}
+    </array>${keychainAccessGroups}${browserPasskeys}`);
+}
+
+function renderMacEntitlements(passkeyEntries = ""): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>${passkeyEntries}
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
@@ -1818,6 +1827,15 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   const skipBuild = resolveBooleanFlag(input.skipBuild, env.skipBuild);
   const keepStage = resolveBooleanFlag(input.keepStage, env.keepStage);
   const signed = resolveBooleanFlag(input.signed, env.signed);
+  const localBuild = platform === "mac" && target === "dir" && !signed && hostPlatform === "darwin";
+  if (!localBuild && Option.isSome(input.sign)) {
+    return yield* new LocalMacSigningError({
+      message: "--sign requires a local Mac directory build without --signed.",
+    });
+  }
+  const localIdentity = localBuild
+    ? yield* resolveLocalMacIdentity(Option.getOrUndefined(input.sign))
+    : undefined;
   const verbose = resolveBooleanFlag(input.verbose, env.verbose);
 
   const mockUpdates = resolveBooleanFlag(input.mockUpdates, env.mockUpdates);
@@ -1843,6 +1861,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     outputDir,
     skipBuild,
     keepStage,
+    localIdentity,
     signed,
     verbose,
     mockUpdates,
@@ -2914,7 +2933,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     // binary as Node, and that mode still accepts inspector flags.
     electronFuses: {
       enableNodeCliInspectArguments: false,
-      // Nothing signs an unsigned macOS build after the flip, which voids its ad hoc signature.
+      // Flipping fuses invalidates the ad hoc signature. Local signing happens after packaging.
       resetAdHocDarwinSignature: platform === "mac" && !signed,
     },
     files: [
@@ -3705,29 +3724,123 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
   }
 }
 
-export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
-  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const asarPaths: string[] = [];
-    for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
-      if (!entry.startsWith("mac")) continue;
-      const outputDir = path.join(input.stageDistDir, entry);
-      const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
-      for (const app of apps) {
-        if (app.endsWith(".app")) {
-          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
-        }
+class LocalMacSigningError extends Schema.TaggedError<LocalMacSigningError>()(
+  "LocalMacSigningError",
+  { message: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
+) {}
+
+export const selectLocalMacIdentity = Effect.fn("desktopArtifact.selectLocalMacIdentity")(
+  function* (identities: readonly MacSigningIdentity[], setting: string) {
+    if (setting === "auto") {
+      if (identities.length > 1) {
+        yield* Effect.logWarning(
+          "Multiple Apple Development identities. Using ad hoc signing. Choose a certificate in Settings → About → Code signing or use --sign.",
+        );
+      }
+      return identities.length === 1 ? identities[0]?.fingerprint : undefined;
+    }
+    const matches = identities.filter(
+      ({ fingerprint, name }) => fingerprint === setting.toUpperCase() || name === setting,
+    );
+    if (matches.length !== 1) {
+      return yield* new LocalMacSigningError({
+        message:
+          "Expected one matching Apple Development certificate. Choose one in Settings → About → Code signing or use --sign with a fingerprint from security find-identity -v -p codesigning.",
+      });
+    }
+    return matches[0]?.fingerprint;
+  },
+);
+
+const decodeSigningSettings = Schema.decodeEffect(
+  fromLenientJson(
+    Schema.Struct({
+      macCodeSigning: Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
+
+const resolveLocalMacIdentity = Effect.fn("desktopArtifact.resolveLocalMacIdentity")(function* (
+  override: string | undefined,
+) {
+  const settingsFile = yield* Config.String("SANUCODE_DESKTOP_SETTINGS").pipe(
+    Config.withDefault(""),
+  );
+  if (!settingsFile && override === undefined) return;
+  const fs = yield* FileSystem.FileSystem;
+  const setting =
+    override ??
+    (settingsFile && (yield* fs.exists(settingsFile))
+      ? (yield* decodeSigningSettings(yield* fs.readFileString(settingsFile))).macCodeSigning
+      : undefined) ??
+    "auto";
+  if (setting === "adhoc") return;
+  return yield* selectLocalMacIdentity(yield* listMacSigningIdentities(), setting);
+});
+
+const signLocalMacApps = Effect.fn("desktopArtifact.signLocalMacApps")(function* (
+  stageDistDir: string,
+  identity: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const entitlements = path.join(yield* fs.makeTempDirectoryScoped(), "entitlements.plist");
+  yield* fs.writeFileString(entitlements, renderMacEntitlements());
+  for (const app of yield* findMacApps(stageDistDir)) {
+    yield* Effect.log("[desktop-artifact] Signing locally with Apple Development.");
+    yield* Effect.tryPromise({
+      try: () =>
+        signMacApp({
+          app,
+          identity,
+          platform: "darwin",
+          preAutoEntitlements: false,
+          preEmbedProvisioningProfile: false,
+          optionsForFile: (file) => ({
+            timestamp: "none",
+            ...(file === app ? { entitlements } : {}),
+          }),
+        }),
+      catch: (cause) =>
+        new LocalMacSigningError({
+          message:
+            "Local signing failed. Check Keychain access or choose Ad hoc in Settings → About → Code signing or with --sign adhoc.",
+          cause,
+        }),
+    });
+  }
+});
+
+const findMacApps = Effect.fn("desktopArtifact.findMacApps")(function* (stageDistDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const appPaths: string[] = [];
+  for (const entry of yield* fs.readDirectory(stageDistDir)) {
+    if (!entry.startsWith("mac")) continue;
+    const outputDir = path.join(stageDistDir, entry);
+    const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
+    for (const app of apps) {
+      if (app.endsWith(".app")) {
+        appPaths.push(path.join(outputDir, app));
       }
     }
-    if (asarPaths.length === 0) {
-      return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
-    }
-    for (const asarPath of asarPaths) {
+  }
+  if (appPaths.length === 0) {
+    return yield* new MacPackagedAppMissingError({ stageDistDir });
+  }
+  return appPaths;
+});
+
+export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
+  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+    const path = yield* Path.Path;
+    const apps = yield* findMacApps(input.stageDistDir);
+    for (const app of apps) {
+      const asarPath = path.join(app, "Contents/Resources/app.asar");
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
     }
     yield* Effect.log(
-      `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
+      `[desktop-artifact] Validated macOS payload (${String(apps.length)} app bundle(s)).`,
     );
   },
 );
@@ -4397,6 +4510,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
 
+  if (options.localIdentity) yield* signLocalMacApps(stageDistDir, options.localIdentity);
+
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
     options.outputDir,
@@ -4492,6 +4607,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
   keepStage: Flag.Boolean("keep-stage").pipe(
     Flag.withDescription("Keep temporary staging files (env: T3CODE_DESKTOP_KEEP_STAGE)."),
+    Flag.optional,
+  ),
+  sign: Flag.String("sign").pipe(
+    Flag.withDescription(
+      "Override local Mac signing for one build (auto, adhoc, Apple Development name or fingerprint).",
+    ),
     Flag.optional,
   ),
   signed: Flag.Boolean("signed").pipe(

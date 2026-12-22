@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { parseMacSigningIdentities } from "@t3tools/shared/macCodeSigning";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
@@ -28,6 +29,7 @@ import {
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
+  selectLocalMacIdentity,
   resolveMergedStageDependencies,
   StagePackageMutationOutsideStageError,
   stageWslRuntimeArchive,
@@ -908,6 +910,32 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       );
       assert.isNotEmpty(packaging);
       for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
+    }),
+  );
+
+  it.effect("only signs local builds with an unambiguous Apple Development identity", () =>
+    Effect.gen(function* () {
+      const first = "A".repeat(40);
+      const other = "B".repeat(40);
+      const distribution = `  1) ${other} "Developer ID Application: Example"`;
+      const dev = `  2) ${first} "Apple Development: Example"`;
+      const both = `${dev}\n  3) ${other} "Apple Development: Other"`;
+      const select = (output: string, setting: string) =>
+        selectLocalMacIdentity(parseMacSigningIdentities(output), setting);
+      assert.isUndefined(yield* select(distribution, "auto"));
+      assert.equal(yield* select(`${distribution}\n${dev}\n${dev}`, "auto"), first);
+      assert.isUndefined(yield* select(both, "auto"));
+      assert.equal(yield* select(both, other.toLowerCase()), other);
+      assert.equal(yield* select(both, "Apple Development: Example"), first);
+      const sameNames = both.replace("Other", "Example");
+      assert.equal(
+        (yield* Effect.flip(select(sameNames, "Apple Development: Example")))._tag,
+        "LocalMacSigningError",
+      );
+      assert.equal(
+        (yield* Effect.flip(select(`${distribution}\n${dev}`, other)))._tag,
+        "LocalMacSigningError",
+      );
     }),
   );
 
