@@ -37,7 +37,7 @@ function isGitHubHost(hostname: string): boolean {
   return host === "github.com" || host.endsWith(".ghe.com") || host.split(".").includes("github");
 }
 
-function isRepositoryPath(repository: string): boolean {
+export function isRepositoryPath(repository: string): boolean {
   const segments = repository.split("/");
   return (
     segments.length === 2 &&

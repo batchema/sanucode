@@ -630,6 +630,8 @@ export const make = Effect.gen(function* () {
       readonly host?: string | undefined;
       readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
     }) {
+      const target = yield* SourceControlProvider.ChangeRequestTarget;
+      if (target) return target;
       const envRepository = environment.GH_REPO?.trim();
       const hostHint = input.host ?? contextHost(input.context);
       const defaultHost = (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase();
@@ -1121,7 +1123,58 @@ export const make = Effect.gen(function* () {
         return GitHubChangeRequestTemplate.detect(cwd, treeish, git.execute);
       },
     ),
-    // `createChangeRequest` targets what `resolveRepository` picks: GH_REPO when it parses, else
+    resolveChangeRequestTarget: Effect.fn("GitHubSourceControlProvider.resolveChangeRequestTarget")(
+      function* ({ cwd, repository, context }) {
+        const remotes = parseFetchRemotes((yield* readRemotes(cwd)).remotes);
+        const origin =
+          remotes.length === 1 ? remotes[0] : remotes.find((remote) => remote.name === "origin");
+        const host =
+          origin &&
+          (gitHubApiHostForRemote(origin.url) ??
+            (context?.remoteUrl === origin.url ? contextHost(context) : undefined));
+        const path = SourceControlProvider.repositoryPathFromRemoteUrl(origin?.url ?? null);
+        const fail = providerError("createChangeRequest", cwd);
+        if (
+          !origin ||
+          !host ||
+          !path ||
+          !GitHubClient.isRepositoryPath(path) ||
+          (repository !== undefined && !GitHubClient.isRepositoryPath(repository))
+        ) {
+          return yield* fail(
+            failure(
+              "Expected a GitHub origin and an owner/name base repository. Nothing was pushed.",
+            ),
+          );
+        }
+        // Resolve both names before pushing. GitHub redirects renamed URLs and reports canonical PR heads.
+        const lookup = (repo: string) => {
+          const [owner, name] = repo.split("/");
+          return readRepository({ host, owner: owner!, name: name! }).pipe(Effect.mapError(fail));
+        };
+        const head = yield* lookup(path);
+        const target =
+          !repository || repository === path || repository === head.full_name
+            ? head
+            : yield* lookup(repository);
+        if (
+          !GitHubClient.isRepositoryPath(target.full_name) ||
+          !GitHubClient.isRepositoryPath(head.full_name)
+        ) {
+          return yield* fail(failure("GitHub returned an invalid repository. Nothing was pushed."));
+        }
+        const [owner, name] = target.full_name.split("/");
+        return {
+          host,
+          owner: owner!,
+          name: name!,
+          remoteName: origin.name,
+          remoteRepository: head.full_name,
+          defaultBranch: trimAsciiWhitespace(target.default_branch ?? "") || null,
+        };
+      },
+    ),
+    // Outside an agent PR, `resolveRepository` picks GH_REPO when it parses, else
     // gh's pick among the checkout's remotes, led by the one `gh repo set-default` marked
     // (`gh-resolved`). An HTTPS remote keeps a non-default port in the context's host, and the
     // mark is then ignored.
@@ -1131,12 +1184,18 @@ export const make = Effect.gen(function* () {
           ? new URL(context.provider.baseUrl).host
           : null;
         const target = repository?.toLowerCase();
-        const fromEnvironment = parseGitHubRepositorySelector(
+        const pinned = yield* SourceControlProvider.ChangeRequestTarget;
+        if (pinned)
+          return (
+            pinned.host === (gitHubApiHostForRemote(context.remoteUrl) ?? host) &&
+            `${pinned.owner}/${pinned.name}`.toLowerCase() === target
+          );
+        const targetRepository = parseGitHubRepositorySelector(
           environment.GH_REPO ?? "",
           host ?? "",
         );
-        if (fromEnvironment !== null) {
-          const { host: targetHost, owner, name } = fromEnvironment;
+        if (targetRepository !== null) {
+          const { host: targetHost, owner, name } = targetRepository;
           if (
             host === null ||
             target === undefined ||
@@ -1337,6 +1396,8 @@ export const make = Effect.gen(function* () {
     ),
     getDefaultBranch: Effect.fn("GitHubSourceControlProvider.getDefaultBranch")(
       function* (input) {
+        const pinned = yield* SourceControlProvider.ChangeRequestTarget;
+        if (pinned) return pinned.defaultBranch;
         const locator = yield* resolveRepository({
           cwd: input.cwd,
           host: contextHost(input.context),
