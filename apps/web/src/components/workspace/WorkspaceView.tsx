@@ -249,7 +249,13 @@ export default function WorkspaceView({
                           !t.deletedAt,
                       );
                       if (existing) openThread(existing);
-                      else void start(scopeProjectRef(p.environmentId, p.id), { envMode: "local" });
+                      else
+                        void start(scopeProjectRef(p.environmentId, p.id), {
+                          envMode: "local",
+                          worktreePath: null,
+                          branch: null,
+                          startFromOrigin: false,
+                        });
                     }}
                   >
                     <FolderOpenIcon />
