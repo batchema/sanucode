@@ -1,4 +1,4 @@
-import { useWorkspaceMode } from "./workspace/workspace";
+import { setWorkspaceEnabled, useWorkspaceEnabled, useWorkspaceMode } from "./workspace/workspace";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -593,6 +593,11 @@ function OpenCommandPaletteDialog(props: {
   const issuesPanelEnvironmentId =
     environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
       ?.environmentId ?? null;
+  const threadPanelRef = activeThread
+    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+    : paletteRouteTarget?.kind === "draft" && activeDraftThread?.threadId
+      ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
+      : null;
   const referencePanelRef =
     pathname === "/pull-requests"
       ? environments.some((environment) => environment.serverConfig !== null)
@@ -602,14 +607,14 @@ function OpenCommandPaletteDialog(props: {
         ? issuesPanelEnvironmentId !== null
           ? ISSUES_PANEL_REF
           : null
-        : activeThread
-          ? scopeThreadRef(activeThread.environmentId, activeThread.id)
-          : paletteRouteTarget?.kind === "draft" && activeDraftThread?.threadId
-            ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
-            : null;
+        : threadPanelRef;
   const activeCopyThreadOrDraft =
     activeThread ?? (paletteRouteTarget?.kind === "draft" ? activeDraftThread : null);
-  const workspace = useWorkspaceMode((state) => state.mounted);
+  const workspaceThreadKey = threadPanelRef ? scopedThreadKey(threadPanelRef) : null;
+  const inWorkspace = useWorkspaceEnabled(workspaceThreadKey);
+  const workspace = useWorkspaceMode((state) =>
+    state.mounted?.threadKey === workspaceThreadKey ? state.mounted : null,
+  );
   const mobileViewport = useMediaQuery("max-sm");
   const activeCopyProject = activeCopyThreadOrDraft
     ? projects.find(
@@ -1996,19 +2001,19 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
-  if (activeCopyProject?.workspaceRoot && !mobileViewport) {
+  if (workspaceThreadKey !== null && activeCopyProject?.workspaceRoot && !mobileViewport) {
     actionItems.push({
       kind: "action",
       value: "action:workspace-view",
       searchTerms: ["workspace", "chat", "files", "editor"],
-      title: workspace ? gt`Chat` : gt`Workspace`,
-      icon: workspace ? (
+      title: inWorkspace ? gt`Chat` : gt`Workspace`,
+      icon: inWorkspace ? (
         <MessageSquareIcon className={ITEM_ICON_CLASS} />
       ) : (
         <FileSearchIcon className={ITEM_ICON_CLASS} />
       ),
       run: async () => {
-        useWorkspaceMode.setState({ enabled: !workspace });
+        setWorkspaceEnabled(workspaceThreadKey, !inWorkspace);
       },
     });
   }

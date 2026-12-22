@@ -40,7 +40,7 @@ export function closeTab(layout: Layout, path: string): Layout {
 }
 
 export const useWorkspaceMode = create<{
-  enabled: boolean;
+  enabledThreads: ReadonlySet<string>;
   mounted: {
     threadKey: string;
     open: (path: string, line: number | null) => void;
@@ -50,7 +50,21 @@ export const useWorkspaceMode = create<{
     toggleAgent: () => void;
   } | null;
   reference: { key: string; file: File } | null;
-}>(() => ({ enabled: false, mounted: null, reference: null }));
+}>(() => ({ enabledThreads: new Set(), mounted: null, reference: null }));
+
+export function useWorkspaceEnabled(threadKey: string | null) {
+  return useWorkspaceMode((state) => threadKey !== null && state.enabledThreads.has(threadKey));
+}
+
+export function setWorkspaceEnabled(threadKey: string, enabled: boolean) {
+  useWorkspaceMode.setState((state) => {
+    if (state.enabledThreads.has(threadKey) === enabled) return state;
+    const enabledThreads = new Set(state.enabledThreads);
+    if (enabled) enabledThreads.add(threadKey);
+    else enabledThreads.delete(threadKey);
+    return { enabledThreads };
+  });
+}
 
 export function useWorkspaceLayout(key: string) {
   const [layout, update] = useLocalStorage(key, initial, Layout);

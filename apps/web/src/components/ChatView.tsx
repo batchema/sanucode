@@ -1,4 +1,9 @@
-import { useWorkspaceMode, useWorkspaceLayout, workspaceKey } from "./workspace/workspace";
+import {
+  setWorkspaceEnabled,
+  useWorkspaceEnabled,
+  useWorkspaceLayout,
+  workspaceKey,
+} from "./workspace/workspace";
 import { WorkspaceSwitch } from "./workspace/WorkspaceSwitch";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -1380,7 +1385,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
-  const workspaceRequested = useWorkspaceMode((state) => state.enabled);
+  const workspaceRequested = useWorkspaceEnabled(routeThreadKey);
   const workspaceEligible =
     !embedded &&
     !poppedOut &&
@@ -4947,7 +4952,7 @@ export default function ChatView(props: ChatViewProps) {
           <Suspense
             fallback={
               <div className="col-span-full flex h-(--workspace-topbar-height) items-center justify-end px-3">
-                <WorkspaceSwitch workspace />
+                <WorkspaceSwitch threadKey={routeThreadKey} />
               </div>
             }
           >
@@ -4977,12 +4982,14 @@ export default function ChatView(props: ChatViewProps) {
               setFocus={setFocusMode}
               includeFile={includeFile}
               toggleFile={() => setIncludeFile(!includeFile)}
-              openThread={(thread) =>
+              openThread={(thread) => {
+                const ref = scopeThreadRef(thread.environmentId, thread.id);
+                setWorkspaceEnabled(scopedThreadKey(ref), true);
                 void navigate({
                   to: "/$environmentId/$threadId",
-                  params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-                })
-              }
+                  params: buildThreadRouteParams(ref),
+                });
+              }}
             />
           </Suspense>
         ) : null}

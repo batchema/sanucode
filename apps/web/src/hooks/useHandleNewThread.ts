@@ -112,6 +112,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      beforeNavigate?: (threadId: ThreadId) => void;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /**
@@ -368,6 +369,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ) {
           return opened;
         }
+        options?.beforeNavigate?.(opened.threadId);
         await router.navigate({
           to: "/draft/$draftId",
           params: { draftId: emptyStoredDraftThread.draftId },
@@ -435,6 +437,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
+      options?.beforeNavigate?.(threadId);
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },
