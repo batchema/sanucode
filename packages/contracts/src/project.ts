@@ -559,6 +559,51 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
   }
 }
 
+export const NotebookInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
+  command: Schema.Union([
+    Schema.Struct({ action: Schema.Literals(["list", "interrupt", "restart"]) }),
+    Schema.Struct({
+      action: Schema.Literal("run"),
+      python: TrimmedNonEmptyString,
+      code: Schema.String.check(Schema.isMaxLength(256_000)),
+    }),
+  ]),
+});
+export type NotebookInput = typeof NotebookInput.Type;
+
+export const NotebookResult = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("list"), interpreters: Schema.Array(Schema.String) }),
+  Schema.Struct({ action: Schema.Literals(["interrupt", "restart", "cancelled"]) }),
+  Schema.Struct({
+    action: Schema.Literal("run"),
+    failed: Schema.Boolean,
+    execution_count: Schema.NullOr(NonNegativeInt),
+    outputs: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+]);
+export type NotebookResult = typeof NotebookResult.Type;
+
+export class NotebookError extends Schema.TaggedError<NotebookError>()("NotebookError", {
+  reason: Schema.Literals(["invalid-file", "unavailable", "busy", "stopped"]),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "invalid-file":
+        return "Open a writable notebook inside the workspace.";
+      case "unavailable":
+        return "Choose a Python executable with ipykernel installed.";
+      case "busy":
+        return "A cell is already running in this notebook.";
+      case "stopped":
+        return "The kernel stopped. Run the cell again to start a new session.";
+    }
+  }
+}
+
+export const isNotebookError = Schema.is(NotebookError);
+
 export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),

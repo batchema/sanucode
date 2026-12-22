@@ -34,6 +34,8 @@ export type OfficeWorkerRequest =
   | { readonly type: "sheet-copy"; readonly sheet: number };
 
 export type NotebookCell = {
+  readonly id?: string;
+  readonly executionCount?: number;
   readonly kind: "markdown" | "code" | "raw";
   readonly source: string;
   readonly outputs: { readonly kind: "text" | "image" | "html"; readonly text: string }[];

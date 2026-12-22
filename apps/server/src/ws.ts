@@ -273,6 +273,7 @@ import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
+import * as NotebookKernels from "./workspace/NotebookKernels.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
@@ -3459,6 +3460,7 @@ const layerWsRpc = (
         const taskFolders = yield* TaskFolders.TaskFolders;
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
+        const notebooks = yield* NotebookKernels.NotebookKernels;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
@@ -4638,6 +4640,7 @@ const layerWsRpc = (
                   }),
               ),
             ),
+          [WS_METHODS.projectsNotebook]: (input) => notebooks.command(input),
           [WS_METHODS.projectsWriteFile]: (input) =>
             workspaceFileSystem.writeFile(input).pipe(
               Effect.mapError(

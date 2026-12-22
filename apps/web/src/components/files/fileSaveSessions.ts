@@ -219,6 +219,8 @@ const fileSaveSessions = createFileSaveSessions({
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
 });
 
+export const acquireFileSaveSession = fileSaveSessions.acquire;
+
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(
   { environmentId, cwd, relativePath }: FileSaveTarget,
@@ -226,7 +228,7 @@ export function useFileSaveSession(
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(
-    () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
+    () => acquireFileSaveSession({ environmentId, cwd, relativePath }, onPendingChange),
     [environmentId, cwd, relativePath, onPendingChange],
   );
 }

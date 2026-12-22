@@ -17,6 +17,7 @@ import { Spinner } from "~/components/ui/spinner";
 import {
   type AssetResource,
   AuthPreviewOperateScope,
+  AuthTerminalOperateScope,
   type EditorId,
   type EnvironmentId,
   type ProjectId,
@@ -209,6 +210,21 @@ const DocumentEditor = import.meta.env.SANU_DOCUMENT_EDITOR
   ? lazy(() => import("./DocumentEditor"))
   : null;
 
+function WorkspaceNotebookSurface(
+  props: Omit<React.ComponentProps<typeof WorkspaceNotebook>, "contents"> & {
+    contents: string | undefined;
+  },
+) {
+  return props.contents === undefined ? (
+    props.children
+  ) : (
+    <Suspense fallback={<FileSurfaceLoading />}>
+      <WorkspaceNotebook {...props} contents={props.contents} />
+    </Suspense>
+  );
+}
+
+const WorkspaceNotebook = lazy(() => import("./WorkspaceNotebook"));
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
 );
@@ -1578,6 +1594,7 @@ function FilePreviewPanelContent({
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
+  const canRunNotebook = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const file = useProjectFileQuery(
     environmentId,
@@ -2210,21 +2227,40 @@ function FilePreviewPanelContent({
           ) : relativePath &&
             absolutePath &&
             (isDocument || file.readError?.failure === "binary_file") ? (
-            <WorkspaceDocumentPreview
-              key={`${environmentId}:${surfaceKey}:${absolutePath}`}
+            <WorkspaceNotebookSurface
+              key={positionKey}
               environmentId={environmentId}
-              threadRef={threadRef}
-              draft={draft}
-              document={isDocument}
-              // The panel's toggle already chose source over its own browser preview.
-              sourceOnly={isHtml}
-              absolutePath={absolutePath}
-              workspaceRoot={cwd}
-              name={relativePath.split(/[\\/]/).at(-1) || relativePath}
-              workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
-              actionsTarget={showsHeader ? documentActionsSlot : undefined}
-            />
+              cwd={cwd}
+              relativePath={relativePath}
+              contents={
+                canRunNotebook &&
+                canWriteFiles &&
+                !isHostFile &&
+                !file.error &&
+                !file.data?.truncated &&
+                !file.data?.readOnly &&
+                /\.ipynb$/i.test(relativePath)
+                  ? file.data?.contents
+                  : undefined
+              }
+              onPendingChange={handlePendingChange}
+            >
+              <WorkspaceDocumentPreview
+                key={`${environmentId}:${surfaceKey}:${absolutePath}`}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                draft={draft}
+                document={isDocument}
+                // The panel's toggle already chose source over its own browser preview.
+                sourceOnly={isHtml}
+                absolutePath={absolutePath}
+                workspaceRoot={cwd}
+                name={relativePath.split(/[\\/]/).at(-1) || relativePath}
+                workspaceMutationId={workspaceMutationId}
+                refreshRevision={fileRefreshRevision}
+                actionsTarget={showsHeader ? documentActionsSlot : undefined}
+              />
+            </WorkspaceNotebookSurface>
           ) : relativePath && file.error && file.data === null ? (
             <div
               role="alert"
