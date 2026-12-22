@@ -1714,10 +1714,10 @@ function FilePreviewPanelContent({
     currentChoice?.editor ?? (revealLine === null ? preferredEditor : "t3-viewer");
   const writerSelected = canWriteDocument && markdownView !== "t3-viewer";
   const editingDocument = writerSelected && markdownView === "sanu-writer";
-  // Only an uninterrupted editing session may grow past the entry limit.
-  if (editingDocument && !writingThisFile) {
+  // The same Writer session can grow past the entry limit in either view.
+  if (writerSelected && !writingThisFile) {
     setWriting({ key: positionKey, reveal: revealRequestId });
-  } else if (!editingDocument && writing !== null) {
+  } else if (!writerSelected && writing !== null) {
     setWriting(null);
   }
   const renderMarkdown =
