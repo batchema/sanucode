@@ -294,6 +294,7 @@ export class GitManager extends Context.Service<
        * Fails when no worktree has the branch checked out.
        */
       readonly headBranch?: string | undefined;
+      readonly repository?: string | undefined;
       readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
@@ -2244,6 +2245,8 @@ export const make = Effect.gen(function* () {
             ).pipe(Effect.orElseSucceed(() => undefined));
       repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl, provider);
     }
+    const target = yield* SourceControlProvider.ChangeRequestTarget;
+    if (remoteName === target?.remoteName) repositoryNameWithOwner = target.remoteRepository;
     return {
       remoteUrl,
       remoteUrlKey: remoteUrl ? sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl) : null,
@@ -3691,11 +3694,31 @@ export const make = Effect.gen(function* () {
       request.headBranch === undefined
         ? request
         : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
-    const opening =
-      input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
+    const { provider, context } = yield* sourceControlProviders.resolveHandle({ cwd: input.cwd });
+    if (input.repository !== undefined && (input.private || !provider.resolveChangeRequestTarget)) {
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd: input.cwd,
+        detail:
+          "This host or PR type does not support selecting a base repository. Nothing was pushed.",
+      });
+    }
+    const opening = input.private ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
+    const targeted =
+      !input.private && provider.resolveChangeRequestTarget
+        ? Effect.provideServiceEffect(
+            opening,
+            SourceControlProvider.ChangeRequestTarget,
+            provider.resolveChangeRequestTarget({
+              cwd: input.cwd,
+              repository: input.repository,
+              context,
+            }),
+          )
+        : opening;
     const opened = yield* input.pushHooks === undefined
-      ? opening
-      : opening.pipe(
+      ? targeted
+      : targeted.pipe(
           Effect.provideService(
             GitVcsDriver.RepositoryHooks,
             input.pushHooks === "off"
@@ -3704,8 +3727,7 @@ export const make = Effect.gen(function* () {
           ),
         );
     const openedAsDraft =
-      opened.status === "created" &&
-      (yield* sourceControlProvider(input.cwd)).createsDraftChangeRequests === true;
+      opened.status === "created" && provider.createsDraftChangeRequests === true;
     // The pull request is open either way, so a draft that could not be made is reported with it.
     const notDrafted =
       input.draft === true && !openedAsDraft ? yield* draftOpened(input, opened) : undefined;

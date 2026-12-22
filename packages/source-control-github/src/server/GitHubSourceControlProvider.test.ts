@@ -12,7 +12,10 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
-import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
+import {
+  ChangeRequestTarget,
+  userFacingSourceControlDetail,
+} from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -560,6 +563,72 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
 });
 
 describe("GitHubSourceControlProvider writes", () => {
+  it.effect(
+    "pins agent PRs to origin or the requested repository even when gh targets upstream",
+    () => {
+      const paths: string[] = [];
+      const { layer } = harness({
+        remotes: remotesOutput(
+          ["origin", "git@github.com:me/old.git"],
+          ["upstream", "https://github.com/acme/web.git"],
+        ),
+        resolved: "remote.upstream.gh-resolved base",
+        api: {
+          rest: ({ path, body }) =>
+            Effect.sync(() => {
+              if (path.endsWith("/pulls")) {
+                assert.include(body, {
+                  head: path.startsWith("repos/me/") ? "feature" : "me:feature",
+                });
+                paths.push(path);
+                return restResponse({ number: 1 }, 201);
+              }
+              const repo = path === "repos/me/old" ? "me/web" : path.slice(6);
+              return restResponse({
+                id: repo === "me/web" ? 1 : 2,
+                full_name: repo,
+                html_url: `https://github.com/${repo}`,
+                ssh_url: `git@github.com:${repo}.git`,
+                default_branch: "main",
+              });
+            }),
+        },
+      });
+      return Effect.gen(function* () {
+        const gh = yield* GitHubSourceControlProvider.make;
+        const fs = yield* FileSystem.FileSystem;
+        const bodyFile = yield* fs.makeTempFileScoped();
+        const cwd = "/repo";
+        const context = githubContext("github.com");
+        const resolve = gh.resolveChangeRequestTarget!;
+        for (const repository of [undefined, "acme/web"]) {
+          const target = yield* resolve({ cwd, context, repository });
+          assert.strictEqual(target.remoteRepository, "me/web");
+          const pinned = Effect.provideService(ChangeRequestTarget, target);
+          const same = yield* gh.createsChangeRequestsIn!({
+            cwd,
+            context,
+            repository: target.remoteRepository,
+          }).pipe(pinned);
+          yield* gh
+            .createChangeRequest({
+              cwd,
+              baseRefName: "main",
+              headSelector: same ? "feature" : "me:feature",
+              title: "PR",
+              bodyFile,
+            })
+            .pipe(pinned);
+        }
+        yield* resolve({ cwd, context, repository: "../web" }).pipe(Effect.flip);
+        assert.deepStrictEqual(paths, ["repos/me/web/pulls", "repos/acme/web/pulls"]);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(HostProcess.Environment, { GH_REPO: "acme/web" }),
+      );
+    },
+  );
+
   it.effect("creates a cross-repository pull request with an owner:branch head", () => {
     const requests: Array<GitHubRest.GitHubRestInput> = [];
     const { layer } = harness({

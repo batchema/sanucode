@@ -128,6 +128,21 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   return path.length > 0 ? path : null;
 }
 
+/** Both names are canonical, even when the checkout still has a pre-rename URL. */
+interface ChangeRequestTarget {
+  readonly host: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly defaultBranch: string | null;
+  readonly remoteName: string;
+  readonly remoteRepository: string;
+}
+
+export const ChangeRequestTarget = Context.Reference<ChangeRequestTarget | null>(
+  "t3/SourceControlProvider/ChangeRequestTarget",
+  { defaultValue: () => null },
+);
+
 export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
   {
@@ -171,6 +186,11 @@ export class SourceControlProvider extends Context.Service<
       }) => Effect.Effect<SourceControlProviderContext | null, SourceControlProviderError>;
     }) => Effect.Effect<string | null, SourceControlProviderError>;
     readonly resolveLink?: ResolveSourceControlLink;
+    readonly resolveChangeRequestTarget?: (input: {
+      readonly cwd: string;
+      readonly context: SourceControlProviderContext | null;
+      readonly repository?: string | undefined;
+    }) => Effect.Effect<ChangeRequestTarget, SourceControlProviderError>;
     /**
      * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of the
      * context's remote, for a host whose tools let configuration outside the remotes name another

@@ -1319,6 +1319,7 @@ const make = Effect.gen(function* () {
             .createPullRequest({
               cwd,
               headBranch: input.head,
+              repository: input.repository,
               projectId: project.id,
               title: input.title,
               body: input.body,
