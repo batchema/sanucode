@@ -156,7 +156,11 @@ families. Keep the original data if you need full history.
 ## Workspace view
 
 Chat opens by default. In a project on desktop or the web, choose **Workspace** in the title
-bar or command palette. Use **Go to file** to find a document. Open two files and choose
+bar or command palette. Each thread remembers its view until you reload the app. Switching
+threads from the sidebar restores that thread’s view. Choosing a conversation or checkout
+inside Workspace keeps the editor open.
+
+Use **Go to file** to find a document. Open two files and choose
 **Split editor** to work side by side. **Focus mode** hides the surrounding panels.
 Choose **Chat** to return to the conversation.
 

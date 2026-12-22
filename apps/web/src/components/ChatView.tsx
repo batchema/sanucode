@@ -1,4 +1,9 @@
-import { useWorkspaceMode, useWorkspaceLayout, workspaceKey } from "./workspace/workspace";
+import {
+  updateThreadView,
+  useThreadView,
+  useWorkspaceLayout,
+  workspaceKey,
+} from "./workspace/workspace";
 import { WorkspaceSwitch } from "./workspace/WorkspaceSwitch";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -1350,11 +1355,6 @@ export default function ChatView(props: ChatViewProps) {
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
-  const activeRightPanelSurface = rightPanelState.isOpen
-    ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
-      null)
-    : null;
-  const diffOpen = activeRightPanelSurface?.kind === "diff";
   const activePreviewState = useThreadPreviewState(activeThreadRef);
   const activePreviewServerEpoch = activePreviewState.serverEpoch;
   const resolvePreviewRuntimeTabId = activeThreadRef
@@ -1369,7 +1369,6 @@ export default function ChatView(props: ChatViewProps) {
     ),
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
-  const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
   const activeThreadEnvironmentId = activeThread?.environmentId;
   const activeThreadProjectId = activeThread?.projectId;
   const activeProjectRef =
@@ -1380,7 +1379,11 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
-  const workspaceRequested = useWorkspaceMode((state) => state.enabled);
+  const {
+    enabled: workspaceRequested,
+    focus: focusMode,
+    includeFile,
+  } = useThreadView(routeThreadKey);
   const workspaceEligible =
     !embedded &&
     !poppedOut &&
@@ -1392,6 +1395,12 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelOpen = !inWorkspace && rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
+  const activeRightPanelSurface = rightPanelOpen
+    ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
+      null)
+    : null;
+  const diffOpen = activeRightPanelSurface?.kind === "diff";
+  const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
   // store's own object. An object built in this render is new each time, and renders forever.
   const rightPanelPresence = usePanelPresence(
@@ -3573,8 +3582,6 @@ export default function ChatView(props: ChatViewProps) {
     ? workspaceKey(environmentId, activeWorkspaceRoot)
     : "sanu.workspace.inactive";
   const workspace = useWorkspaceLayout(layoutKey);
-  const [includeFile, setIncludeFile] = useState(true);
-  const [focusMode, setFocusMode] = useState(false);
   const dockOpen = inWorkspace && workspace.layout.agent && !focusMode;
 
   const { onSend, captureDetachedSend } = useComposerSend({
@@ -4947,7 +4954,7 @@ export default function ChatView(props: ChatViewProps) {
           <Suspense
             fallback={
               <div className="col-span-full flex h-(--workspace-topbar-height) items-center justify-end px-3">
-                <WorkspaceSwitch workspace />
+                <WorkspaceSwitch threadKey={routeThreadKey} />
               </div>
             }
           >
@@ -4974,15 +4981,17 @@ export default function ChatView(props: ChatViewProps) {
               toggleTerminal={toggleTerminalVisibilityStable}
               worktree={activeThreadWorktreePath}
               focus={focusMode}
-              setFocus={setFocusMode}
+              setFocus={(focus) => updateThreadView(routeThreadKey, { focus })}
               includeFile={includeFile}
-              toggleFile={() => setIncludeFile(!includeFile)}
-              openThread={(thread) =>
+              toggleFile={() => updateThreadView(routeThreadKey, { includeFile: !includeFile })}
+              openThread={(thread) => {
+                const ref = scopeThreadRef(thread.environmentId, thread.id);
+                updateThreadView(scopedThreadKey(ref), { enabled: true });
                 void navigate({
                   to: "/$environmentId/$threadId",
-                  params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-                })
-              }
+                  params: buildThreadRouteParams(ref),
+                });
+              }}
             />
           </Suspense>
         ) : null}

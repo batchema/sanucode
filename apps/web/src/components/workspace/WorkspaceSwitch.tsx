@@ -9,9 +9,10 @@ import {
   MenuRadioItemIndicator,
   MenuTrigger,
 } from "../ui/menu";
-import { useWorkspaceMode } from "./workspace";
+import { updateThreadView, useThreadView } from "./workspace";
 
-export function WorkspaceSwitch({ workspace = false }: { workspace?: boolean }) {
+export function WorkspaceSwitch({ threadKey }: { threadKey: string }) {
+  const workspace = useThreadView(threadKey).enabled;
   const gt = useGT();
   const views = [
     { value: "chat", label: gt`Chat`, icon: MessageCircleIcon },
@@ -28,7 +29,7 @@ export function WorkspaceSwitch({ workspace = false }: { workspace?: boolean }) 
       <MenuPopup align="end" sideOffset={6}>
         <MenuRadioGroup
           value={current.value}
-          onValueChange={(value) => useWorkspaceMode.setState({ enabled: value === "workspace" })}
+          onValueChange={(value) => updateThreadView(threadKey, { enabled: value === "workspace" })}
         >
           {views.map(({ value, label, icon: Icon }) => (
             <MenuRadioItem key={value} value={value} closeOnClick>

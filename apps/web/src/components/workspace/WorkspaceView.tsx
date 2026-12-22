@@ -36,7 +36,13 @@ import FileBrowserPanel from "../files/FileBrowserPanel";
 import FilePreviewPanel from "../files/FilePreviewPanel";
 import { FileSurfaceAction } from "../files/fileSurfaceChrome";
 import { WorkspaceSwitch } from "./WorkspaceSwitch";
-import { openTab, closeTab, useWorkspaceMode, type useWorkspaceLayout } from "./workspace";
+import {
+  openTab,
+  closeTab,
+  updateThreadView,
+  useWorkspaceMode,
+  type useWorkspaceLayout,
+} from "./workspace";
 
 type PreviewProps = Pick<
   ComponentProps<typeof FilePreviewPanel>,
@@ -99,6 +105,10 @@ export default function WorkspaceView({
   const environmentNames = new Map(environments.map((env) => [env.environmentId, env.label]));
   const threads = useVisibleThreadShells();
   const start = useNewThreadHandler();
+  const openDraftInWorkspace = (threadId: ThreadId) =>
+    updateThreadView(scopedThreadKey({ environmentId: preview.environmentId, threadId }), {
+      enabled: true,
+    });
   const [reveal, setReveal] = useState({ path: "", line: null as number | null, id: 0 });
   const [pending, setPending] = useState<readonly string[]>([]);
   const input = useRef<HTMLInputElement>(null);
@@ -167,7 +177,7 @@ export default function WorkspaceView({
         state.byThreadKey[threadKey] !== prev.byThreadKey[threadKey] &&
         state.byThreadKey[threadKey]?.isOpen
       )
-        useWorkspaceMode.setState({ enabled: false });
+        updateThreadView(threadKey, { enabled: false });
     });
     return () => {
       unsubscribe();
@@ -258,6 +268,7 @@ export default function WorkspaceView({
                   if (local) openThread(local);
                   else
                     void start(scopeProjectRef(project.environmentId, project.id), {
+                      beforeNavigate: openDraftInWorkspace,
                       envMode: "local",
                       worktreePath: null,
                       branch: null,
@@ -287,7 +298,7 @@ export default function WorkspaceView({
           </Menu>
         </div>
         <div className="flex items-center gap-1">
-          <WorkspaceSwitch workspace />
+          <WorkspaceSwitch threadKey={threadKey} />
           <FileSurfaceAction label={gt`Open reference`} onPress={chooseReference}>
             <BookOpenIcon />
           </FileSurfaceAction>
@@ -502,6 +513,7 @@ export default function WorkspaceView({
                 label={gt`New thread`}
                 onPress={() => {
                   void start(scopeProjectRef(project.environmentId, project.id), {
+                    beforeNavigate: openDraftInWorkspace,
                     worktreePath: worktree,
                     branch,
                     envMode: worktree ? "worktree" : "local",

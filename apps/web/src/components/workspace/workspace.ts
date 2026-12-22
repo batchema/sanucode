@@ -1,3 +1,5 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -39,8 +41,11 @@ export function closeTab(layout: Layout, path: string): Layout {
   };
 }
 
+const chatView = { enabled: false, focus: false, includeFile: true };
+type ThreadView = typeof chatView;
+
 export const useWorkspaceMode = create<{
-  enabled: boolean;
+  views: ReadonlyMap<string, ThreadView>;
   mounted: {
     threadKey: string;
     open: (path: string, line: number | null) => void;
@@ -50,7 +55,40 @@ export const useWorkspaceMode = create<{
     toggleAgent: () => void;
   } | null;
   reference: { key: string; file: File } | null;
-}>(() => ({ enabled: false, mounted: null, reference: null }));
+}>(() => ({ views: new Map(), mounted: null, reference: null }));
+
+export function useThreadView(threadKey: string | null) {
+  return useWorkspaceMode((state) =>
+    threadKey === null ? chatView : (state.views.get(threadKey) ?? chatView),
+  );
+}
+
+export function updateThreadView(threadKey: string, change: Partial<ThreadView>) {
+  useWorkspaceMode.setState((state) => {
+    const current = state.views.get(threadKey) ?? chatView;
+    const next = { ...current, ...change };
+    if (!next.enabled) next.focus = false;
+    const views = new Map(state.views);
+    if (!next.enabled && next.includeFile) views.delete(threadKey);
+    else views.set(threadKey, next);
+    return { views };
+  });
+}
+
+export function moveDraftView(from: ScopedThreadRef | undefined, to: ScopedThreadRef | undefined) {
+  if (!from || !to || (from.environmentId === to.environmentId && from.threadId === to.threadId))
+    return;
+  const previous = scopedThreadKey(scopeThreadRef(from.environmentId, from.threadId));
+  const destination = scopedThreadKey(scopeThreadRef(to.environmentId, to.threadId));
+  useWorkspaceMode.setState((state) => {
+    const view = state.views.get(previous);
+    if (!view) return state;
+    const views = new Map(state.views);
+    views.delete(previous);
+    views.set(destination, view);
+    return { views };
+  });
+}
 
 export function useWorkspaceLayout(key: string) {
   const [layout, update] = useLocalStorage(key, initial, Layout);
