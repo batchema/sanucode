@@ -1,4 +1,5 @@
-import { setWorkspaceEnabled, useWorkspaceEnabled, useWorkspaceMode } from "./workspace/workspace";
+import { useThreadPopout } from "../threadPopoutStore";
+import { updateThreadView, useThreadView, useWorkspaceMode } from "./workspace/workspace";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -593,9 +594,9 @@ function OpenCommandPaletteDialog(props: {
   const issuesPanelEnvironmentId =
     environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
       ?.environmentId ?? null;
-  const threadPanelRef = activeThread
+  const previewPanelThreadRef = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
-    : paletteRouteTarget?.kind === "draft" && activeDraftThread?.threadId
+    : activeDraftThread
       ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
       : null;
   const referencePanelRef =
@@ -607,11 +608,12 @@ function OpenCommandPaletteDialog(props: {
         ? issuesPanelEnvironmentId !== null
           ? ISSUES_PANEL_REF
           : null
-        : threadPanelRef;
-  const activeCopyThreadOrDraft =
-    activeThread ?? (paletteRouteTarget?.kind === "draft" ? activeDraftThread : null);
-  const workspaceThreadKey = threadPanelRef ? scopedThreadKey(threadPanelRef) : null;
-  const inWorkspace = useWorkspaceEnabled(workspaceThreadKey);
+        : previewPanelThreadRef;
+  const activeCopyThreadOrDraft = activeThread ?? activeDraftThread;
+  const poppedOut = useThreadPopout(previewPanelThreadRef);
+  const workspaceThreadKey =
+    previewPanelThreadRef && !poppedOut ? scopedThreadKey(previewPanelThreadRef) : null;
+  const inWorkspace = useThreadView(workspaceThreadKey).enabled;
   const workspace = useWorkspaceMode((state) =>
     state.mounted?.threadKey === workspaceThreadKey ? state.mounted : null,
   );
@@ -952,11 +954,6 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
-  const previewPanelThreadRef = activeThread
-    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
-    : activeDraftThread
-      ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
-      : null;
   const activeThreadPreviewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
@@ -2013,7 +2010,7 @@ function OpenCommandPaletteDialog(props: {
         <FileSearchIcon className={ITEM_ICON_CLASS} />
       ),
       run: async () => {
-        setWorkspaceEnabled(workspaceThreadKey, !inWorkspace);
+        updateThreadView(workspaceThreadKey, { enabled: !inWorkspace });
       },
     });
   }

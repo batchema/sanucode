@@ -83,6 +83,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "./composerDraftStore";
+import { updateThreadView, useWorkspaceMode } from "./components/workspace/workspace";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { insertInlineContextReference } from "./lib/composerContextReferences";
 import {
@@ -899,7 +900,7 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(draftByKey(draftId)?.prompt).toBe("retry work");
   });
 
-  it("clears branch and worktree but keeps env mode when remapping a draft to another environment", () => {
+  it("clears branch and worktree but keeps env mode and the workspace view when remapping a draft to another environment", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, {
       threadId,
@@ -909,10 +910,18 @@ describe("composerDraftStore project draft thread mapping", () => {
       startFromOrigin: true,
     });
 
+    const localKey = scopedThreadKey(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
+    const remoteKey = scopedThreadKey(scopeThreadRef(OTHER_TEST_ENVIRONMENT_ID, threadId));
+    onTestFinished(() => useWorkspaceMode.setState(useWorkspaceMode.getInitialState()));
+    updateThreadView(localKey, { enabled: true, includeFile: false });
+
     store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), remoteProjectRef, draftId, {
       threadId,
     });
 
+    const { views } = useWorkspaceMode.getState();
+    expect(views.has(localKey)).toBe(false);
+    expect(views.get(remoteKey)).toMatchObject({ enabled: true, includeFile: false });
     expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
       environmentId: OTHER_TEST_ENVIRONMENT_ID,
       projectId,

@@ -39,7 +39,7 @@ import { WorkspaceSwitch } from "./WorkspaceSwitch";
 import {
   openTab,
   closeTab,
-  setWorkspaceEnabled,
+  updateThreadView,
   useWorkspaceMode,
   type useWorkspaceLayout,
 } from "./workspace";
@@ -106,7 +106,9 @@ export default function WorkspaceView({
   const threads = useVisibleThreadShells();
   const start = useNewThreadHandler();
   const openDraftInWorkspace = (threadId: ThreadId) =>
-    setWorkspaceEnabled(scopedThreadKey({ environmentId: preview.environmentId, threadId }), true);
+    updateThreadView(scopedThreadKey({ environmentId: preview.environmentId, threadId }), {
+      enabled: true,
+    });
   const [reveal, setReveal] = useState({ path: "", line: null as number | null, id: 0 });
   const [pending, setPending] = useState<readonly string[]>([]);
   const input = useRef<HTMLInputElement>(null);
@@ -175,7 +177,7 @@ export default function WorkspaceView({
         state.byThreadKey[threadKey] !== prev.byThreadKey[threadKey] &&
         state.byThreadKey[threadKey]?.isOpen
       )
-        setWorkspaceEnabled(threadKey, false);
+        updateThreadView(threadKey, { enabled: false });
     });
     return () => {
       unsubscribe();

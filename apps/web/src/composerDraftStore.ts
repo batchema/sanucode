@@ -8,6 +8,7 @@ import {
   clearComposerDraftHistoryWhere,
   forgetComposerDraftEditorState,
 } from "./components/chat/composerDraftHistoryCache";
+import { moveDraftView } from "./components/workspace/workspace";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
@@ -3053,6 +3054,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (normalizedLogicalProjectKey.length === 0 || draftId.length === 0) {
             return;
           }
+          const previous = get().draftThreadsByThreadKey[draftId];
           set((state) => {
             const existingThread = state.draftThreadsByThreadKey[draftId];
             const nextDraftThread = createDraftThreadState(
@@ -3143,6 +3145,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
             };
           });
+          moveDraftView(previous, get().draftThreadsByThreadKey[draftId]);
         },
         setProjectDraftThreadId: (projectRef, draftId, options) => {
           get().setLogicalProjectDraftThreadId(
@@ -3157,6 +3160,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          const previous = get().draftThreadsByThreadKey[threadKey];
           set((state) => {
             const existing = state.draftThreadsByThreadKey[threadKey];
             if (!existing) {
@@ -3284,6 +3288,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : {}),
             };
           });
+          moveDraftView(previous, get().draftThreadsByThreadKey[threadKey]);
         },
         clearProjectDraftThreadId: (projectRef) => {
           set((state) => {
@@ -5048,6 +5053,7 @@ export function restoreFailedDraftThread(
       },
     },
   }));
+  moveDraftView(draftThread, useComposerDraftStore.getState().draftThreadsByThreadKey[draftId]);
 }
 
 export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {
