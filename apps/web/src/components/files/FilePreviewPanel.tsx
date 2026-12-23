@@ -89,6 +89,7 @@ import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hoo
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
+import { isLocalFile, readLocalFile } from "~/lib/localFiles";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
@@ -181,10 +182,13 @@ import {
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
+/** File tabs belong to the checkout, so every thread there shares a file's scroll position. */
+const FILE_TAB_SCOPE = "workspace";
+
 type MarkdownView = MarkdownEditor | "sanu-writer-source";
 
 interface FilePreviewPanelProps {
-  workspaceMode?: boolean;
+  explorerSide?: "left" | "right" | undefined;
   environmentId: EnvironmentId;
   cwd: string;
   projectName: string;
@@ -1498,12 +1502,7 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       : props.relativePath;
   const positionKey =
     props.attachment === undefined && relativePath !== null
-      ? previewPositionKey(
-          props.environmentId,
-          props.workspaceMode ? "workspace" : props.threadRef.threadId,
-          props.cwd,
-          relativePath,
-        )
+      ? previewPositionKey(props.environmentId, FILE_TAB_SCOPE, props.cwd, relativePath)
       : null;
   return (
     <PreviewPositionKey value={positionKey}>
@@ -1513,7 +1512,7 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
 }
 
 function FilePreviewPanelContent({
-  workspaceMode,
+  explorerSide = "right",
   environmentId,
   cwd,
   projectName,
@@ -1535,9 +1534,8 @@ function FilePreviewPanelContent({
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
-  const surfaceKey = workspaceMode ? "workspace" : threadRef.threadId;
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
-    if (pending && !workspaceMode) useRightPanelStore.getState().keepFile(threadRef, path);
+    if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
     onPendingChange(path, pending);
   });
   const relativePath =
@@ -1629,13 +1627,11 @@ function FilePreviewPanelContent({
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
-  const showExplorer =
-    !workspaceMode &&
-    shouldShowFileExplorer({
-      relativePath: previewPath,
-      explorerOpen,
-      attachmentOpen: attachment !== undefined,
-    });
+  const showExplorer = shouldShowFileExplorer({
+    relativePath: previewPath,
+    explorerOpen,
+    attachmentOpen: attachment !== undefined,
+  });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
     false,
@@ -2102,7 +2098,7 @@ function FilePreviewPanelContent({
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {!workspaceMode && !isHostFile && previewPath !== null ? (
+          {!isHostFile && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}
@@ -2158,14 +2154,16 @@ function FilePreviewPanelContent({
               name={attachment.name}
               mimeType={attachment.mimeType}
               sizeBytes={attachment.sizeBytes}
-              asset={{ environmentId, attachmentId: attachment.id }}
+              {...(isLocalFile(attachment.id)
+                ? { file: readLocalFile(attachment.id) }
+                : { asset: { environmentId, attachmentId: attachment.id } })}
               htmlRender={attachment.htmlRender === true}
               onAttachFile={onAttachFile}
               threadRef={threadRef}
             />
           ) : relativePath && isVideo && absolutePath ? (
             <WorkspaceVideoPreview
-              key={`${environmentId}:${surfaceKey}:${absolutePath}`}
+              key={`${environmentId}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
@@ -2176,7 +2174,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview
-              key={`${environmentId}:${surfaceKey}:${absolutePath}`}
+              key={`${environmentId}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
@@ -2211,7 +2209,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && absolutePath && showsLargeText ? (
             <WorkspaceLargeTextPreview
-              key={`${surfaceKey}:${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
+              key={`${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
               environmentId={environmentId}
               threadRef={threadRef}
               absolutePath={absolutePath}
@@ -2252,7 +2250,7 @@ function FilePreviewPanelContent({
               onPendingChange={handlePendingChange}
             >
               <WorkspaceDocumentPreview
-                key={`${environmentId}:${surfaceKey}:${absolutePath}`}
+                key={`${environmentId}:${absolutePath}`}
                 environmentId={environmentId}
                 threadRef={threadRef}
                 draft={draft}
@@ -2346,7 +2344,7 @@ function FilePreviewPanelContent({
               />
             ) : tableDelimiter && renderTable ? (
               <DelimitedTablePreview
-                key={`${surfaceKey}:${relativePath}`}
+                key={relativePath}
                 name={relativePath}
                 text={file.data.contents}
                 truncated={file.data.truncated}
@@ -2357,7 +2355,7 @@ function FilePreviewPanelContent({
               isHostFile ||
               !canWriteFiles ? (
               <WorkspaceSourcePreview
-                key={`${surfaceKey}:${relativePath}`}
+                key={relativePath}
                 cwd={cwd}
                 name={relativePath}
                 text={file.data.contents}
@@ -2368,7 +2366,7 @@ function FilePreviewPanelContent({
             ) : (
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
-                  key={`${surfaceKey}:${relativePath}:${resolvedTheme}`}
+                  key={`${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}
@@ -2387,7 +2385,10 @@ function FilePreviewPanelContent({
           ) : null}
         </div>
         {showExplorer ? (
-          <FileExplorerPane resizable={Boolean(previewPath)}>
+          <FileExplorerPane
+            resizable={Boolean(previewPath)}
+            edge={explorerSide === "left" ? "right" : "left"}
+          >
             <div
               className="contents"
               onClick={focusEditorOnTreeRowClickOrEnter}
@@ -2411,7 +2412,7 @@ function FilePreviewPanelContent({
                 onOpenFilePreview={(path) => {
                   // Commit the preview choice with the synchronous panel navigation.
                   flushSync(() => {
-                    const key = previewPositionKey(environmentId, surfaceKey, cwd, path);
+                    const key = previewPositionKey(environmentId, FILE_TAB_SCOPE, cwd, path);
                     selectEditor("t3-viewer", key, null);
                     setRenderMarkdownPreferred(true);
                     onOpenFile(path);

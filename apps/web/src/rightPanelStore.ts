@@ -1,4 +1,3 @@
-import { useWorkspaceMode } from "./components/workspace/workspace";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -9,6 +8,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { isLocalFile } from "./lib/localFiles";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -144,7 +144,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -172,6 +172,10 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
+  /** The user swapped the panels: this one is primary and the chat is the narrow column. */
+  panelPrimary?: true;
+  /** The user turned off the link to the open file that a primary panel adds to messages. */
+  omitsOpenFile?: true;
   proactiveDiffTurnId?: RunId;
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
@@ -185,6 +189,10 @@ export interface ThreadPanelVisibility {
 
 interface RightPanelStoreState {
   byThreadKey: Record<string, ThreadRightPanelState>;
+  /** The open workspace files of each checkout, which every thread working there shows as tabs. */
+  fileTabsByCheckout: Record<string, readonly FileSurface[]>;
+  /** The checkout whose file tabs each thread shows; absent until the thread is first viewed. */
+  checkoutByThreadKey: Record<string, string>;
   pendingMaximizeThreadKey: string | null;
   requestMaximize: (ref: ScopedThreadRef) => void;
   consumeMaximizeRequest: (ref: ScopedThreadRef) => boolean;
@@ -303,7 +311,8 @@ interface RightPanelStoreState {
     /** For tabs that closed: the tab that opened each one, to return to when it was active. */
     openerTabIds?: ReadonlyMap<string, string>,
   ) => void;
-  reconcileFileSurfaces: (ref: ScopedThreadRef, workspaceAvailable: boolean) => void;
+  /** Shows `checkout`'s file tabs in the thread's panel, or none when it has no checkout. */
+  reconcileFileSurfaces: (ref: ScopedThreadRef, checkout: string | null) => void;
   /** Drops panel terminals the server listed before, in the same snapshot, and no longer does. */
   reconcileTerminalSurfaces: (
     ref: ScopedThreadRef,
@@ -313,6 +322,11 @@ interface RightPanelStoreState {
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
+  /** Exchanges the chat and the panel. A closed panel opens as the primary one. */
+  swapPanels: (ref: ScopedThreadRef, inPopout?: boolean) => void;
+  setOmitsOpenFile: (ref: ScopedThreadRef, omits: boolean) => void;
+  /** Keeps a draft's arrangement when it moves to another environment. */
+  moveArrangement: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
   toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
   setThreadPanelOpen: (
     ref: ScopedThreadRef,
@@ -368,6 +382,15 @@ const browserSurface = (tabId: string | null): RightPanelSurface =>
     : { id: "browser:new", kind: "preview", resourceId: null };
 
 type FileSurface = Extract<RightPanelSurface, { kind: "file" }>;
+
+export function rightPanelCheckoutKey(environmentId: string, workspaceRoot: string): string {
+  return JSON.stringify([environmentId, workspaceRoot]);
+}
+
+/** An attachment belongs to its thread; a workspace file belongs to the checkout. */
+function isCheckoutFile(surface: RightPanelSurface): surface is FileSurface {
+  return surface.kind === "file" && surface.attachment === undefined;
+}
 
 export function isPreviewFileSurface(
   surface: RightPanelSurface,
@@ -533,6 +556,8 @@ const updateThreadStateMap = (
     !next.isOpen &&
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
+    !next.panelPrimary &&
+    !next.omitsOpenFile &&
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined &&
     next.proactiveSubagentsKey === undefined &&
@@ -564,8 +589,74 @@ const updateThreadPanelVisibilityMap = (
 
 type RightPanelStoreData = Pick<
   RightPanelStoreState,
-  "byThreadKey" | "threadPanelVisibilityByThreadKey"
+  "byThreadKey" | "threadPanelVisibilityByThreadKey" | "fileTabsByCheckout" | "checkoutByThreadKey"
 >;
+
+const NO_FILE_TABS: readonly FileSurface[] = [];
+
+function sameSurfaces(a: readonly RightPanelSurface[], b: readonly RightPanelSurface[]) {
+  return a.length === b.length && a.every((surface, index) => surface === b[index]);
+}
+
+function keptFile(file: FileSurface): FileSurface {
+  if (file.tabMode === undefined) return file;
+  const { tabMode: _tabMode, ...kept } = file;
+  return kept;
+}
+
+/** Both lists' tabs, each file at its latest reveal, with at most one of them a preview. */
+function mergeFileTabs(shared: readonly FileSurface[], own: readonly FileSurface[]) {
+  const merged = new Map<string, FileSurface>(shared.map((file) => [file.id, file]));
+  for (const file of own) {
+    const existing = merged.get(file.id);
+    const latest = existing && existing.revealRequestId >= file.revealRequestId ? existing : file;
+    merged.set(
+      file.id,
+      existing && !(existing.tabMode && file.tabMode) ? keptFile(latest) : latest,
+    );
+  }
+  const files = [...merged.values()];
+  const preview = files.findLastIndex(isPreviewFileSurface);
+  return files.map((file, index) => (index === preview ? file : keptFile(file)));
+}
+
+/** The thread's panel with exactly `files` as its workspace file tabs, its other tabs in place. */
+function withCheckoutFiles(
+  current: ThreadRightPanelState,
+  files: readonly FileSurface[],
+): ThreadRightPanelState {
+  if (sameSurfaces(current.surfaces.filter(isCheckoutFile), files)) return current;
+  const remaining = [...files];
+  const surfaces = current.surfaces.flatMap<RightPanelSurface>((surface) => {
+    if (!isCheckoutFile(surface)) return [surface];
+    const file = remaining.shift();
+    return file ? [file] : [];
+  });
+  surfaces.push(...remaining);
+  const closed = new Set(
+    current.surfaces
+      .filter((surface) => !surfaces.some((entry) => entry.id === surface.id))
+      .map((surface) => surface.id),
+  );
+  const { activeSurfaceId, isOpen } = withoutSurfaces(current, closed);
+  return {
+    ...current,
+    surfaces,
+    isOpen: isOpen || (current.isOpen && surfaces.length > 0),
+    // A closed panel with nothing selected opens on a file, not on the launcher.
+    activeSurfaceId:
+      activeSurfaceId ?? (!current.isOpen || closed.size > 0 ? (files.at(-1)?.id ?? null) : null),
+  };
+}
+
+/** The thread's panel as a view of it would show it, with its checkout's current file tabs. */
+const shownThreadState = (state: RightPanelStoreData, threadKey: string): ThreadRightPanelState => {
+  const thread = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  const checkout = state.checkoutByThreadKey[threadKey];
+  return checkout === undefined
+    ? thread
+    : withCheckoutFiles(thread, state.fileTabsByCheckout[checkout] ?? NO_FILE_TABS);
+};
 
 const updateThread = (
   state: RightPanelStoreData,
@@ -573,8 +664,21 @@ const updateThread = (
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): RightPanelStoreData => {
   const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, updater);
+  const checkout = state.checkoutByThreadKey[threadKey];
+  const openFiles =
+    checkout === undefined ? undefined : (state.fileTabsByCheckout[checkout] ?? NO_FILE_TABS);
+  // Another thread can have changed the checkout's tabs since this one was last shown.
+  const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, () =>
+    updater(shownThreadState(state, threadKey)),
+  );
   const next = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  let { fileTabsByCheckout } = state;
+  if (checkout !== undefined && openFiles !== undefined) {
+    const files = next.surfaces.filter(isCheckoutFile);
+    if (!sameSurfaces(files, openFiles)) {
+      fileTabsByCheckout = { ...fileTabsByCheckout, [checkout]: files };
+    }
+  }
   let threadPanelVisibilityByThreadKey = state.threadPanelVisibilityByThreadKey;
 
   if (!current.isOpen && next.isOpen) {
@@ -595,7 +699,12 @@ const updateThread = (
     );
   }
 
-  return { byThreadKey, threadPanelVisibilityByThreadKey };
+  return {
+    byThreadKey,
+    threadPanelVisibilityByThreadKey,
+    fileTabsByCheckout,
+    checkoutByThreadKey: state.checkoutByThreadKey,
+  };
 };
 
 const automaticUpdate = (
@@ -670,6 +779,7 @@ const userActionOnThread = (
       : updated.threadPanelVisibilityByThreadKey;
   return {
     byThreadKey: updated.byThreadKey,
+    fileTabsByCheckout: updated.fileTabsByCheckout,
     threadPanelVisibilityByThreadKey,
     userActionRevisionByThreadKey: {
       ...state.userActionRevisionByThreadKey,
@@ -706,6 +816,21 @@ const withoutSurfaces = (
     surfaces,
     activeSurfaceId,
   };
+};
+
+/** Local files live in this page's memory, so their tabs do not outlive it. */
+const persistableThreadState = (thread: ThreadRightPanelState): ThreadRightPanelState => {
+  const kept = withoutSurfaces(
+    thread,
+    new Set(
+      thread.surfaces.flatMap((surface) =>
+        surface.kind === "file" && surface.attachment && isLocalFile(surface.attachment.id)
+          ? [surface.id]
+          : [],
+      ),
+    ),
+  );
+  return { ...kept, surfaces: kept.surfaces.map(withoutReveal) };
 };
 
 const withoutTerminal = (
@@ -765,13 +890,19 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
-export function migratePersistedRightPanelState(persistedState: unknown): {
-  byThreadKey: Record<string, ThreadRightPanelState>;
-  threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
-} {
+export function migratePersistedRightPanelState(
+  persistedState: unknown,
+  version = RIGHT_PANEL_STORAGE_VERSION,
+): RightPanelStoreData {
   if (!persistedState || typeof persistedState !== "object") {
-    return { byThreadKey: {}, threadPanelVisibilityByThreadKey: {} };
+    return {
+      byThreadKey: {},
+      threadPanelVisibilityByThreadKey: {},
+      fileTabsByCheckout: {},
+      checkoutByThreadKey: {},
+    };
   }
+  const saved = persistedState as Partial<RightPanelStoreData>;
   const byThreadKey =
     "byThreadKey" in persistedState &&
     persistedState.byThreadKey &&
@@ -922,12 +1053,21 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                 dedupedSurfaces.find(
                   (surface) => surface.id === savedActiveSurfaceId && isPreviewFileSurface(surface),
                 )?.id ?? dedupedSurfaces.find(isPreviewFileSurface)?.id;
-              const surfaces = dedupedSurfaces.map((surface) => {
+              const surfaces = dedupedSurfaces.flatMap<RightPanelSurface>((surface) => {
+                // File tabs were per thread before 18. Only the one in view joins the checkout's,
+                // or every old thread would add all of its own.
+                if (
+                  version < 18 &&
+                  isCheckoutFile(surface) &&
+                  (surface.id !== savedActiveSurfaceId || validThreadState?.isOpen === false)
+                ) {
+                  return [];
+                }
                 if (!isPreviewFileSurface(surface) || surface.id === preferredPreviewId) {
-                  return surface;
+                  return [surface];
                 }
                 const { tabMode: _tabMode, ...kept } = surface;
-                return kept;
+                return [kept];
               });
               const rawActiveSurfaceId =
                 typeof savedActiveSurfaceId === "string" &&
@@ -973,6 +1113,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
+                  ...(validThreadState?.panelPrimary === true
+                    ? { panelPrimary: true as const }
+                    : {}),
+                  ...(validThreadState?.omitsOpenFile === true
+                    ? { omitsOpenFile: true as const }
+                    : {}),
                 },
               ];
             }),
@@ -993,7 +1139,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
           }),
         )
       : {};
-  return { byThreadKey, threadPanelVisibilityByThreadKey };
+  return {
+    byThreadKey,
+    threadPanelVisibilityByThreadKey,
+    fileTabsByCheckout: saved.fileTabsByCheckout ?? {},
+    checkoutByThreadKey: saved.checkoutByThreadKey ?? {},
+  };
 }
 
 // One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
@@ -1023,6 +1174,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
     (set, get) => ({
       byThreadKey: {},
+      fileTabsByCheckout: {},
+      checkoutByThreadKey: {},
       pendingMaximizeThreadKey: null,
       requestMaximize: (ref) => set({ pendingMaximizeThreadKey: scopedThreadKey(ref) }),
       consumeMaximizeRequest: (ref) => {
@@ -1116,16 +1269,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         return opened;
       },
       open: (ref, kind) => {
-        const workspace = useWorkspaceMode.getState().mounted;
-        if (
-          kind === "files" &&
-          workspace &&
-          workspace.threadKey === scopedThreadKey(rightPanelHostRef(ref))
-        ) {
-          workspace.open(".", null);
-          return;
-        }
-
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (kind === "preview") {
@@ -1324,15 +1467,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }));
         }),
       openFile: (ref, requestedPath, line, tabMode = "kept") => {
-        const workspace = useWorkspaceMode.getState().mounted;
-        if (workspace && workspace.threadKey === scopedThreadKey(rightPanelHostRef(ref))) {
-          workspace.open(
-            requestedPath === "." ? "." : normalizeWorkspaceFilePath(requestedPath),
-            normalizeRevealLine(line),
-          );
-          return;
-        }
-
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1613,34 +1747,65 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
       },
-      reconcileFileSurfaces: (ref, workspaceAvailable) => {
-        if (workspaceAvailable) return;
+      reconcileFileSurfaces: (ref, checkout) => {
         const state = get();
-        const next = automaticUpdate(state, scopedThreadKey(ref), (current) => {
-          const surfaces = current.surfaces.filter(
-            (surface) =>
-              surface.kind !== "files" &&
-              (surface.kind !== "file" || surface.attachment !== undefined),
+        const threadKey = scopedThreadKey(ref);
+        const { [threadKey]: previousCheckout, ...otherCheckouts } = state.checkoutByThreadKey;
+        if (checkout === null) {
+          // Detached first, so losing the workspace does not close the checkout's tabs elsewhere.
+          const next = automaticUpdate(
+            { ...state, checkoutByThreadKey: otherCheckouts },
+            threadKey,
+            (current) =>
+              withoutSurfaces(
+                current,
+                new Set(
+                  current.surfaces
+                    .filter((surface) => surface.kind === "files" || isCheckoutFile(surface))
+                    .map((surface) => surface.id),
+                ),
+              ),
           );
-          if (surfaces.length === current.surfaces.length) return current;
-          const activeStillExists = surfaces.some(
-            (surface) => surface.id === current.activeSurfaceId,
-          );
-          return {
-            ...current,
-            isOpen: surfaces.length > 0 ? current.isOpen : false,
-            surfaces,
-            activeSurfaceId: activeStillExists
-              ? current.activeSurfaceId
-              : (surfaces.at(-1)?.id ?? null),
-          };
-        });
-        if (next.byThreadKey !== state.byThreadKey) set(next);
+          if (previousCheckout !== undefined || next.byThreadKey !== state.byThreadKey) set(next);
+          return;
+        }
+        const own = (state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE).surfaces.filter(
+          isCheckoutFile,
+        );
+        const shared = state.fileTabsByCheckout[checkout];
+        let files = shared ?? own;
+        if (previousCheckout === undefined && shared !== undefined) {
+          // An agent can open a file in a thread nobody has viewed yet.
+          const merged = mergeFileTabs(shared, own);
+          if (!sameSurfaces(merged, shared)) files = merged;
+        }
+        const next = automaticUpdate(
+          {
+            ...state,
+            checkoutByThreadKey:
+              previousCheckout === checkout
+                ? state.checkoutByThreadKey
+                : { ...otherCheckouts, [threadKey]: checkout },
+            fileTabsByCheckout:
+              files === shared
+                ? state.fileTabsByCheckout
+                : { ...state.fileTabsByCheckout, [checkout]: files },
+          },
+          threadKey,
+          (current) => current,
+        );
+        if (
+          previousCheckout !== checkout ||
+          files !== shared ||
+          next.byThreadKey !== state.byThreadKey
+        ) {
+          set(next);
+        }
       },
       reconcileTerminalSurfaces: (ref, serverIds, snapshotId) => {
         const state = get();
         const threadKey = scopedThreadKey(ref);
-        const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+        const current = shownThreadState(state, threadKey);
         const previous = state.terminalObservationsByThreadKey[threadKey];
         const listed = new Set(serverIds);
         let next = current;
@@ -1694,12 +1859,59 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return maximized ? { ...rest, maximized: true } : rest;
           }),
         ),
-      toggleVisibility: (ref, inPopout) => {
-        const workspace = useWorkspaceMode.getState().mounted;
-        if (workspace && workspace.threadKey === scopedThreadKey(rightPanelHostRef(ref))) {
-          workspace.toggleAgent();
+      swapPanels: (ref, inPopout) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            // Maximized, the panel hides the chat it would swap with.
+            const { panelPrimary, maximized: _maximized, ...rest } = current;
+            // A pop-out does not show conversation tabs, so there a panel of them looks closed.
+            const showsNothing = current.surfaces.every(
+              (surface) => inPopout === true && isConversationSurface(surface),
+            );
+            if (current.isOpen && (!showsNothing || current.activeSurfaceId === null)) {
+              return panelPrimary ? rest : { ...rest, panelPrimary: true };
+            }
+            const opened = showsNothing
+              ? upsertSurface(rest, singletonSurface("files"))
+              : { ...rest, isOpen: true };
+            return { ...opened, panelPrimary: true };
+          }),
+        ),
+      setOmitsOpenFile: (ref, omits) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+            const { omitsOpenFile: _omits, ...rest } = current;
+            return omits ? { ...rest, omitsOpenFile: true } : rest;
+          }),
+        ),
+      moveArrangement: (from, to) => {
+        const { panelPrimary, omitsOpenFile, isOpen } = selectThreadRightPanelState(
+          get().byThreadKey,
+          from,
+        );
+        if (scopedThreadKey(from) === scopedThreadKey(to) || !(panelPrimary || omitsOpenFile)) {
           return;
         }
+        set((state) => {
+          const cleared = automaticUpdate(state, scopedThreadKey(from), (current) => {
+            const { panelPrimary: _primary, omitsOpenFile: _omits, ...rest } = current;
+            return rest;
+          });
+          return automaticUpdate({ ...state, ...cleared }, scopedThreadKey(to), (current) => {
+            const opens = panelPrimary === true && isOpen;
+            const opened =
+              opens && current.surfaces.length === 0
+                ? upsertSurface(current, singletonSurface("files"))
+                : { ...current, isOpen: current.isOpen || opens };
+            return {
+              ...opened,
+              ...(panelPrimary ? { panelPrimary } : {}),
+              ...(omitsOpenFile ? { omitsOpenFile } : {}),
+            };
+          });
+        });
+      },
+      toggleVisibility: (ref, inPopout) => {
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             // With only hidden tabs, explicitly opening the panel shows the launcher.
@@ -1731,6 +1943,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const threadKey = scopedThreadKey(ref);
           if (
             !(threadKey in state.byThreadKey) &&
+            !(threadKey in state.checkoutByThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
             !(threadKey in state.userActionRevisionByThreadKey) &&
             !(threadKey in state.closeRevisionByThreadKey) &&
@@ -1739,6 +1952,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return state;
           }
           const { [threadKey]: _removed, ...byThreadKey } = state.byThreadKey;
+          const { [threadKey]: _checkout, ...checkoutByThreadKey } = state.checkoutByThreadKey;
           const { [threadKey]: _visibility, ...threadPanelVisibilityByThreadKey } =
             state.threadPanelVisibilityByThreadKey;
           const { [threadKey]: _revision, ...userActionRevisionByThreadKey } =
@@ -1749,6 +1963,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             state.terminalObservationsByThreadKey;
           return {
             byThreadKey,
+            checkoutByThreadKey,
             threadPanelVisibilityByThreadKey,
             userActionRevisionByThreadKey,
             closeRevisionByThreadKey,
@@ -1767,14 +1982,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
             isPullRequestsPanelKey(threadKey)
               ? []
-              : [
-                  [
-                    threadKey,
-                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
-                  ],
-                ],
+              : [[threadKey, persistableThreadState(threadState)]],
           ),
         ),
+        fileTabsByCheckout: state.fileTabsByCheckout,
+        checkoutByThreadKey: state.checkoutByThreadKey,
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
             ([threadKey, { inlineOpen }]) =>
@@ -1789,11 +2001,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       }),
       migrate: migratePersistedRightPanelState,
       onRehydrateStorage: () => (state) => {
-        for (const thread of Object.values(state?.byThreadKey ?? {})) {
-          for (const surface of thread.surfaces) {
-            if (surface.kind === "file") {
-              lastFileRevealRequestId = Math.max(lastFileRevealRequestId, surface.revealRequestId);
-            }
+        const saved = [
+          ...Object.values(state?.byThreadKey ?? {}).flatMap((thread) => thread.surfaces),
+          ...Object.values(state?.fileTabsByCheckout ?? {}).flat(),
+        ];
+        for (const surface of saved) {
+          if (surface.kind === "file") {
+            lastFileRevealRequestId = Math.max(lastFileRevealRequestId, surface.revealRequestId);
           }
         }
       },
@@ -1807,7 +2021,7 @@ useRightPanelStore.subscribe((next, previous) => {
     if (revision === previous.closeRevisionByThreadKey[threadKey]) continue;
     const threadRef = parseScopedThreadKey(threadKey);
     if (!threadRef) continue;
-    const before = previous.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+    const before = shownThreadState(previous, threadKey);
     const after = next.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
     const removed = before.surfaces.filter(
       (surface) => !after.surfaces.some((entry) => entry.id === surface.id),

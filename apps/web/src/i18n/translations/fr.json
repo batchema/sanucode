@@ -6789,6 +6789,7 @@
   "97be0bc26acbaf9b": "Impossible de déplacer le fil",
   "dc0d1cb5339daea0": "Déplacer le fil vers une autre machine...",
   "2d3d7b18b952105e": "Redémarrer la session de l’agent",
+  "d17f1b56730d3f33": "Permuter le chat et le panneau",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
   "7b06795fd898744c": "Votre prochain message démarre une nouvelle session.",
   "9dfaf5e4cee39a06": "Impossible de redémarrer la session de l’agent",
@@ -7856,6 +7857,7 @@
   "325de97987514769": "Faire défiler les onglets vers la droite",
   "a8efad3dd1cdad73": "Hôte de l’appareil",
   "f8eb9982a2ef2897": "Ouvrir une surface",
+  "db8904a1bd76d0a0": "Fichier de cet appareil",
   "15c3625e1fb38d6f": "Faire défiler les onglets vers la gauche",
   "9d797b98df95cd23": "Faire défiler les onglets vers la droite",
   "cf0a17d6b4b901cd": [
@@ -9624,6 +9626,8 @@
   "5ccdfad88d67abce": "Fil d’Ariane du fil",
   "e250dd3ecc9f364a": ["Ouvrir le fil parent : ", ["title"]],
   "8db02b98d4297404": ["Actions du fil ", ["title"]],
+  "b4eb60baa9e9f0a5": "Mettre le chat au premier plan",
+  "92dab7eb7e14f054": "Mettre le panneau au premier plan",
   "6776c8c65bce6d94": [
     "Nouveau fil dans ",
     {
@@ -9639,6 +9643,7 @@
     },
     " via un environnement associé."
   ],
+  "596f48faa4741038": "Permuter",
   "01b498bc46bc79d1": ["Aperçu de ", ["name"]],
   "8efcc803cb1c777c": "Aperçu de l’image",
   "83d23a73a0803165": "Audio indisponible",
@@ -9667,6 +9672,7 @@
   "cf29d70fe35f9529": "Annuler aussi les dépôts",
   "95021203628e2378": "Annuler aussi les fichiers",
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
+  "f96c387338b39dfc": "Redimensionner le chat",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "3c3c80c2618f768d": [
@@ -10339,6 +10345,7 @@
   "893bb44a7b9c9094": "Actualiser",
   "9c1ae7fa9c9b2d0d": "Les étapes précédentes ne sont pas affichées.",
   "19074843c7d134dc": "Pas encore de transcription.",
+  "7b14876d07337257": ["Joindre un lien vers ", ["name"], " aux messages"],
   "fa0f26ad5ff3153c": "Ouvrir",
   "e305f798ec528d2f": ["Aucune route SSH vers ", ["environment"]],
   "9ca43e8bca70373f": "Aucune route SSH vers cette machine",
@@ -23087,17 +23094,6 @@
     },
     "."
   ],
-  "e26725c1b3a1ffc7": "Ouvrir une référence",
-  "fda05dffa0e3c281": "Afficher ou masquer le terminal",
-  "20321cc579b2cc31": "Mode concentration",
-  "da160fc1ca06fab5": ["Fermer ", ["name"]],
-  "3b9f1725e0aa49f0": "Scinder l’éditeur",
-  "df10927f2dcd311a": "Ouvrir un fichier",
-  "6e35f9ef9bf19209": "Référence",
-  "6a1819a8fce3c50f": "Joindre à la conversation",
-  "1c1a0abaf5e44151": "Fermer la référence",
-  "354fdad607313611": "Fermer le volet",
-  "d56595d979f5e243": "Fermer l’agent",
   "7196a691b6f6f9c1": [
     "La requête vers l’environnement principal a échoué pendant ",
     ["operation"],

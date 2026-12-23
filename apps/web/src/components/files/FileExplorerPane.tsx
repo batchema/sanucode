@@ -69,7 +69,7 @@ export function FileExplorerPane({
       className={cn(
         "relative flex min-h-0 min-w-0 shrink-0 bg-background",
         resizable ? "border-border/60" : "flex-1",
-        resizable && (edge === "left" ? "border-l" : "border-r"),
+        resizable && (edge === "left" ? "border-l" : "order-first border-r"),
       )}
       style={
         resizable

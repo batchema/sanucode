@@ -5,7 +5,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -51,9 +51,9 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
-import { WorkspaceSwitch } from "../workspace/WorkspaceSwitch";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { LowEnergyIndicator } from "./LowEnergyIndicator";
+import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -66,7 +66,10 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
-  showWorkspaceSwitch?: boolean;
+  /** The chat is the narrow column beside a primary panel. */
+  panelPrimary?: boolean;
+  /** Absent where the panels cannot swap, such as on narrow windows. */
+  onSwapPanels?: (() => void) | undefined;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -93,7 +96,8 @@ export const ChatHeader = memo(function ChatHeader({
   parentThreadLink,
   onOpenThread,
   rightPanelOpen,
-  showWorkspaceSwitch,
+  panelPrimary = false,
+  onSwapPanels,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -293,7 +297,7 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        "@container/chat-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
         rightPanelOpen ? "pr-10" : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
@@ -456,8 +460,24 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-      {showWorkspaceSwitch ? (
-        <WorkspaceSwitch threadKey={scopedThreadKey(activeThreadRef)} />
+      {onSwapPanels ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="compact"
+              variant="outline"
+              className="shrink-0 [-webkit-app-region:no-drag]"
+              onClick={onSwapPanels}
+            />
+          }
+          label={panelPrimary ? gt`Make chat primary` : gt`Make panel primary`}
+          side="bottom"
+        >
+          <ArrowLeftRightIcon />
+          <span className="@max-sm/chat-header:sr-only">
+            <T>Swap</T>
+          </span>
+        </SharedTooltipTrigger>
       ) : null}
     </div>
   );

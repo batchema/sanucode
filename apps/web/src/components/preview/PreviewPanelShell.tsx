@@ -26,6 +26,8 @@ interface PreviewPanelShellProps {
   workspaceLabel?: string;
   mode: PreviewPanelMode;
   maximized?: boolean;
+  /** The panel fills the row beside a secondary chat, which holds the border and resize handle. */
+  primary?: boolean;
   inlineSize?: PreviewPanelInlineSize;
   open?: boolean;
   /** Resolve the return target after unmount, when controls hidden by the panel are visible again. */
@@ -88,6 +90,8 @@ function PreviewPanelShellFrame(
   const restoreFocusOnUnmount = props.restoreFocusOnUnmount ?? collapsible;
   const open = props.open ?? true;
   const maximized = props.maximized ?? false;
+  // A panel that fills its space has no width of its own to animate.
+  const fillsRow = maximized || props.primary === true;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const returnedFocus = useRef(false);
   const focusOrigin = useRef<HTMLElement | null>(null);
@@ -102,7 +106,7 @@ function PreviewPanelShellFrame(
     open,
     width,
     maximized,
-    enabled: true,
+    enabled: !fillsRow,
   }));
   if (
     widthTransition.open !== open ||
@@ -113,7 +117,7 @@ function PreviewPanelShellFrame(
       open,
       width,
       maximized,
-      enabled: widthTransition.open !== open,
+      enabled: widthTransition.open !== open && !fillsRow,
     });
   }
   const suppressWidthTransition = collapsible && !widthTransition.enabled;
@@ -193,7 +197,7 @@ function PreviewPanelShellFrame(
           ? maximized
             ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
               "flex-1"
-            : "shrink-0 border-l border-border"
+            : cn("shrink-0", !props.primary && "border-l border-border")
           : "w-full",
         collapsible &&
           "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",

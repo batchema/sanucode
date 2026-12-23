@@ -2931,7 +2931,7 @@ code {
       );
     }
   }
-  [data-file-workspace] {
+  [data-chat-column="secondary"] {
     --chat-lane-padding: 1.25rem;
   }
 }

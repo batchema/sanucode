@@ -1,8 +1,7 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { useWorkspaceMode } from "./components/workspace/workspace";
 import { useClosedViewStore } from "./closedViewStore";
 import {
   hostRightPanel,
@@ -25,6 +24,8 @@ beforeEach(() => {
   useClosedViewStore.setState({ entries: [] });
   useRightPanelStore.setState({
     byThreadKey: {},
+    fileTabsByCheckout: {},
+    checkoutByThreadKey: {},
     threadPanelVisibilityByThreadKey: {},
     terminalObservationsByThreadKey: {},
     userActionRevisionByThreadKey: {},
@@ -43,43 +44,107 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
-  it("routes files and panel toggles to the mounted workspace only for its own thread", () => {
+  it("shares a checkout's file tabs between threads and keeps the rest per thread", async () => {
     const store = useRightPanelStore.getState();
-    store.openFile(refA, "previous.md");
-    const original = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    let toggles = 0;
-    const reveals: Array<[string, number | null]> = [];
-    useWorkspaceMode.setState({
-      mounted: {
-        threadKey: scopedThreadKey(refA),
-        open: (path, line) => reveals.push([path, line]),
-        exitFocus: null,
-        explorerVisible: true,
-        toggleExplorer: () => {},
-        toggleAgent: () => {
-          toggles++;
+    const panel = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    const ids = (ref: typeof refA) => panel(ref).surfaces.map((surface) => surface.id);
+    store.reconcileFileSurfaces(refA, "checkout");
+    store.openFile(refA, "outline.md");
+    store.open(refA, "diff");
+    store.openFile(refA, "draft.md");
+    store.swapPanels(refA);
+
+    // An agent opened this file before the thread was ever viewed.
+    store.openFile(refB, "agent.md");
+    store.reconcileFileSurfaces(refB, "checkout");
+    expect(ids(refB)).toEqual(["file:outline.md", "file:draft.md", "file:agent.md"]);
+    expect(panel(refB)).toMatchObject({ activeSurfaceId: "file:agent.md" });
+    expect(panel(refB).panelPrimary).toBeUndefined();
+
+    store.closeSurface(refB, "file:draft.md");
+    store.reconcileFileSurfaces(refA, "checkout");
+    expect(ids(refA)).toEqual(["file:outline.md", "diff", "file:agent.md"]);
+    expect(panel(refA)).toMatchObject({ isOpen: true, panelPrimary: true });
+    expect(ids(refA)).toContain(panel(refA).activeSurfaceId);
+
+    // A new worktree starts with the files the thread had; losing the workspace closes only its own.
+    store.reconcileFileSurfaces(refB, "worktree");
+    store.closeSurface(refB, "file:outline.md");
+    store.reconcileFileSurfaces(refB, null);
+    expect(ids(refB)).toEqual([]);
+    await reloadRightPanelStore();
+    store.reconcileFileSurfaces(refA, "checkout");
+    expect(ids(refA)).toEqual(["file:outline.md", "diff", "file:agent.md"]);
+    store.reconcileFileSurfaces(refB, "worktree");
+    expect(ids(refB)).toEqual(["file:agent.md"]);
+  });
+
+  it("merges an unviewed thread's files at their latest reveal, with one preview tab", () => {
+    const store = useRightPanelStore.getState();
+    store.reconcileFileSurfaces(refA, "checkout");
+    store.openFile(refA, "a.md");
+    store.openFile(refA, "peek.md", undefined, "preview");
+    store.openFile(refB, "a.md", 42);
+    store.openFile(refB, "other.md", undefined, "preview");
+    store.reconcileFileSurfaces(refB, "checkout");
+    const { surfaces } = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      refB,
+    );
+    expect(surfaces).toMatchObject([
+      { id: "file:a.md", revealLine: 42 },
+      { id: "file:peek.md" },
+      { id: "file:other.md", tabMode: "preview" },
+    ]);
+    expect(surfaces.filter(isPreviewFileSurface)).toHaveLength(1);
+  });
+
+  it("opens files when a pop-out swaps a panel that holds only conversations", () => {
+    const store = useRightPanelStore.getState();
+    store.openThread(refA, ThreadId.make("side-chat"));
+    store.swapPanels(refA, true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({ isOpen: true, activeSurfaceId: "files", panelPrimary: true });
+  });
+
+  it("keeps the checkout's files when a terminal ends in a thread that is not shown", () => {
+    const store = useRightPanelStore.getState();
+    store.reconcileFileSurfaces(refA, "checkout");
+    store.openFile(refA, "a.md");
+    store.openTerminal(refA, "term-1");
+    store.reconcileTerminalSurfaces(refA, ["term-1"], "snapshot");
+    store.reconcileFileSurfaces(refB, "checkout");
+    store.openFile(refB, "b.md");
+    store.reconcileTerminalSurfaces(refA, [], "snapshot");
+    expect(
+      useRightPanelStore.getState().fileTabsByCheckout["checkout"]?.map((file) => file.id),
+    ).toEqual(["file:a.md", "file:b.md"]);
+  });
+
+  it("carries only the visible file over from per-thread tabs", () => {
+    const file = (path: string) => ({
+      id: `file:${path}`,
+      kind: "file",
+      relativePath: path,
+      revealLine: null,
+      revealRequestId: 0,
+    });
+    const saved = {
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "file:b.md",
+          surfaces: [file("a.md"), { id: "diff", kind: "diff" }, file("b.md")],
         },
       },
-    });
-    try {
-      store.toggleVisibility(refA);
-      expect(toggles).toBe(1);
-      store.openFile(refA, "chapter.md", 27);
-      store.open(refA, "files");
-      store.openFile(refB, "unrelated.md");
-      expect(reveals).toEqual([
-        ["chapter.md", 27],
-        [".", null],
-      ]);
-      expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toBe(
-        original,
-      );
-      expect(
-        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id,
-      ).toBe("file:unrelated.md");
-    } finally {
-      useWorkspaceMode.setState({ mounted: null });
-    }
+    };
+    expect(
+      migratePersistedRightPanelState(saved, 17).byThreadKey["env-1:thread-A"]?.surfaces.map(
+        (surface) => surface.id,
+      ),
+    ).toEqual(["diff", "file:b.md"]);
   });
 
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
@@ -357,7 +422,7 @@ describe("rightPanelStore", () => {
     store.openFile(refA, "src/app.ts");
     const revision = store.getUserActionRevision(refA);
     store.reconcileBrowserSurfaces(refA, ["agent-browser"]);
-    store.reconcileFileSurfaces(refA, false);
+    store.reconcileFileSurfaces(refA, null);
 
     expect(store.openProactive(refA, completedDiff, revision)).toBe(true);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
@@ -980,14 +1045,15 @@ describe("rightPanelStore", () => {
     const store = useRightPanelStore.getState();
     store.open(refA, "diff");
     store.openFile(refA, "src/app.ts");
+    store.reconcileFileSurfaces(refA, "checkout");
     let writes = 0;
     const unsubscribe = useRightPanelStore.subscribe(() => {
       writes += 1;
     });
-    store.reconcileFileSurfaces(refA, true);
-    store.reconcileFileSurfaces(refA, false);
-    store.reconcileFileSurfaces(refA, false);
-    store.reconcileFileSurfaces(refB, false);
+    store.reconcileFileSurfaces(refA, "checkout");
+    store.reconcileFileSurfaces(refA, null);
+    store.reconcileFileSurfaces(refA, null);
+    store.reconcileFileSurfaces(refB, null);
     unsubscribe();
     expect(writes).toBe(1);
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({

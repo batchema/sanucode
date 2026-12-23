@@ -149,7 +149,8 @@ function clampDrawerHeight(height: number, maxHeight: number): number {
 }
 
 function chatColumnOf(drawer: HTMLElement | null): HTMLElement | null {
-  return drawer?.closest<HTMLElement>("[data-chat-column]") ?? null;
+  // A primary panel holds the drawer in place of the chat.
+  return drawer?.closest<HTMLElement>("[data-chat-column], [data-primary-panel]") ?? null;
 }
 
 function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "composerHeight"> {
@@ -160,7 +161,9 @@ function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "compo
   return {
     viewportHeight,
     chatColumnHeight: column.clientHeight,
-    headerHeight: column.querySelector<HTMLElement>("[data-chat-header]")?.offsetHeight ?? 0,
+    headerHeight:
+      column.querySelector<HTMLElement>("[data-chat-header], [data-right-panel-tabbar]")
+        ?.offsetHeight ?? 0,
   };
 }
 

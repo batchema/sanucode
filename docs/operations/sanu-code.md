@@ -153,25 +153,24 @@ Sanu Code uses its own `~/.sanucode` directory. Starting the service leaves an e
 `t3code.service` and its projects untouched. The desktop import above skips some thread
 families. Keep the original data if you need full history.
 
-## Workspace view
+## Work beside the chat
 
-Chat opens by default. In a project on desktop or the web, choose **Workspace** in the title
-bar or command palette. Each thread remembers its view until you reload the app. Switching
-threads from the sidebar restores that thread’s view. Choosing a conversation or checkout
-inside Workspace keeps the editor open.
+Files, diffs, terminals and browser pages open as tabs in a panel beside the chat. Choose **Swap** in
+the title bar, or **Swap chat and panel** in the command palette, to make the panel primary: it takes
+the wide side and the chat becomes the narrow column. Choose **Swap** again to go back. Drag the line
+between them to resize. Each thread remembers its arrangement and width. On a narrow window the panel
+opens over the chat, so there is nothing to swap.
 
-Use **Go to file** to find a document. Open two files and choose
-**Split editor** to work side by side. **Focus mode** hides the surrounding panels.
-Choose **Chat** to return to the conversation.
+Open files belong to the project folder or worktree, so every thread working there shows the same
+file tabs. Other tabs stay with their thread.
 
-The project menu shows the machine and folder. Each location remembers its own tabs and
-layout on this device. The **Agent** panel lists conversations in that checkout. Its file
-chip adds a link to the active file to ordinary messages. Turn the chip off to leave the
-link out. The agent keeps the thread’s usual permissions.
+While the panel is primary, the composer shows the open file and adds a link to it to your messages.
+Turn the chip off to leave the link out for that thread. The agent keeps the thread's usual
+permissions.
 
-**Open reference** displays a read-only file from this device alongside your work. It
-stays local unless you choose **Attach to agent**, which adds a copy to the draft.
-Reopen the reference after reloading the app.
+To read a file from this device beside your work, choose **File from this device** in the panel's **+**
+menu. It stays on this device unless you attach it to a message, and its tab closes when you reload the
+app.
 
 ## Optional Markdown editor
 

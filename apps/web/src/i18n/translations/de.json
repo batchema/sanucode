@@ -6815,6 +6815,7 @@
   "97be0bc26acbaf9b": "Thread konnte nicht verschoben werden",
   "dc0d1cb5339daea0": "Thread auf anderen Rechner verschieben...",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
+  "d17f1b56730d3f33": "Chat und Panel tauschen",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
   "7b06795fd898744c": "Deine nächste Nachricht startet eine neue Sitzung.",
   "9dfaf5e4cee39a06": "Agentensitzung konnte nicht neu gestartet werden",
@@ -7871,6 +7872,7 @@
   "325de97987514769": "Tabs nach rechts scrollen",
   "a8efad3dd1cdad73": "Geräte-Host",
   "f8eb9982a2ef2897": "Eine Ansicht öffnen",
+  "db8904a1bd76d0a0": "Datei von diesem Gerät",
   "15c3625e1fb38d6f": "Tabs nach links scrollen",
   "9d797b98df95cd23": "Tabs nach rechts scrollen",
   "cf0a17d6b4b901cd": [
@@ -9648,6 +9650,8 @@
   "5ccdfad88d67abce": "Thread-Pfad",
   "e250dd3ecc9f364a": ["Übergeordneten Thread öffnen: ", ["title"]],
   "8db02b98d4297404": ["Thread-Aktionen für ", ["title"]],
+  "b4eb60baa9e9f0a5": "Chat in den Hauptbereich",
+  "92dab7eb7e14f054": "Panel in den Hauptbereich",
   "6776c8c65bce6d94": [
     "Neuer Thread in ",
     {
@@ -9663,6 +9667,7 @@
     },
     " über eine verknüpfte Umgebung gestartet."
   ],
+  "596f48faa4741038": "Tauschen",
   "01b498bc46bc79d1": ["Vorschau von ", ["name"]],
   "8efcc803cb1c777c": "Bildvorschau",
   "83d23a73a0803165": "Audio nicht verfügbar",
@@ -9691,6 +9696,7 @@
   "cf29d70fe35f9529": "Auch Repositorys zurücksetzen",
   "95021203628e2378": "Auch Dateien zurücksetzen",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
+  "f96c387338b39dfc": "Chatbreite ändern",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
   "3c3c80c2618f768d": [
@@ -10361,6 +10367,7 @@
   "893bb44a7b9c9094": "Aktualisieren",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
+  "7b14876d07337257": [["name"], " in Nachrichten verlinken"],
   "fa0f26ad5ff3153c": "Öffnen",
   "e305f798ec528d2f": ["Keine SSH-Route zu ", ["environment"]],
   "9ca43e8bca70373f": "Keine SSH-Route zu diesem Rechner",
@@ -23048,17 +23055,6 @@
     },
     "."
   ],
-  "e26725c1b3a1ffc7": "Referenz öffnen",
-  "fda05dffa0e3c281": "Terminal umschalten",
-  "20321cc579b2cc31": "Fokusmodus",
-  "da160fc1ca06fab5": [["name"], " schließen"],
-  "3b9f1725e0aa49f0": "Editor teilen",
-  "df10927f2dcd311a": "Datei öffnen",
-  "6e35f9ef9bf19209": "Referenz",
-  "6a1819a8fce3c50f": "An Agent anhängen",
-  "1c1a0abaf5e44151": "Referenz schließen",
-  "354fdad607313611": "Geteilte Ansicht schließen",
-  "d56595d979f5e243": "Agent schließen",
   "7196a691b6f6f9c1": [
     "Anfrage an die primäre Umgebung während ",
     ["operation"],
