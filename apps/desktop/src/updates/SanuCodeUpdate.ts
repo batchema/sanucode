@@ -64,10 +64,10 @@ export const make = Effect.gen(function* () {
   const idle = localThreadsIdle(path.join(stateDir, "statev2.sqlite")).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
-  const run = (command: "menu-build" | "menu-update") =>
+  const run = (...args: ["menu-build"] | ["menu-build", "--latest-editor"] | ["menu-update"]) =>
     spawner
       .exitCode(
-        ChildProcess.make("/bin/sh", [script, command], {
+        ChildProcess.make("/bin/sh", [script, ...args], {
           cwd: baseDir,
           stdin: "ignore",
           stdout: "ignore",
@@ -153,7 +153,7 @@ export const make = Effect.gen(function* () {
     if (building) return yield* shell.showItemInFolder(log);
     if (prompting || installing || waiting) return;
     prompting = true;
-    const { response } = yield* dialog
+    const { response, checkboxChecked } = yield* dialog
       .showMessageBox({
         type: "info",
         message: m(msg("Build the latest Sanu Code?")),
@@ -162,6 +162,7 @@ export const make = Effect.gen(function* () {
             "This downloads and builds main from github.com/batchema/sanucode in a separate folder. You can keep working and choose when to restart.",
           ),
         ),
+        checkboxLabel: m(msg("Also get the latest Sanu Writer")),
         buttons: [m(msg("Build Latest")), m(msg("Cancel"))],
         cancelId: 1,
       })
@@ -175,7 +176,9 @@ export const make = Effect.gen(function* () {
     if (response !== 0) return;
     building = true;
     yield* refresh;
-    const success = yield* run("menu-build");
+    const success = yield* checkboxChecked
+      ? run("menu-build", "--latest-editor")
+      : run("menu-build");
     building = false;
     if (success) ready = true;
     yield* refresh;

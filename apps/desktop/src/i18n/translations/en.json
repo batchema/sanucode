@@ -143,6 +143,7 @@
   "ef719ddc2c39d135": "Couldn’t start the update.",
   "698d0c53e598534a": "Build the latest Sanu Code?",
   "91664f759249be7c": "This downloads and builds main from github.com/batchema/sanucode in a separate folder. You can keep working and choose when to restart.",
+  "870cf1e3cc49d9fe": "Also get the latest Sanu Writer",
   "e8776d0cf866ca45": "Build Latest",
   "714c4de4c5757702": "Couldn’t build Sanu Code.",
   "1d393b2a033f4ee9": "Cancel Scheduled Restart",
