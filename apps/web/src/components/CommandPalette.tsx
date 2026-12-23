@@ -1,6 +1,6 @@
 import { useThreadPopout } from "../threadPopoutStore";
-import { updateThreadView, useThreadView, useWorkspaceMode } from "./workspace/workspace";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
+import { dockFloatingPreviewInPanel } from "./preview/agentOpenedPreviews";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -77,7 +77,7 @@ import {
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
-  FolderTreeIcon,
+  ArrowLeftRightIcon,
   FolderInputIcon,
   ServerIcon,
   FolderPlusIcon,
@@ -611,13 +611,7 @@ function OpenCommandPaletteDialog(props: {
         : previewPanelThreadRef;
   const activeCopyThreadOrDraft = activeThread ?? activeDraftThread;
   const poppedOut = useThreadPopout(previewPanelThreadRef);
-  const workspaceThreadKey =
-    previewPanelThreadRef && !poppedOut ? scopedThreadKey(previewPanelThreadRef) : null;
-  const inWorkspace = useThreadView(workspaceThreadKey).enabled;
-  const workspace = useWorkspaceMode((state) =>
-    state.mounted?.threadKey === workspaceThreadKey ? state.mounted : null,
-  );
-  const mobileViewport = useMediaQuery("max-sm");
+  const panelsStack = useRightPanelSheetLayout();
   const activeCopyProject = activeCopyThreadOrDraft
     ? projects.find(
         (project) =>
@@ -1998,31 +1992,17 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
-  if (workspaceThreadKey !== null && activeCopyProject?.workspaceRoot && !mobileViewport) {
+  if (previewPanelThreadRef && !poppedOut && activeCopyProject?.workspaceRoot && !panelsStack) {
     actionItems.push({
       kind: "action",
-      value: "action:workspace-view",
-      searchTerms: ["workspace", "chat", "files", "editor"],
-      title: inWorkspace ? gt`Chat` : gt`Workspace`,
-      icon: inWorkspace ? (
-        <MessageSquareIcon className={ITEM_ICON_CLASS} />
-      ) : (
-        <FileSearchIcon className={ITEM_ICON_CLASS} />
-      ),
+      value: "action:swap-panels",
+      searchTerms: ["swap", "primary", "secondary", "workspace", "chat", "files", "editor"],
+      title: gt`Swap chat and panel`,
+      icon: <ArrowLeftRightIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        updateThreadView(workspaceThreadKey, { enabled: !inWorkspace });
+        useRightPanelStore.getState().swapPanels(previewPanelThreadRef);
+        dockFloatingPreviewInPanel(previewPanelThreadRef);
       },
-    });
-  }
-
-  if (workspace) {
-    actionItems.push({
-      kind: "action",
-      value: "action:workspace-explorer",
-      searchTerms: ["workspace", "files", "tree", "explorer"],
-      title: workspace.explorerVisible ? gt`Hide file explorer` : gt`Show file explorer`,
-      icon: <FolderTreeIcon className={ITEM_ICON_CLASS} />,
-      run: async () => workspace.toggleExplorer(),
     });
   }
 

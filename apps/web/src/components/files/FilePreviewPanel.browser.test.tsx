@@ -531,7 +531,6 @@ describe("source file scroll", () => {
   ])(
     "$label",
     async ({
-      label,
       startLine,
       initialScrollLine,
       direction,
@@ -548,8 +547,9 @@ describe("source file scroll", () => {
 
       const lines = Array.from({ length: 400 }, (_, index) => `line ${index + 1} markdown content`);
       const contents = `${lines.join("\n")}\n`;
+      const path = `drag-${startLine}.md`;
       state.file = {
-        relativePath: "notes.md",
+        relativePath: path,
         contents,
         byteLength: contents.length,
         truncated: false,
@@ -557,8 +557,8 @@ describe("source file scroll", () => {
 
       await using screen = await render(
         <div style={{ width: 560, height: 400, display: "flex", flexDirection: "column" }}>
-          {/* Each case gets its own thread so it does not resume the previous case's scroll. */}
-          {filePreview("notes.md", null, null, { environmentId, threadId: ThreadId.make(label) })}
+          {/* Each case gets its own file so it does not resume the previous case's scroll. */}
+          {filePreview(path)}
         </div>,
       );
 

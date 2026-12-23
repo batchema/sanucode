@@ -34,6 +34,7 @@ import {
   useRightPanelStore,
   withPullRequestUrlHost,
 } from "../../rightPanelStore";
+import { registerLocalFile } from "../../lib/localFiles";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
@@ -325,6 +326,15 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().setMaximized(activeThreadRef, !rightPanelMaximized);
   };
   const toggleRightPanelMaximizedStable = useStableCallback(toggleRightPanelMaximized);
+  const swapPanelsStable = useStableCallback(() => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().swapPanels(activeThreadRef, view !== window);
+    dockFloatingPreviewInPanel(activeThreadRef);
+  });
+  const addLocalFileStable = useStableCallback((file: File) => {
+    if (activeThreadRef)
+      useRightPanelStore.getState().openAttachment(activeThreadRef, registerLocalFile(file));
+  });
   const moveRightPanelSurfaces = (surfaceIds: readonly string[], targetId: string) => {
     if (activeThreadRef)
       useRightPanelStore.getState().moveSurfaces(activeThreadRef, surfaceIds, targetId);
@@ -400,6 +410,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onToggleDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    addLocalFileStable,
+    swapPanelsStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,

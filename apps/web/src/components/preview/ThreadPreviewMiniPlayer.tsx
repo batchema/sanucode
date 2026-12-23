@@ -77,6 +77,8 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 interface Props {
   readonly threadRef: ScopedThreadRef;
   readonly miniPlayer: PreviewMiniPlayerState;
+  /** Changes when the chat column moves, which the player cannot see from its own frame. */
+  readonly layoutVersion: string;
 }
 
 const frameCornerRadius = () => PREVIEW_MINI_PLAYER_CORNER_RADIUS;
@@ -95,7 +97,7 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { direction: "southeast", className: "-bottom-2 -right-2 size-4 cursor-nwse-resize" },
 ];
 
-export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
+export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer, layoutVersion }: Props) {
   const { source } = miniPlayer;
   return source.kind === "browser" ? (
     <BrowserMiniPlayer
@@ -103,6 +105,7 @@ export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
       threadRef={threadRef}
       tabId={source.tabId}
       miniPlayer={miniPlayer}
+      layoutVersion={layoutVersion}
     />
   ) : (
     <DeviceMiniPlayer
@@ -118,6 +121,7 @@ function BrowserMiniPlayer({
   threadRef: hostRef,
   tabId,
   miniPlayer,
+  layoutVersion,
 }: Props & { readonly tabId: string }) {
   const m = useMessages();
   const gt = useGT();
@@ -256,7 +260,7 @@ function BrowserMiniPlayer({
               cornerRadius={PREVIEW_MINI_PLAYER_CORNER_RADIUS}
               zIndex={PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX}
               fitSourceContent
-              layoutVersion={`${frame.x}:${frame.y}`}
+              layoutVersion={`${layoutVersion}:${frame.x}:${frame.y}`}
               className="absolute inset-0"
             />
             {loadFailed ? (
@@ -284,7 +288,9 @@ function DeviceMiniPlayer({
   threadRef,
   source,
   miniPlayer,
-}: Props & { readonly source: Extract<PreviewMiniPlayerSource, { kind: "device" }> }) {
+}: Omit<Props, "layoutVersion"> & {
+  readonly source: Extract<PreviewMiniPlayerSource, { kind: "device" }>;
+}) {
   const gt = useGT();
   const { state: deviceState } = useDeviceState(threadRef.environmentId);
   const viewId = miniPlayerDeviceViewId(threadRef, source);

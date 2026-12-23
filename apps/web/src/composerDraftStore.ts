@@ -8,7 +8,6 @@ import {
   clearComposerDraftHistoryWhere,
   forgetComposerDraftEditorState,
 } from "./components/chat/composerDraftHistoryCache";
-import { moveDraftView } from "./components/workspace/workspace";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
@@ -67,6 +66,7 @@ import type {
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
+import { useRightPanelStore } from "./rightPanelStore";
 import {
   readInstanceCustomModels,
   resolveAppModelSelection,
@@ -3145,7 +3145,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
             };
           });
-          moveDraftView(previous, get().draftThreadsByThreadKey[draftId]);
+          moveDraftArrangement(previous, get().draftThreadsByThreadKey[draftId]);
         },
         setProjectDraftThreadId: (projectRef, draftId, options) => {
           get().setLogicalProjectDraftThreadId(
@@ -3288,7 +3288,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : {}),
             };
           });
-          moveDraftView(previous, get().draftThreadsByThreadKey[threadKey]);
+          moveDraftArrangement(previous, get().draftThreadsByThreadKey[threadKey]);
         },
         clearProjectDraftThreadId: (projectRef) => {
           set((state) => {
@@ -5037,6 +5037,20 @@ export function markPromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {
   }
 }
 
+/** Keeps which panel is primary when a draft moves to another environment. */
+function moveDraftArrangement(
+  from: DraftThreadState | undefined,
+  to: DraftThreadState | undefined,
+): void {
+  if (!from || !to) return;
+  useRightPanelStore
+    .getState()
+    .moveArrangement(
+      scopeThreadRef(from.environmentId, from.threadId),
+      scopeThreadRef(to.environmentId, to.threadId),
+    );
+}
+
 export function restoreFailedDraftThread(
   draftId: DraftId,
   draftThread: DraftThreadState,
@@ -5053,7 +5067,10 @@ export function restoreFailedDraftThread(
       },
     },
   }));
-  moveDraftView(draftThread, useComposerDraftStore.getState().draftThreadsByThreadKey[draftId]);
+  moveDraftArrangement(
+    draftThread,
+    useComposerDraftStore.getState().draftThreadsByThreadKey[draftId],
+  );
 }
 
 export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {

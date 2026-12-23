@@ -131,6 +131,8 @@ interface Props {
   tabId?: string | null;
   configuredUrls?: ReadonlyArray<string> | undefined;
   visible: boolean;
+  /** Changes when the panel moves without resizing, so a desktop page follows it. */
+  layoutVersion?: string | undefined;
   onSendAnnotation?: (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -196,6 +198,7 @@ export function PreviewView({
   tabId: requestedTabId,
   configuredUrls,
   visible,
+  layoutVersion,
   onSendAnnotation,
 }: Props) {
   const gt = useGT();
@@ -1134,6 +1137,7 @@ export function PreviewView({
               key={runtimeTabId}
               tabId={runtimeTabId}
               visible={visible && !isUnreachable}
+              {...(layoutVersion === undefined ? {} : { layoutVersion })}
               className="absolute inset-0 h-full w-full"
             >
               {pageOverlays}

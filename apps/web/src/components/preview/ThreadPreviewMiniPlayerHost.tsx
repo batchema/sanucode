@@ -18,12 +18,13 @@ export function preloadThreadPreviewMiniPlayer(): void {
 interface Props {
   readonly threadRef: ScopedThreadRef;
   readonly miniPlayer: PreviewMiniPlayerState;
+  readonly layoutVersion: string;
 }
 
-export function ThreadPreviewMiniPlayerHost({ threadRef, miniPlayer }: Props) {
+export function ThreadPreviewMiniPlayerHost(props: Props) {
   return (
     <Suspense fallback={null}>
-      <LazyThreadPreviewMiniPlayer threadRef={threadRef} miniPlayer={miniPlayer} />
+      <LazyThreadPreviewMiniPlayer {...props} />
     </Suspense>
   );
 }

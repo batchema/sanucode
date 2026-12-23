@@ -6741,6 +6741,7 @@
   "97be0bc26acbaf9b": "No se pudo mover el hilo",
   "dc0d1cb5339daea0": "Mover hilo a otra máquina...",
   "2d3d7b18b952105e": "Reiniciar sesión del agente",
+  "d17f1b56730d3f33": "Intercambiar chat y panel",
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
   "7b06795fd898744c": "Tu próximo mensaje inicia una sesión nueva.",
   "9dfaf5e4cee39a06": "No se pudo reiniciar la sesión del agente",
@@ -7809,6 +7810,7 @@
   "325de97987514769": "Desplazar pestañas a la derecha",
   "a8efad3dd1cdad73": "Host de dispositivos",
   "f8eb9982a2ef2897": "Abrir una vista",
+  "db8904a1bd76d0a0": "Archivo de este dispositivo",
   "15c3625e1fb38d6f": "Desplazar pestañas a la izquierda",
   "9d797b98df95cd23": "Desplazar pestañas a la derecha",
   "cf0a17d6b4b901cd": [
@@ -9562,6 +9564,8 @@
   "5ccdfad88d67abce": "Ruta de navegación del hilo",
   "e250dd3ecc9f364a": ["Abrir el hilo principal: ", ["title"]],
   "8db02b98d4297404": ["Acciones del hilo ", ["title"]],
+  "b4eb60baa9e9f0a5": "Poner el chat como principal",
+  "92dab7eb7e14f054": "Poner el panel como principal",
   "6776c8c65bce6d94": [
     "Nuevo hilo en ",
     {
@@ -9577,6 +9581,7 @@
     },
     " a través de un entorno vinculado."
   ],
+  "596f48faa4741038": "Intercambiar",
   "01b498bc46bc79d1": ["Vista previa de ", ["name"]],
   "8efcc803cb1c777c": "Vista previa de la imagen",
   "83d23a73a0803165": "Audio no disponible",
@@ -9605,6 +9610,7 @@
   "cf29d70fe35f9529": "Revertir también los repositorios",
   "95021203628e2378": "Revertir también los archivos",
   "c1c9ebabaa960f8c": "Revertir y conservar los cambios",
+  "f96c387338b39dfc": "Cambiar el ancho del chat",
   "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
   "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
   "3c3c80c2618f768d": [
@@ -10268,6 +10274,7 @@
   "893bb44a7b9c9094": "Actualizar",
   "9c1ae7fa9c9b2d0d": "No se muestran los pasos anteriores.",
   "19074843c7d134dc": "Aún no hay transcripción.",
+  "7b14876d07337257": ["Enlazar ", ["name"], " en los mensajes"],
   "fa0f26ad5ff3153c": "Abrir",
   "e305f798ec528d2f": ["No hay ruta SSH a ", ["environment"]],
   "9ca43e8bca70373f": "No hay ruta SSH a esta máquina",
@@ -22969,17 +22976,6 @@
     },
     "."
   ],
-  "e26725c1b3a1ffc7": "Abrir referencia",
-  "fda05dffa0e3c281": "Alternar terminal",
-  "20321cc579b2cc31": "Modo de concentración",
-  "da160fc1ca06fab5": ["Cerrar ", ["name"]],
-  "3b9f1725e0aa49f0": "Dividir editor",
-  "df10927f2dcd311a": "Abrir un archivo",
-  "6e35f9ef9bf19209": "Referencia",
-  "6a1819a8fce3c50f": "Adjuntar al agente",
-  "1c1a0abaf5e44151": "Cerrar referencia",
-  "354fdad607313611": "Cerrar división",
-  "d56595d979f5e243": "Cerrar agente",
   "7196a691b6f6f9c1": [
     "Falló una solicitud al entorno principal durante ",
     ["operation"],
