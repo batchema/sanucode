@@ -19,6 +19,7 @@ unit=sanucode.service
 app="/Applications/Sanu Code.app"
 staged="$repo/release/sanucode"
 menu_work=
+latest_editor=
 
 # SQLite removes the -wal file on a clean shutdown, so its presence means Sanu Code is open.
 require_quit() {
@@ -109,6 +110,7 @@ case "${1:-}" in
       export GIT_TERMINAL_PROMPT=0 VP_REMOTE_CACHE=off VP_REMOTE_CACHE_URL=""
       unset SANU_EDITOR_PATH T3CODE_DESKTOP_SKIP_BUILD
       editor="$(dirname "$script")/editor.js"
+      if [ "${2:-}" = --latest-editor ]; then latest_editor=1; fi
       if [ -f "$editor" ]; then export SANU_EDITOR_PATH="$editor"; fi
       git clone --depth 1 --single-branch --branch main https://github.com/batchema/sanucode.git "$repo"
       set -- build
@@ -280,6 +282,18 @@ case "${1:-}" in
     building="$staged.building"
     if [ -n "$menu_work" ]; then
       building="$menu_work/output"
+      if [ -n "$latest_editor" ]; then
+        writer="$menu_work/sanuwriter"
+        echo "Building the latest Sanu Writer. This needs access to its private repositories on GitHub."
+        git clone --depth 1 --single-branch --branch main https://github.com/batchema/sanuwriter.git "$writer"
+        (
+          cd "$writer"
+          git log -1 --format="Sanu Writer %h: %s"
+          vp env exec --node "$node_version" vp i --frozen-lockfile
+          vp env exec --node "$node_version" vp run build:editor
+        )
+        export SANU_EDITOR_PATH="$writer/dist/editor/editor.js"
+      fi
       # APFS clones give a clean build independent copies of the installed workspace.
       # Match pnpm's actual dependency snapshot, excluding the package manager header.
       linked=$(realpath "$HOME/.local/bin/sanucode" 2>/dev/null || :)

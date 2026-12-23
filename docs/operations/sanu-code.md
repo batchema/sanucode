@@ -36,8 +36,14 @@ cannot, because the build replaces the dependencies they run on. Keep the Clerk 
 finish.
 
 In the installed Mac app, choose **Sanu Code → Build Latest**. The app builds the fork’s
-`main` branch in a temporary folder, leaving your checkout and running threads alone. A private
-build reuses its bundled Markdown editor. Click the build item again to find the log.
+`main` branch in a temporary folder, leaving your checkout and running threads alone. Click
+the build item again to find the log.
+
+A private build reuses its bundled Markdown editor, so changes to Sanu Writer do not arrive on
+their own. Check **Also get the latest Sanu Writer** to build the editor from Sanu Writer’s `main`
+branch as well. Later builds keep that editor until you check it again. This needs Git access on
+this Mac to `batchema/sanuwriter` and `batchema/assistant-runtime`, both private. If the editor
+cannot be built, the whole build stops and the installed app stays as it is.
 
 Choose **Restart Now**, **When Threads Finish**, or **Later**. Waiting includes queued local
 work and threads waiting for your input. You can choose **Cancel Scheduled Restart** from the

@@ -148,6 +148,7 @@
   "ef719ddc2c39d135": "Det gick inte att starta uppdateringen.",
   "698d0c53e598534a": "Bygg den senaste versionen av Sanu Code?",
   "91664f759249be7c": "Grenen main från github.com/batchema/sanucode hämtas och byggs i en separat mapp. Du kan fortsätta arbeta och välja när du vill starta om.",
+  "870cf1e3cc49d9fe": "Hämta även den senaste versionen av Sanu Writer",
   "e8776d0cf866ca45": "Bygg senaste versionen",
   "714c4de4c5757702": "Det gick inte att bygga Sanu Code.",
   "1d393b2a033f4ee9": "Avbryt planerad omstart",

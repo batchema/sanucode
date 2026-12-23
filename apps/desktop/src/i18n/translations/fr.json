@@ -151,6 +151,7 @@
   "ef719ddc2c39d135": "Impossible de lancer la mise à jour.",
   "698d0c53e598534a": "Compiler la dernière version de Sanu Code ?",
   "91664f759249be7c": "La branche main de github.com/batchema/sanucode sera téléchargée et compilée dans un dossier séparé. Vous pouvez continuer à travailler et choisir quand redémarrer.",
+  "870cf1e3cc49d9fe": "Récupérer aussi la dernière version de Sanu Writer",
   "e8776d0cf866ca45": "Compiler la dernière version",
   "714c4de4c5757702": "Impossible de compiler Sanu Code.",
   "1d393b2a033f4ee9": "Annuler le redémarrage prévu",
