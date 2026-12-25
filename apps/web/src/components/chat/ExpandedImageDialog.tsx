@@ -1,4 +1,7 @@
-import { memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
+import { ChatTools } from "./ChatTools";
+import { readFileAsDataUrl } from "~/lib/imageCompression";
+import { toastManager } from "../ui/toast";
+import { use, memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useGT } from "gt-react";
 import {
@@ -6,6 +9,7 @@ import {
   ChevronRightIcon,
   ImageIcon,
   MessageSquarePlusIcon,
+  Columns2Icon,
   PencilIcon,
   TextIcon,
   XIcon,
@@ -35,13 +39,14 @@ import {
 } from "./ImageAnnotationOverlay";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { expandedImageKey } from "./ExpandedImagePreview";
 import { registerChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -52,33 +57,72 @@ interface ExpandedImageDialogProps {
 function AttachPreviewFileButton(props: {
   readonly source: MediaActionSource;
   readonly disabled: boolean;
-  readonly onAttach: AttachPreviewFile;
+  readonly onAttach: AttachPreviewFile | undefined;
+  readonly onClose: () => void;
 }) {
   const gt = useGT();
   const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
   const [attaching, setAttaching] = useState(false);
   const disabled = props.disabled || !canReadMedia || attaching;
   const label = gt`Add to chat`;
+  const { onAttach } = props;
+  const tools = use(ChatTools);
+  const compare = async (button: HTMLButtonElement) => {
+    if (disabled || !tools?.sketch) return;
+    setAttaching(true);
+    const image = await readAttachmentFile()
+      .then(readFileAsDataUrl)
+      .catch(() => null);
+    setAttaching(false);
+    if (!button.isConnected) return;
+    if (!image) {
+      toastManager.add({ type: "error", title: gt`The attachment is unavailable.` });
+      return;
+    }
+    props.onClose();
+    tools.sketch(image);
+  };
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          aria-label={label}
-          aria-disabled={disabled}
-          onClick={() => {
-            if (disabled) return;
-            setAttaching(true);
-            void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
-          }}
-          size="icon-micro"
-          variant="overlay"
-        />
-      }
-      label={label}
-    >
-      <MessageSquarePlusIcon className="size-3" aria-hidden="true" />
-    </SharedTooltipTrigger>
+    <>
+      {tools?.sketch && props.source.kind === "image" ? (
+        <SharedTooltipTrigger
+          label={gt`Sketch or compare images…`}
+          render={
+            <Button
+              type="button"
+              aria-label={gt`Sketch or compare images…`}
+              disabled={disabled}
+              onClick={(event) => void compare(event.currentTarget)}
+              size="icon"
+              variant="media-action"
+            />
+          }
+        >
+          <Columns2Icon aria-hidden="true" />
+        </SharedTooltipTrigger>
+      ) : null}
+      {onAttach ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              aria-label={label}
+              aria-disabled={disabled}
+              onClick={() => {
+                if (disabled) return;
+                setAttaching(true);
+                void onAttach(readAttachmentFile).finally(() => setAttaching(false));
+              }}
+              size="icon"
+              variant="media-action"
+            />
+          }
+          label={label}
+        >
+          <MessageSquarePlusIcon aria-hidden="true" />
+        </SharedTooltipTrigger>
+      ) : null}
+    </>
   );
 }
 
@@ -147,8 +191,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   // A saved edit replaces the draft's bytes; show them here without reopening the preview.
   const [editedImages, setEditedImages] = useState<Readonly<Record<number, EditedImage>>>({});
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const ownerWindow = useOwnerWindow();
   const [returnFocus] = useState(() => {
-    const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const target = ownerWindow.document.activeElement as HTMLElement | null;
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
@@ -310,7 +355,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             <Button
               type="button"
               size="icon"
-              variant="media-close"
+              variant="media-action"
               onClick={cancelEdit}
               aria-label={gt`Cancel drawing`}
             >
@@ -340,7 +385,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               )}
             >
               <span
-                className="me-auto truncate text-sm font-medium text-white/90"
+                dir="auto"
+                className="mr-auto truncate text-sm font-medium text-white/90"
                 aria-live="polite"
                 aria-atomic="true"
               >
@@ -356,23 +402,26 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       onClick={() =>
                         setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                       }
-                      size="icon-micro"
-                      variant="overlay"
+                      size="icon"
+                      variant="media-action"
                     />
                   }
                   label={contentsLabel}
                 >
                   {showingAccessibilityDetails ? (
-                    <ImageIcon className="size-3" aria-hidden="true" />
+                    <ImageIcon aria-hidden="true" />
                   ) : (
-                    <TextIcon className="size-3" aria-hidden="true" />
+                    <TextIcon aria-hidden="true" />
                   )}
                 </SharedTooltipTrigger>
               ) : item.source ? (
-                <SnapShotContentsButton source={item.source} side="top" />
+                <SnapShotContentsButton source={item.source} expanded />
               ) : null}
-              {onAttachFile ? (
+              {item.onCopySnapshot && <SnapShotCopyButton onCopy={item.onCopySnapshot} expanded />}
+              {onAttachFile || item.edit ? (
                 <AttachPreviewFileButton
+                  key={index}
+                  onClose={close}
                   source={actionsSource}
                   disabled={
                     (item.src === null && actionsSource.asset === undefined) ||
@@ -381,11 +430,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   onAttach={onAttachFile}
                 />
               ) : null}
-              {item.onCopySnapshot && (
-                <div className="-my-1.5">
-                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
-                </div>
-              )}
               {item.edit && !isVideo ? (
                 <SharedTooltipTrigger
                   render={
@@ -395,7 +439,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       disabled={showingAccessibilityDetails || imageUnavailable}
                       onClick={() => setEditing(true)}
                       size="icon"
-                      variant="media-close"
+                      variant="media-action"
                     />
                   }
                   label={gt`Draw on image`}
@@ -407,7 +451,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 type="button"
                 ref={closeButtonRef}
                 size="icon"
-                variant="media-close"
+                variant="media-action"
                 onClick={close}
                 aria-label={isVideo ? gt`Close video preview` : gt`Close image preview`}
               >

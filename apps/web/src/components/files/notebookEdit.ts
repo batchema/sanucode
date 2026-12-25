@@ -1,5 +1,5 @@
 import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import type { NotebookResult } from "@t3tools/contracts";
+import type { NotebookResult } from "@t3tools/contracts/project";
 import type { NotebookCell } from "./officePreviewProtocol";
 
 type Run = Extract<NotebookResult, { action: "run" }>;

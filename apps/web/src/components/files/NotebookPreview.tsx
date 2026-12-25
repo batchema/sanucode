@@ -15,6 +15,7 @@ import {
   useLocalStorage,
 } from "~/hooks/useLocalStorage";
 import { NotebookOutline, notebookCellKeys } from "./NotebookOutline";
+import { NotebookPrediction, NotebookStudyBar, type Prediction, type Study } from "./NotebookStudy";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { Spinner } from "~/components/ui/spinner";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
@@ -110,7 +111,8 @@ export default function NotebookPreview(props: {
   readonly sizeBytes?: number | undefined;
   readonly editor?: {
     keys: readonly string[];
-    quote: (index: number) => void;
+    study?: Study | undefined;
+    quote: (index: number, includeOutput: boolean) => void;
     toolbar: React.ReactNode;
     notice: React.ReactNode;
     reset?: ((index: number) => void) | undefined;
@@ -213,10 +215,30 @@ export default function NotebookPreview(props: {
     mounted: new Set<string>(),
     heights: new Map<string, number>(),
   }));
+  const [predict, setPredict] = useState(true);
+  const [predictions, setPredictions] = useState<ReadonlyMap<string, Prediction>>(new Map());
+  const study = editor?.study;
+  const prompts =
+    predict && study ? study.ids.map((id, i) => (editor?.changed.has(i) ? null : id)) : [];
+  function retry(id: string) {
+    setPredictions((old) => {
+      const next = new Map(old);
+      next.delete(id);
+      return next;
+    });
+  }
+  function hidden(index: number) {
+    const id = prompts[index];
+    return !!id && !predictions.has(id);
+  }
   const outputKeys = cells
     .slice(first, visible)
     .flatMap((cell, i) =>
-      cell.outputs.flatMap((out, j) => (out.kind === "html" ? [String(i + first) + "-" + j] : [])),
+      hidden(i + first)
+        ? []
+        : cell.outputs.flatMap((out, j) =>
+            out.kind === "html" ? [String(i + first) + "-" + j] : [],
+          ),
     )
     .join(",");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe output visibility and measure departing outputs to bound iframe lifetimes while preserving scroll height.
@@ -269,6 +291,21 @@ export default function NotebookPreview(props: {
             {editor.toolbar}
           </div>
           {editor.notice}
+          {study ? (
+            <NotebookStudyBar
+              study={study}
+              changed={editor.changed}
+              predictions={predictions}
+              predict={predict}
+              toggle={setPredict}
+              jump={jump}
+              retry={(index) => {
+                setPredict(true);
+                retry(study.ids[index]!);
+                jump(index);
+              }}
+            />
+          ) : null}
         </>
       ) : (
         <>
@@ -319,6 +356,8 @@ export default function NotebookPreview(props: {
             {cells.slice(first, visible).map((cell, offset) => {
               const index = first + offset;
               const marked = bookmarks.has(index);
+              const id = prompts[index];
+              const prediction = id ? predictions.get(id) : undefined;
               return (
                 <section
                   key={index}
@@ -367,8 +406,12 @@ export default function NotebookPreview(props: {
                     ) : null}
                     {editor ? (
                       <FileSurfaceAction
-                        label={gt`Quote cell and text output in chat`}
-                        onPress={() => editor.quote(index)}
+                        label={
+                          hidden(index)
+                            ? gt`Quote cell in chat`
+                            : gt`Quote cell and text output in chat`
+                        }
+                        onPress={() => editor.quote(index, !hidden(index))}
                       >
                         <QuoteIcon />
                       </FileSurfaceAction>
@@ -441,7 +484,21 @@ export default function NotebookPreview(props: {
                       text={cell.source}
                     />
                   ) : null}
-                  {cell.outputs.map((output, outputIndex) => {
+                  {study && id ? (
+                    <NotebookPrediction
+                      key={id}
+                      prediction={prediction}
+                      due={study.reviews.find((card) => card.id === id)?.due}
+                      reveal={(value) => setPredictions((old) => new Map(old).set(id, value))}
+                      retry={() => retry(id)}
+                      grade={(correct) => {
+                        if (!prediction) return;
+                        study.grade(id, correct);
+                        setPredictions((old) => new Map(old).set(id, { ...prediction, correct }));
+                      }}
+                    />
+                  ) : null}
+                  {(hidden(index) ? [] : cell.outputs).map((output, outputIndex) => {
                     const key = `${index}-${outputIndex}`;
                     const mounted = outputView.mounted.has(key);
                     const estimatedHeight = outputView.heights.get(key) ?? 80;

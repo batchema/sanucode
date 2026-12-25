@@ -1,4 +1,7 @@
-import { type OrchestrationV2AppThread, threadLowEnergyActive } from "@t3tools/contracts";
+import {
+  type OrchestrationV2AppThread,
+  threadLowEnergyActive,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -12,7 +15,7 @@ import { isProviderCommand } from "./runOutput.ts";
 const LOW_ENERGY_INSTRUCTIONS = `<t3_code_instructions>
 Low-energy mode is on for this thread: the user is tired. First, invoke your \`low-energy\` skill if you have one, and follow it. Only without that skill, use this fallback: keep full technical rigor and make replies cheap to read. Lead with a bold one- or two-line answer, keep the rest short, show comparisons and status as tables or ✓ / → / ✗ lists and flows or trade-offs as diagrams, and ask for one decision at a time with a recommended default. Requested formats win, failures and risks are always stated, and no advice to rest.
 
-T3 Code adds this note to each message while the mode is on. A message without it means the mode has ended: reply as usual.
+Sanu Code adds this note to each message while the mode is on. A message without it means the mode has ended: reply as usual.
 </t3_code_instructions>`;
 
 /**

@@ -195,6 +195,14 @@ With Sanu Writer open, place the cursor in your draft before selecting a passage
 Choose **Insert into draft** to add the quote there. This edits the draft and uses its usual
 autosave and undo history. Clear any selection in the draft first.
 
+Select **Save as evidence** to keep a source passage with the Markdown draft. Open **Evidence**
+under the draft to return to the cited PDF page, try other numbers, or link a selected phrase
+from Writer. For example, select a quote with two counts and try `A / B`. Editing an operand
+only changes the calculation. A missing phrase or changed source is a reason to review the
+claim. Sanu Code checks the file revision when available, not whether the source supports the
+claim. Device files can only be checked while open. Quotes and links stay in this browser under
+the draft’s path. Renaming the draft leaves them at the old path.
+
 ### Study a notebook
 
 Open an `.ipynb` and use **Outline** to jump to a heading, search cell text or enter a cell number
@@ -219,6 +227,32 @@ without rewriting the file. Larger notebooks open in Practice only. The usual pr
 still apply, including 500 cells, 256,000 characters per source and an 8 MiB initial download
 limit for remote notebooks. Execution still requires both file write and terminal access.
 
+In Practice, turn on **Predict** to hide answers while you work through the cells. Enter a
+prediction before revealing the saved output. **Missed it** adds the example to **Review**.
+**Broadcasting** has six shape exercises you can try without running Python. Review schedules
+stay in this browser.
+
+### Bring feedback into chat
+
+Use the paperclip menu to open **Sketch or compare images**. Draw on an empty canvas or load
+screenshots from your computer or clipboard. In Compare, drag the divider, mark a difference
+and attach a PNG to the draft. The PNG captures the current split and marks. Keep your originals
+for later comparisons.
+
+In the desktop browser, pick an element and open the style controls. Drag a property label to
+adjust it. Shift makes larger steps and Alt makes smaller ones. Switch between **Original** and
+**Edited** to compare, then attach the proposed values to chat. The page returns to its original
+styles. Applying the change to source is a separate step.
+
+Select a passage in an assistant reply and choose **Save correction**. Record what to do instead
+and how to check it. Open **Corrections** from the paperclip menu to add it to another prompt
+or review and download a portable skill. Corrections stay in this browser for this project.
+Nothing is installed automatically.
+
+After agents finish delegated tasks, use **Review council replies** in the same menu. Compare
+the replies with model names hidden, select the passages that matter and draft a rebuttal or
+a deciding experiment. Review the prompt before sending it.
+
 ## Optional Markdown editor
 
 For a private build, pass an absolute path to a trusted, self-contained browser ES module
@@ -238,6 +272,11 @@ to use source and rendered preview by default. The file toolbar switches editors
 current file. Line links, explicit previews and unsupported documents open in T3 Viewer.
 Formatting can normalize edited Markdown. Saving uses the file’s existing environment and
 permissions.
+
+Select prose in Writer and choose **Quote** or **Comment** to add it to your thread’s unsent
+message. To ask for an edit, keep the generated code fence instructions in the message.
+A matching reply opens a change for review in Writer. If the original passage moved or changed,
+check the selection before accepting. Reloading the app clears pending review requests.
 
 **Document chat** sends the current document, selection, optional additional context,
 instruction, and up to six previous exchanges to the chat completions URL you enter.

@@ -1,14 +1,12 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProjectExportThreadResult,
   ProjectFinishThreadMoveInput,
-  ProjectId,
   ProjectImportThreadInput,
   ProjectImportThreadResult,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

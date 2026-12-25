@@ -1,7 +1,7 @@
 import { threadMoveTargets, type EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
 /**
  * Projects the legacy "Move to project" submenu offers. Servers that move a thread's workspace

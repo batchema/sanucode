@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  use,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -31,8 +32,10 @@ import { readBoundedDocument } from "./readBoundedDocument";
 import { previewErrorText } from "./previewFailureMessages";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
+import { PdfPageTarget } from "./PdfPageTarget";
 import {
   currentPdfPage,
+  foldPdfPageText,
   pdfFindIncludes,
   pdfFindMatchRuns,
   pdfPageOffsets,
@@ -271,6 +274,8 @@ export default function PdfViewer(props: {
   src: string;
   title: string;
   isLocalFile?: boolean | undefined;
+  /** Raised when the connection came back: a document that had not loaded by then loads again. */
+  reconnects?: number;
   positionKey?: string;
   initialView?: PdfViewState;
   onViewChange?: (view: PdfViewState) => void;
@@ -304,6 +309,15 @@ export default function PdfViewer(props: {
     setDownloadTooLarge(null);
     setPdf(null);
   }
+  const [reconnects, setReconnects] = useState(props.reconnects);
+  if (reconnects !== props.reconnects) {
+    setReconnects(props.reconnects);
+    if (pdf === null && downloadTooLarge === null && incorrectPassword === null) {
+      setSrc(props.src);
+      setError(null);
+      setRevision(revision + 1);
+    }
+  }
   const [ratios, setRatios] = useState<readonly number[]>([]);
   const [zoom, setZoom] = useState(initialView.zoom);
   const [pageWidth, setPageWidth] = useState(612);
@@ -317,7 +331,10 @@ export default function PdfViewer(props: {
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
-  const findText = useRef<{ pdf: PDFDocumentProxy; pages: string[] } | null>(null);
+  const findText = useRef<{
+    pdf: PDFDocumentProxy;
+    pages: { extractedLength: number; folded: string }[];
+  } | null>(null);
   const zoomAnchor = useRef<{
     page: number;
     offset: number;
@@ -623,6 +640,33 @@ export default function PdfViewer(props: {
   useLayoutEffect(() => {
     if (firstMatch !== undefined) jumpToPage(firstMatch);
   }, [firstMatch]);
+  const target = use(PdfPageTarget);
+  const targetAnchor = useRef<{ index: number; top: number } | null>(null);
+  const handledTarget = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Apply a citation after restoration and keep it aligned until the reader scrolls.
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const node = scroll.current;
+    if (!node || !pdf) return;
+    if (target && handledTarget.current !== target.requestId) {
+      handledTarget.current = target.requestId;
+      const index = target.page - 1;
+      targetAnchor.current =
+        Number.isInteger(index) && index >= 0 && index < pdf.numPages
+          ? { index, top: node.scrollTop }
+          : null;
+      target.onHandled();
+    }
+    // Virtual pages above the citation can change height as pdf.js measures them.
+    const anchor = targetAnchor.current;
+    if (!anchor) return;
+    if (node.scrollTop !== anchor.top) {
+      targetAnchor.current = null;
+      return;
+    }
+    node.scrollTo({ top: pdfPageScrollTop(offsets, anchor.index) });
+    anchor.top = node.scrollTop;
+  }, [ready, target, pdf, offsets]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
     if (!pdf || !query.trim()) {
@@ -648,9 +692,13 @@ export default function PdfViewer(props: {
           const pageSize = page.getViewport({ scale: 1 });
           sizes.push(pageSize.height / pageSize.width);
           if (cancelled) return;
-          const text = pages[index] ?? pdfPageText((await page.getTextContent()).items);
-          if (cancelled) return;
-          size += text.length;
+          let text = pages[index];
+          if (!text) {
+            const extracted = pdfPageText((await page.getTextContent()).items);
+            if (cancelled) return;
+            text = { extractedLength: extracted.length, folded: foldPdfPageText(extracted) };
+          }
+          size += text.extractedLength;
           if (size > MAX_FIND_TEXT)
             throw new Error(
               readMessages()(
@@ -658,7 +706,7 @@ export default function PdfViewer(props: {
               ),
             );
           pages[index] = text;
-          if (!pdfFindIncludes(text, query)) continue;
+          if (!pdfFindIncludes(text.folded, query)) continue;
           found.push(index);
           if (found.length > 1) continue;
           // Pages up to the first hit are measured, so its jump lands before the scan finishes.
@@ -685,9 +733,9 @@ export default function PdfViewer(props: {
       clearTimeout(timer);
     };
   }, [pdf, query]);
-  const nextMatch = () => {
+  const moveMatch = (direction: -1 | 1) => {
     if (!matches.length) return;
-    const next = (match + 1) % matches.length;
+    const next = (match + direction + matches.length) % matches.length;
     setMatch(next);
     showPage(matches[next]!);
   };
@@ -806,7 +854,7 @@ export default function PdfViewer(props: {
                     return;
                   event.preventDefault();
                   event.stopPropagation();
-                  nextMatch();
+                  moveMatch(event.shiftKey ? -1 : 1);
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
@@ -823,7 +871,7 @@ export default function PdfViewer(props: {
                     variant="ghost"
                     aria-label={gt`Next matching page`}
                     disabled={!matches.length}
-                    onClick={nextMatch}
+                    onClick={() => moveMatch(1)}
                   >
                     <ChevronDownIcon />
                   </Button>

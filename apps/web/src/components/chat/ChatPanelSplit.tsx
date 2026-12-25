@@ -16,7 +16,7 @@ const SecondaryWidthContext = createContext<PreviewPanelInlineSize | null>(null)
  */
 export function ChatPanelSplit(props: {
   readonly container: HTMLElement | null;
-  readonly widthStorageKey: string;
+  readonly widthStorageKey: string | undefined;
   readonly children: ReactNode;
 }) {
   const size = usePreviewPanelInlineSize({

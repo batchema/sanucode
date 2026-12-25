@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-import { CheckIcon, CopyIcon, PencilLineIcon, QuoteIcon } from "lucide-react";
+import { BookmarkPlusIcon, CheckIcon, CopyIcon, PencilLineIcon, QuoteIcon } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import type { EvidencePassage } from "./EvidenceLedger.logic";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
@@ -25,7 +26,7 @@ import {
   mathWrapperOf,
   serializeCodeBlockToMarkdown,
   serializeRenderedMarkdownFragment,
-} from "~/markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 
 import { showAnchoredCopyErrorToast } from "../ui/anchoredCopyToast";
 import { Button } from "../ui/button";
@@ -155,6 +156,7 @@ function ReferenceSelectionToolbar({
   placement,
   onInsert,
   onQuote,
+  onSaveEvidence,
   onCopy,
   onDismiss,
 }: {
@@ -162,6 +164,7 @@ function ReferenceSelectionToolbar({
   placement: FileSelectionPlacement;
   onInsert: (() => void) | undefined;
   onQuote: () => void;
+  onSaveEvidence: (() => void) | undefined;
   onCopy: (copy: (markdown: string) => void) => void;
   onDismiss: () => void;
 }) {
@@ -236,6 +239,12 @@ function ReferenceSelectionToolbar({
         }
       }}
     >
+      {onSaveEvidence ? (
+        <Button type="button" size="sm" variant="ghost" onClick={onSaveEvidence}>
+          <BookmarkPlusIcon aria-hidden="true" />
+          {gt`Save as evidence`}
+        </Button>
+      ) : null}
       {onInsert ? (
         <Button type="button" size="sm" variant="ghost" onClick={onInsert}>
           <PencilLineIcon aria-hidden="true" />
@@ -267,11 +276,13 @@ export function ReferenceSelection({
   children,
   onInsert,
   onQuote,
+  onSaveEvidence,
 }: {
   path: string;
   children: ReactNode;
   onInsert?: ((quote: string) => void) | undefined;
   onQuote: (quote: string) => void;
+  onSaveEvidence?: ((passage: EvidencePassage) => void) | undefined;
 }) {
   const view = useOwnerWindow();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -316,14 +327,14 @@ export function ReferenceSelection({
     actionsRef.current?.cancel();
     setActive(null);
   };
-  const send = (deliver: (quote: string) => void) => {
+  const send = (deliver: (passage: Passage) => void) => {
     // The document can re-render under an open toolbar, so read what is selected now.
     const selection = view.getSelection();
     const passage = root && readPassage(root, selection);
     dismiss();
     if (!passage) return;
     selection?.removeAllRanges();
-    deliver(plainQuote(path, passage));
+    deliver(passage);
   };
 
   return (
@@ -333,8 +344,9 @@ export function ReferenceSelection({
         <ReferenceSelectionToolbar
           toolbarRef={toolbarRef}
           placement={active.placement}
-          onInsert={onInsert && (() => send(onInsert))}
-          onQuote={() => send(onQuote)}
+          onSaveEvidence={onSaveEvidence && (() => send(onSaveEvidence))}
+          onInsert={onInsert && (() => send((passage) => onInsert(plainQuote(path, passage))))}
+          onQuote={() => send((passage) => onQuote(plainQuote(path, passage)))}
           onCopy={(copy) => {
             const selection = view.getSelection();
             const passage = root && readPassage(root, selection);

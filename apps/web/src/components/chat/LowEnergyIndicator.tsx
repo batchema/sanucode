@@ -1,5 +1,6 @@
-import { AuthOrchestrationOperateScope, threadLowEnergyActive } from "@t3tools/contracts";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { threadLowEnergyActive } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

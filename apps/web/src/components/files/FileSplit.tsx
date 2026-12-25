@@ -7,10 +7,12 @@ import { cn } from "~/lib/utils";
 
 export function FileSplit({
   visible,
+  keepMounted,
   reference,
   children,
 }: {
   visible: boolean;
+  keepMounted: boolean;
   reference: ReactNode;
   children: ReactNode;
 }) {
@@ -43,11 +45,22 @@ export function FileSplit({
       }}
       className={cn(
         "min-h-0 min-w-0 flex-1 overflow-hidden",
-        visible ? "flex" : "hidden",
+        visible
+          ? "flex"
+          : keepMounted
+            ? "pointer-events-none invisible absolute inset-0 flex"
+            : "hidden",
         stacked && "flex-col",
       )}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+          keepMounted && "relative",
+        )}
+      >
+        {children}
+      </div>
       {reference ? (
         <aside
           data-file-reference=""

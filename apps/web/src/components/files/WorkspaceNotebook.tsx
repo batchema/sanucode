@@ -9,7 +9,7 @@ import {
   SquareIcon,
   CpuIcon,
 } from "lucide-react";
-import { type NotebookInput, isNotebookError } from "@t3tools/contracts";
+import { type NotebookInput, isNotebookError } from "@t3tools/contracts/project";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { Button } from "~/components/ui/button";
@@ -19,7 +19,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { projectEnvironment } from "~/state/projects";
 import { useAtom } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -33,6 +33,7 @@ import {
 } from "./fileSaveSessions";
 import { getProjectFileContents, setProjectFileQueryData } from "./projectFilesQueryState";
 import NotebookPreview from "./NotebookPreview";
+import { useNotebookStudy } from "./NotebookStudy";
 import { matchesNotebookCell, updateNotebookCell } from "./notebookEdit";
 import { notebookOutputs, openNotebook } from "./extendedDocumentPreview";
 
@@ -133,6 +134,7 @@ export function NotebookEditor({
   const draftKeys = keys.map(
     (id, i) => id + ":" + original.cells[i]!.kind + ":" + fnv1a32(original.cells[i]!.source),
   );
+  const study = useNotebookStudy(key, practice ? original.cells : [], draftKeys);
   const changed = new Set<number>();
   const notebook = practice
     ? {
@@ -210,7 +212,7 @@ export function NotebookEditor({
     const latest = getProjectFileContents(environmentId, cwd, relativePath);
     const cell = notebook.cells[index];
     const next = latest && cell ? updateNotebookCell(latest, index, cell, change) : null;
-    if (!next || next === "oversize") {
+    if (!latest || !next || next === "oversize") {
       setError(
         next
           ? gt`This change exceeds the notebook editing limit.`
@@ -218,7 +220,7 @@ export function NotebookEditor({
       );
       return false;
     }
-    setProjectFileQueryData(environmentId, cwd, relativePath, next);
+    setProjectFileQueryData(environmentId, cwd, relativePath, next, latest);
     changeFileSaveSession(target, next);
     return true;
   };
@@ -392,13 +394,14 @@ export function NotebookEditor({
   );
   return (
     <NotebookPreview
-      key={practice ? "practice" : "edit"}
+      key={(practice ? "practice" : "edit") + key}
       notebook={notebook}
       editor={{
         keys,
-        quote: (index) => {
+        study: practice ? study : undefined,
+        quote: (index, includeOutput) => {
           const cell = notebook.cells[index]!;
-          const output = cell.outputs
+          const output = (includeOutput ? cell.outputs : [])
             .filter((o) => o.kind === "text")
             .map((o) => o.text)
             .join("\n");

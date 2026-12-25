@@ -1,22 +1,26 @@
 import {
   CommandId,
   EventId,
+  type ProjectId,
+  type ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isProviderNativeSubagentThread,
-  isRuntimeModeAbove,
-  type ModelSelection,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  type ProviderInstanceId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type ProjectExportThreadResult,
   type ProjectFinishThreadMoveInput,
-  type ProjectId,
   type ProjectImportThreadInput,
   type ProjectImportThreadResult,
-  type ThreadId,
   type ThreadMoveBundle,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { threadMoveLeftBehindList, threadMoveNotice } from "@t3tools/shared/threadMove";
