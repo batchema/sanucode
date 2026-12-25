@@ -1,4 +1,4 @@
-import { MacCodeSigningPreference, MacCodeSigningState } from "@t3tools/contracts";
+import { MacCodeSigningPreference, MacCodeSigningState } from "@t3tools/contracts/ipc";
 import { listMacSigningIdentities } from "@t3tools/shared/macCodeSigning";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

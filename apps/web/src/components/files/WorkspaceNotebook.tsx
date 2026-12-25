@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { useState, type ReactNode } from "react";
 import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlayIcon, RotateCcwIcon, SquareIcon, CpuIcon } from "lucide-react";
-import { type NotebookInput, isNotebookError } from "@t3tools/contracts";
+import { type NotebookInput, isNotebookError } from "@t3tools/contracts/project";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { Button } from "~/components/ui/button";
@@ -11,7 +11,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { projectEnvironment } from "~/state/projects";
 import { useAtom } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -114,7 +114,7 @@ function Editor({
     const latest = getProjectFileContents(environmentId, cwd, relativePath);
     const cell = notebook.cells[index];
     const next = latest && cell ? updateNotebookCell(latest, index, cell, change) : null;
-    if (!next || next === "oversize") {
+    if (!latest || !next || next === "oversize") {
       setError(
         next
           ? gt`This change exceeds the notebook editing limit.`
@@ -122,7 +122,7 @@ function Editor({
       );
       return false;
     }
-    setProjectFileQueryData(environmentId, cwd, relativePath, next);
+    setProjectFileQueryData(environmentId, cwd, relativePath, next, latest);
     changeFileSaveSession(target, next);
     return true;
   };

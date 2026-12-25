@@ -1,19 +1,20 @@
 import { expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   SecretRef,
   ThreadId,
-  type AppControlResult,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { AppControlResult } from "@t3tools/contracts/appControl";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as DateTime from "effect/DateTime";
@@ -373,6 +374,34 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
   );
 });
 
+it.effect("t3_mcp_server_update sets how a command server starts, in its own scope", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    const update = Effect.fnUntraced(function* (input: {
+      readonly projectId?: typeof projectId;
+      readonly server: { readonly command: string; readonly eager?: boolean };
+    }) {
+      const result = yield* toolkit
+        .handle("t3_mcp_server_update", { name: "watcher", ...input })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      return result.at(-1)?.result;
+    });
+    expect(yield* update({ server: { command: "watch", eager: true } })).toMatchObject({
+      servers: { watcher: { command: "watch", eager: true } },
+    });
+    yield* update({ projectId, server: { command: "own", eager: false } });
+    // Left out, the project's choice stays.
+    yield* update({ projectId, server: { command: "own-2" } });
+    const saved = yield* settings.getSettings;
+    expect(saved.eagerMcpServers).toEqual(["watcher"]);
+    expect(saved.projectSettingsOverrides[projectId]?.mcpServers?.watcher).toMatchObject({
+      transport: { command: "own-2" },
+      eager: false,
+    });
+  }).pipe(Effect.provide(layerEnvironment())),
+);
+
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
   const view = (customInstructions: string) =>
     EnvironmentHandlers.preferences({
@@ -480,7 +509,7 @@ it.effect("refuses settings and shortcuts agents may not or cannot write", () =>
         { disabledSkills: [] },
         { disabledAgentMcpServers: [] },
         { setAgentMcpServerOff: { name: "private", off: false } },
-        { mcpGatewayEnabled: true },
+        { deleteOldToolCalls: true },
         { projectSettingsOverrides: { [projectId]: { disabledSkills: { private: false } } } },
       ].map(
         (patch) =>
@@ -569,6 +598,8 @@ it.effect("changes MCP servers only through t3_mcp_server_update", () => {
       },
       { mcpServers: { linear: null } },
       { mcpServers: { docs: { enabled: true, transport: { type: "stdio", command: "docs" } } } },
+      { eagerMcpServers: ["docs"] },
+      { setMcpServerEager: { name: "docs", eager: true } },
       { removeProjectMcpServer: { projectId, name: "linear" } },
       { projectSettingsOverrides: { [projectId]: null } },
       // Replaces the project's entry whole, dropping its server.

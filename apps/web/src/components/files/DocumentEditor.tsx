@@ -13,7 +13,7 @@ import {
   MessageCircleIcon,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { mountEditor, type DocumentHandle } from "virtual:document-editor";
 import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
@@ -70,8 +70,8 @@ export default function DocumentEditor(props: Props) {
   useFileSaveSession({ environmentId, cwd, relativePath }, onPendingChange);
   const onUnavailable = useStableCallback(props.onUnavailable);
   const persist = useStableCallback((markdown: string) => {
+    setProjectFileQueryData(environmentId, cwd, relativePath, markdown, last.current);
     last.current = markdown;
-    setProjectFileQueryData(environmentId, cwd, relativePath, markdown);
     changeFileSaveSession({ environmentId, cwd, relativePath }, markdown);
   });
 
