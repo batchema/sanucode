@@ -318,8 +318,38 @@ describe("document preview contents", () => {
                   text: ["\r 10%|#         |", "\r100%|##########|\n", "done\r\n", "🚀 ready\rX\n"],
                 },
                 { data: { "text/html": ["<b>Results</b>"], "text/plain": ["Results"] } },
+                {
+                  data: {
+                    "image/svg+xml": ['<svg xmlns="http://www.w3.org/2000/svg">', "<g/></svg>"],
+                    "text/plain": "<graphviz.graphs.Digraph>",
+                  },
+                },
+                {
+                  data: {
+                    "image/svg+xml": '<svg xmlns="http://www.w3.org/2000/svg"><g>',
+                    "text/plain": "cut-off SVG label",
+                  },
+                },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": "**saved markdown**",
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": " ",
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": "a".repeat(256_001),
+                  },
+                },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
                   data: {
@@ -368,8 +398,17 @@ describe("document preview contents", () => {
             { kind: "text", text: "42\n" },
             { kind: "text", text: "100%|##########|\ndone\nX  ready\n" },
             { kind: "html", text: "<b>Results</b>" },
+            {
+              kind: "image",
+              text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><g/></svg>')}`,
+              fallback: "<graphviz.graphs.Digraph>",
+            },
+            { kind: "text", text: "cut-off SVG label" },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
+            { kind: "text", text: "**saved markdown**" },
+            { kind: "text", text: "<IPython.core.display.Markdown object>" },
+            { kind: "text", text: "<IPython.core.display.Markdown object>" },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
             { kind: "text", text: "Status: Done\n" },
