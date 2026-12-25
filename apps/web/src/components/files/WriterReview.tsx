@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { diffWordsWithSpace } from "diff";
 import { plural, useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { DocumentHandle, Suggestion } from "virtual:document-editor";
 import { Button } from "~/components/ui/button";
@@ -33,26 +33,38 @@ function redlineParts(before: string, after: string) {
 }
 
 function Redline({ before, after }: { before: string; after: string }) {
+  const parts = redlineParts(before, after);
   return (
-    <p className="min-h-0 overflow-auto text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
-      {redlineParts(before, after).map(({ key, ...part }) => {
-        if (part.removed) {
-          return (
-            <del key={key} className="rounded-xs bg-destructive/12 text-muted-foreground">
-              {part.value}
-            </del>
-          );
-        }
-        if (part.added) {
-          return (
-            <ins key={key} className="rounded-xs bg-success/16 no-underline">
-              {part.value}
-            </ins>
-          );
-        }
-        return <span key={key}>{part.value}</span>;
-      })}
-    </p>
+    <div className="min-h-0 space-y-1 overflow-auto text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+      <p className="flex items-start gap-2 text-muted-foreground">
+        <MinusIcon aria-hidden className="mt-1 size-3.5 shrink-0 text-destructive" />
+        <span className="min-w-0">
+          {parts.map((part) =>
+            part.added ? null : part.removed ? (
+              <del key={part.key} className="rounded-xs bg-destructive/12">
+                {part.value}
+              </del>
+            ) : (
+              part.value
+            ),
+          )}
+        </span>
+      </p>
+      <p className="flex items-start gap-2">
+        <PlusIcon aria-hidden className="mt-1 size-3.5 shrink-0 text-success" />
+        <span className="min-w-0">
+          {parts.map((part) =>
+            part.removed ? null : part.added ? (
+              <ins key={part.key} className="rounded-xs bg-success/16 no-underline">
+                {part.value}
+              </ins>
+            ) : (
+              part.value
+            ),
+          )}
+        </span>
+      </p>
+    </div>
   );
 }
 
