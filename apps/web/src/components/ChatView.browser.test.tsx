@@ -549,7 +549,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape leaves Vim insert mode before a second Escape stops the turn", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
@@ -558,6 +558,11 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toHaveAttribute("data-vim-mode", "normal");
+  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeEnabled();
   await userEvent.keyboard("{Escape}");
 
   await vi.waitFor(() =>
