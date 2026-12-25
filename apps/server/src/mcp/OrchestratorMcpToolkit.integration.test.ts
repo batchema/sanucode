@@ -102,6 +102,7 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
     const threadNames = ["MCP replay parent", delegatedPrompt];
     const transcript = yield* decodeProviderReplayNdjson(
       text
+        .replaceAll("[T3 Code: the agent in", "[Sanu Code: the agent in")
         .replaceAll(queuedFollowupResult, followupResult)
         .replace(
           /"name":"Replay fixture: delegated_task_status"/g,
