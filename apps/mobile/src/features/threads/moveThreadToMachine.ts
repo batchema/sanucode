@@ -5,7 +5,8 @@ import {
   threadMachineMoveTargets,
   type ThreadMachineMoveTarget,
 } from "@t3tools/client-runtime/state/threadMachineMove";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { threadMachineMoveNotice } from "@t3tools/shared/threadMove";
 import * as Haptics from "expo-haptics";
 import { getMessages, msg } from "gt-react-native";

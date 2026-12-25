@@ -6,10 +6,10 @@ import {
   type AppCommand,
   type AppControlResult,
   type AppDestination,
-  EnvironmentId,
   VIEW_ONLY_APP_COMMANDS,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/appControl";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { AnyRouter, NavigateOptions } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";

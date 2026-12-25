@@ -1,14 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  type ExecutionEnvironmentDescriptor,
-  type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderThreadId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -56,6 +51,8 @@ import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
+import * as ThreadProjectMove from "../src/project/ThreadProjectMove.ts";
+import * as ThreadWorkspaceService from "../src/project/ThreadWorkspaceService.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
@@ -79,6 +76,7 @@ import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { makeProviderSession, makeProviderThread } from "./PersistenceFixtures.ts";
 
 const layerTerminalManager = Layer.effect(
   TerminalManager.TerminalManager,
@@ -150,11 +148,12 @@ const layerWorkspaceServices = Layer.mergeAll(
 
 const layerProjectOrchestration = Layer.mergeAll(
   ProjectCloneTracker.layer,
-  ManagedProjectFolders.layer,
   ProjectSetupScriptRunner.layer,
   Layer.fresh(RemoteDelegation.layer),
   Layer.fresh(ThreadHandoff.layer),
-).pipe(Layer.provideMerge(layerWorkspaceServices));
+).pipe(
+  Layer.provideMerge(ManagedProjectFolders.layer.pipe(Layer.provideMerge(layerWorkspaceServices))),
+);
 
 const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrchestration));
 
@@ -166,6 +165,16 @@ const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrche
 export const layerMcpToolkitSupport = ScheduledTaskService.layer.pipe(
   Layer.provideMerge(layerLaunch),
 );
+
+export const layerThreadProjectMove = (environmentId: EnvironmentId) =>
+  ThreadProjectMove.layer.pipe(
+    Layer.provide(ThreadWorkspaceService.layer),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    ),
+  );
 
 const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {
   environmentId: EnvironmentId.make("env-local"),
@@ -285,41 +294,31 @@ export const makeScriptedProviderAdapter = (options: {
         instanceId: options.instanceId,
         driver: options.driver,
         providerSessionId: input.providerSessionId,
-        providerSession: {
-          id: input.providerSessionId,
+        providerSession: makeProviderSession(input.providerSessionId, now, {
           driver: options.driver,
           providerInstanceId: options.instanceId,
-          status: "ready",
           cwd: options.cwd,
           model: options.model,
           capabilities: options.capabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
+        }),
         events: Stream.fromQueue(events),
-        ensureThread: ({ threadId }) =>
-          Effect.succeed({
-            id: ProviderThreadId.make(`provider-thread:${threadId}`),
-            driver: options.driver,
-            providerInstanceId: options.instanceId,
-            providerSessionId: input.providerSessionId,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: {
+        ensureThread: ({ threadId }) => {
+          const id = ProviderThreadId.make(`provider-thread:${threadId}`);
+          return Effect.succeed(
+            makeProviderThread(threadId, id, now, {
               driver: options.driver,
-              nativeId: `native:${threadId}`,
-              strength: "strong",
-            },
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          }),
+              providerInstanceId: options.instanceId,
+              providerSessionId: input.providerSessionId,
+              nativeThreadRef: {
+                driver: options.driver,
+                nativeId: `native:${threadId}`,
+                strength: "strong",
+              },
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+            }),
+          );
+        },
         resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
         startTurn: (turn) =>
           Effect.gen(function* () {

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useGT } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";

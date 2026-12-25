@@ -9,7 +9,7 @@ import {
   type RichDocMap,
   serializeEditorDoc,
   serializeSelection,
-} from "~/composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   clampNormalCursor,
   registerText,
