@@ -10,7 +10,7 @@ import { useEffectEvent, lazy, Suspense, useContext, useEffect, useRef, useState
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import VirtualTablePreview from "./VirtualTablePreview";
-import { PreviewPositionKey } from "./previewPosition";
+import { NotebookPracticeTarget, PreviewPositionKey } from "./previewPosition";
 
 import {
   Select,
@@ -37,6 +37,9 @@ import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
 const EpubViewer = lazy(() => import("./EpubViewer"));
 const DocumentPages = lazy(() => import("./DocumentPages"));
+const PracticeNotebook = lazy(async () => ({
+  default: (await import("./WorkspaceNotebook")).NotebookEditor,
+}));
 const NotebookPreview = lazy(() => import("./NotebookPreview"));
 
 type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
@@ -88,6 +91,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   const [count, setCount] = useState(0);
   const [fileSize, setFileSize] = useState(props.sizeBytes);
   const [page, setPage] = useState(0);
+  const practiceTarget = useContext(NotebookPracticeTarget);
   const filePositionKey = useContext(PreviewPositionKey);
   const workerRef = useRef<Worker | null>(null);
   const selectedSheet = useRef(0);
@@ -232,7 +236,11 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   if (notebook)
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
-        <NotebookPreview notebook={notebook} sizeBytes={fileSize} />
+        {practiceTarget && /^python[\d.]*$/i.test(notebook.language) ? (
+          <PracticeNotebook {...practiceTarget} notebook={notebook} />
+        ) : (
+          <NotebookPreview notebook={notebook} sizeBytes={fileSize} />
+        )}
       </Suspense>
     );
   if (epub)

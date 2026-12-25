@@ -9,6 +9,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
+import { CommandFooterAction } from "../ui/command";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
@@ -81,7 +82,12 @@ function EmptyProjectFilePicker() {
   );
 }
 
-function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveProjectTarget }) {
+export function OpenProjectFilePicker(
+  props: ProjectFilePickerProps & {
+    target: ActiveProjectTarget;
+    reference?: { exclude: string; select: (path: string) => void; browse: () => void };
+  },
+) {
   const { target } = props;
   const gt = useGT();
   const messages = useMessages();
@@ -97,7 +103,9 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   );
   const { resolvedTheme } = useTheme();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const matches = getProjectFilePickerMatches(result.entries, result.matchedQuery);
+  const matches = getProjectFilePickerMatches(result.entries, result.matchedQuery).filter(
+    (match) => match.path !== props.reference?.exclude,
+  );
   const hasMatchedQuery = /\S/.test(result.matchedQuery);
   const items: CommandPaletteActionItem[] = matches.map((match) => ({
     kind: "action",
@@ -119,6 +127,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     ),
     icon: <PierreEntryIcon pathValue={match.path} kind="file" theme={resolvedTheme} />,
     run: async () => {
+      if (props.reference) return props.reference.select(match.path);
       useRightPanelStore.getState().openFile(target.threadRef, match.path);
     },
   }));
@@ -134,9 +143,20 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     <CommandPaletteContent
       aria-label={gt`File picker`}
       autoHighlight="always"
-      escapeLabel={gt({ context: "button, leaves the file picker" })`Back`}
-      footerActionLabel={gt`Open file`}
-      inputProps={{ placeholder: gt`Search files…` }}
+      escapeLabel={
+        props.reference ? gt`Close` : gt({ context: "button, leaves the file picker" })`Back`
+      }
+      footerTrailing={
+        props.reference ? (
+          <CommandFooterAction
+            onClick={props.reference.browse}
+          >{gt`Choose from device…`}</CommandFooterAction>
+        ) : null
+      }
+      footerActionLabel={props.reference ? gt`Open as reference` : gt`Open file`}
+      inputProps={{
+        placeholder: props.reference ? gt`Choose a reference file…` : gt`Search files…`,
+      }}
       mode="none"
       items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {

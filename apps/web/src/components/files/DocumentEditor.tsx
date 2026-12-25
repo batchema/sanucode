@@ -12,7 +12,7 @@ import {
   Undo2Icon,
   MessageCircleIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { mountEditor, type DocumentHandle } from "virtual:document-editor";
@@ -48,6 +48,7 @@ type Props = FileSaveTarget & {
   composerDraftTarget: ScopedThreadRef | DraftId;
   onPendingChange: FilePendingListener;
   onUnavailable: () => void;
+  insertQuote: React.Ref<(quote: string) => void>;
 };
 
 export default function DocumentEditor(props: Props) {
@@ -58,6 +59,41 @@ export default function DocumentEditor(props: Props) {
   const handle = useRef<DocumentHandle | null>(null);
   const last = useRef(contents);
   const [selected, setSelected] = useState(false);
+  useImperativeHandle(
+    props.insertQuote,
+    () => (quote: string) => {
+      // Restore Writer's caret. Its text selection API omits selected nodes such as images.
+      handle.current?.insert("");
+      const root = container.current;
+      const selection = root?.ownerDocument.getSelection();
+      if (
+        !handle.current ||
+        selected ||
+        !selection?.isCollapsed ||
+        !selection.anchorNode ||
+        !root?.contains(selection.anchorNode) ||
+        root.querySelector(".ProseMirror-selectednode")
+      ) {
+        toastManager.add({
+          type: "warning",
+          title: gt`Place the cursor in the draft without selecting text.`,
+        });
+        return;
+      }
+      const node = selection.anchorNode;
+      const parent = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+      // Writer accepts literal text in code blocks and Markdown elsewhere. Encode leading
+      // indentation so a quoted line can't start an indented code block.
+      handle.current.insert(
+        parent?.closest("pre")
+          ? quote
+          : quote
+              .replace(/[!-/:-@[-`{-~]/g, "\\$&")
+              .replace(/^[ \t]+/gm, (indent) => "&#32;".repeat(indent.length)),
+      );
+    },
+    [gt, selected],
+  );
   const [vim, setVim] = useLocalStorage("sanucode.document.vim", false, Schema.Boolean);
   const [width, setWidth] = useLocalStorage("sanucode.document.width", "wide", DocumentWidth);
   const widthLabels = {

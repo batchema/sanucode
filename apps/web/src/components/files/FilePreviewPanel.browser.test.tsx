@@ -280,6 +280,57 @@ function deepActiveElement() {
   return active;
 }
 
+it("runs a practice edit without replacing the notebook source or saved output", async () => {
+  using _settings = setup();
+  const path = "practice.ipynb";
+  const key = JSON.stringify([environmentId, "/workspace", path]);
+  const kernelKey = "sanucode.kernel." + key;
+  localStorage.setItem(kernelKey, JSON.stringify("python3"));
+  using _storage = {
+    [Symbol.dispose]() {
+      localStorage.removeItem(kernelKey);
+      sessionStorage.removeItem("sanucode.practice." + key);
+      sessionStorage.removeItem("sanucode.exercises." + key);
+    },
+  };
+  const contents = JSON.stringify({
+    nbformat: 4,
+    metadata: { kernelspec: { language: "python" } },
+    cells: [
+      {
+        cell_type: "code",
+        source: "print(1)",
+        outputs: [{ output_type: "stream", text: "original" }],
+      },
+    ],
+  });
+  state.writeFile.mockResolvedValue(
+    AsyncResult.success({
+      action: "run",
+      execution_count: 2,
+      failed: false,
+      outputs: [{ output_type: "stream", text: "variation" }],
+    }),
+  );
+  await using screen = await render(markdownPreview(false, contents, path));
+  const button = (name: string) => screen.getByRole("button", { name });
+  await button("Practice").click();
+  await button("Edit cell 1").click();
+  await screen.getByRole("textbox", { name: "Cell 1" }).fill("print(2)");
+  await button("Run cell 1").click();
+  await expect.element(screen.getByText("variation")).toBeVisible();
+  await button("Practice").click();
+  await expect.element(screen.getByText("original")).toBeVisible();
+  expect(state.optimistic).toBeNull();
+  expect(state.writeFile).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        command: { action: "run", python: "python3", code: "print(2)" },
+      }),
+    }),
+  );
+});
+
 describe("source file focus", () => {
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();

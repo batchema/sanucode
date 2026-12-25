@@ -178,6 +178,47 @@ To read a file from this device beside your work, choose **File from this device
 menu. It stays on this device unless you attach it to a message, and its tab closes when you reload the
 app.
 
+### Read and write side by side
+
+Open a workspace file, then choose **Open reference beside file** in its toolbar. Pick a project
+file or **Choose from device…**. The reference is read-only. Drag the divider to resize, or focus
+it and use the arrow keys. Double-click it to reset. Narrow panels stack the files vertically.
+Use **Swap files** to edit a project reference, or close the reference with its **×**.
+
+Project references follow the folder or worktree across chats on this device. Device files stay
+local and need to be picked again after a reload. Selecting text in a PDF or rendered Markdown
+reference lets you **Copy as Markdown** or **Quote in chat**. The quote includes its source and,
+for PDFs, the displayed page numbers. Check the reading order in multi-column PDFs. Only rendered
+text is selectable. Quoting adds to the current chat draft without sending it.
+
+With Sanu Writer open, place the cursor in your draft before selecting a passage in the reference.
+Choose **Insert into draft** to add the quote there. This edits the draft and uses its usual
+autosave and undo history. Clear any selection in the draft first.
+
+### Study a notebook
+
+Open an `.ipynb` and use **Outline** to jump to a heading, search cell text or enter a cell number
+such as `#153`. Bookmarked cells appear first. Workspace bookmarks and the last reading position
+stay in this browser. Editing a cell without a stable ID can detach its bookmark.
+
+For Python notebooks, select an environment with `ipykernel` and turn on **Practice** before
+editing. Try a variation, or use **Run code cells above** to set up earlier definitions. Practice
+doesn't save edits or outputs to the notebook. **The code still runs in the live kernel** and can
+change variables, write files or start jobs. Inspect the code first, including cells outside the
+current view. **Restore original cell** resets its displayed contents. Restart the kernel to clear
+variables. Neither action undoes file changes made by code.
+
+Practice edits survive a reload in the same tab. Copy anything you want to keep before closing
+the tab. Outputs are temporary. If the lesson changes, expand the recovery notice to copy any
+edits that no longer match a cell. Turn off Practice to return to normal editing and saving.
+To ask about a result, quote the cell in chat. Long source and text output each keep the first
+and last 6,000 characters. Images and HTML outputs stay in the notebook.
+
+Practice also works above the 1 MiB workspace editing limit by using the full notebook preview
+without rewriting the file. Larger notebooks open in Practice only. The usual preview limits
+still apply, including 500 cells, 256,000 characters per source and an 8 MiB initial download
+limit for remote notebooks. Execution still requires both file write and terminal access.
+
 ## Optional Markdown editor
 
 For a private build, pass an absolute path to a trusted, self-contained browser ES module

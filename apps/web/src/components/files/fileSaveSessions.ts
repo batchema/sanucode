@@ -224,11 +224,14 @@ export const acquireFileSaveSession = fileSaveSessions.acquire;
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(
   { environmentId, cwd, relativePath }: FileSaveTarget,
-  onPendingChange: FilePendingListener,
+  onPendingChange: FilePendingListener | undefined,
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(
-    () => acquireFileSaveSession({ environmentId, cwd, relativePath }, onPendingChange),
+    () =>
+      onPendingChange
+        ? acquireFileSaveSession({ environmentId, cwd, relativePath }, onPendingChange)
+        : undefined,
     [environmentId, cwd, relativePath, onPendingChange],
   );
 }

@@ -1,6 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
+  Columns2Icon,
+  ArrowLeftRightIcon,
+  XIcon,
   DownloadIcon,
   CopyIcon,
   CheckIcon,
@@ -34,7 +37,7 @@ import {
   officePreviewKind,
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
   normalizeLineBreaks,
@@ -96,6 +99,8 @@ import type { ChatFileAttachment } from "~/types";
 import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { TooltipPath } from "~/components/ui/tooltip";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
@@ -117,6 +122,10 @@ import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
+import { CommandDialog, CommandDialogPopup } from "~/components/ui/command";
+import { ReferenceSelection } from "./ReferenceSelection";
+import { FileSplit } from "./FileSplit";
+import { OpenProjectFilePicker } from "./ProjectFilePicker";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
@@ -126,7 +135,13 @@ import {
   useMarkdownEditorPreference,
   type MarkdownEditor,
 } from "./MarkdownEditorSelect";
-import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
+import {
+  createPositionMemory,
+  NotebookPracticeTarget,
+  PreviewPositionKey,
+  ReferencePane,
+  previewPositionKey,
+} from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
   type FileCommentAnnotationEntry,
@@ -146,6 +161,7 @@ import {
   FileSurfaceAction,
   FileSurfaceFailure,
   FileSurfaceLoading,
+  FileSurfaceNotice,
 } from "./fileSurfaceChrome";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 import {
@@ -219,8 +235,24 @@ const DocumentEditor = import.meta.env.SANU_DOCUMENT_EDITOR
 function WorkspaceNotebookSurface(
   props: Omit<React.ComponentProps<typeof WorkspaceNotebook>, "contents"> & {
     contents: string | undefined;
+    enabled: boolean;
+    truncated: boolean;
   },
 ) {
+  if (!props.enabled) return props.children;
+  if (props.truncated)
+    return (
+      <NotebookPracticeTarget
+        value={{
+          environmentId: props.environmentId,
+          cwd: props.cwd,
+          relativePath: props.relativePath,
+          onQuote: props.onQuote,
+        }}
+      >
+        {props.children}
+      </NotebookPracticeTarget>
+    );
   return props.contents === undefined ? (
     props.children
   ) : (
@@ -1432,6 +1464,7 @@ function RenderedMarkdownSurface({
   threadRef,
   workspaceMutationId,
   readOnly,
+  reference,
   onPendingChange,
 }: Omit<
   EditableFileSurfaceProps,
@@ -1445,10 +1478,11 @@ function RenderedMarkdownSurface({
 > & {
   threadRef: ScopedThreadRef;
   readOnly: boolean;
+  reference: boolean;
   workspaceMutationId: string | null;
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
-  useFileSaveSession(saveTarget, onPendingChange);
+  useFileSaveSession(saveTarget, reference ? undefined : onPendingChange);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const onTaskListChange = readOnly
     ? undefined
@@ -1495,6 +1529,11 @@ function initialExplorerOpen(): boolean {
   }
 }
 
+const deviceReference = Atom.family((_key: string) =>
+  Atom.make<globalThis.File | null>(null).pipe(Atom.setIdleTTL(30 * 60_000)),
+);
+const ReferencePath = Schema.NullOr(Schema.String);
+
 export default function FilePreviewPanel(props: FilePreviewPanelProps) {
   const relativePath =
     props.attachment === undefined
@@ -1504,14 +1543,133 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
     props.attachment === undefined && relativePath !== null
       ? previewPositionKey(props.environmentId, FILE_TAB_SCOPE, props.cwd, relativePath)
       : null;
+  const gt = useGT();
+  const [picker, setPicker] = useState(false);
+  const { environmentId, cwd, threadRef, projectName } = props;
+  const scope = JSON.stringify([environmentId, cwd]);
+  const input = useRef<HTMLInputElement>(null);
+  const [deviceActions, setDeviceActions] = useState<HTMLDivElement | null>(null);
+  const [deviceFile, setDeviceFile] = useAtom(deviceReference(scope));
+  const [reference, setReference] = useLocalStorage(
+    "sanucode.reference." + scope,
+    null,
+    ReferencePath,
+  );
+  const canSplit = positionKey !== null && relativePath !== null && !isHostPath(relativePath);
+  const close = (
+    <FileSurfaceAction
+      label={gt`Close reference`}
+      onPress={() => {
+        setDeviceFile(null);
+        setReference(null);
+      }}
+    >
+      <XIcon className="size-3.5" />
+    </FileSurfaceAction>
+  );
+  const side =
+    canSplit && deviceFile ? (
+      <PreviewPositionKey value={null}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className={FILE_SURFACE_SUBHEADER_CLASS}>
+            <span className="min-w-0 flex-1 truncate text-xs font-medium">{deviceFile.name}</span>
+            <div className="contents" ref={setDeviceActions} />
+            {close}
+          </div>
+          <Suspense fallback={<FileSurfaceLoading />}>
+            <AttachmentFilePreview
+              actionsTarget={deviceActions}
+              file={deviceFile}
+              name={deviceFile.name}
+              mimeType={deviceFile.type}
+              sizeBytes={deviceFile.size}
+            />
+          </Suspense>
+        </div>
+      </PreviewPositionKey>
+    ) : canSplit && reference && reference !== relativePath && !isHostPath(reference) ? (
+      <PreviewPositionKey value={previewPositionKey(environmentId, FILE_TAB_SCOPE, cwd, reference)}>
+        <Suspense fallback={<FileSurfaceLoading />}>
+          <FilePreviewPanelContent
+            key={reference}
+            {...props}
+            relativePath={reference}
+            folderTrail={undefined}
+            revealLine={null}
+            revealRequestId={0}
+            selectedFilePending={false}
+            openInShortcutEnabled={false}
+            referenceActions={
+              <>
+                <FileSurfaceAction
+                  label={gt`Swap files`}
+                  onPress={() => {
+                    setReference(relativePath);
+                    props.onOpenFile(reference, "kept");
+                  }}
+                >
+                  <ArrowLeftRightIcon className="size-3.5" />
+                </FileSurfaceAction>
+                {close}
+              </>
+            }
+          />
+        </Suspense>
+      </PreviewPositionKey>
+    ) : null;
   return (
     <PreviewPositionKey value={positionKey}>
-      <FilePreviewPanelContent {...props} />
+      <FilePreviewPanelContent
+        {...props}
+        side={side}
+        referenceName={deviceFile?.name ?? reference}
+        chooseReference={canSplit ? () => setPicker(true) : undefined}
+      />
+      {canSplit ? (
+        <input
+          type="file"
+          ref={input}
+          hidden
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (!file) return;
+            setReference(null);
+            setDeviceFile(file);
+            setPicker(false);
+          }}
+        />
+      ) : null}
+      {canSplit ? (
+        <CommandDialog open={picker} onOpenChange={setPicker}>
+          <CommandDialogPopup
+            aria-label={gt`Open as reference`}
+            onBackdropPointerDown={() => setPicker(false)}
+          >
+            <OpenProjectFilePicker
+              target={{ environmentId, cwd, projectName, threadRef }}
+              setOpen={setPicker}
+              reference={{
+                exclude: relativePath,
+                select: (path) => {
+                  setDeviceFile(null);
+                  setReference(path);
+                },
+                browse: () => input.current?.click(),
+              }}
+            />
+          </CommandDialogPopup>
+        </CommandDialog>
+      ) : null}
     </PreviewPositionKey>
   );
 }
 
 function FilePreviewPanelContent({
+  referenceActions,
+  referenceName,
+  side,
+  chooseReference,
   explorerSide = "right",
   environmentId,
   cwd,
@@ -1533,7 +1691,12 @@ function FilePreviewPanelContent({
   onPendingChange,
   selectedFilePending,
   workspaceMutationId,
-}: FilePreviewPanelProps) {
+}: FilePreviewPanelProps & {
+  referenceActions?: React.ReactNode;
+  referenceName?: string | null;
+  side?: React.ReactNode;
+  chooseReference?: (() => void) | undefined;
+}) {
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
     if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
     onPendingChange(path, pending);
@@ -1542,6 +1705,12 @@ function FilePreviewPanelContent({
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+  const quoteInChat = (text: string) => {
+    const store = useComposerDraftStore.getState();
+    const prompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    store.setPrompt(composerDraftTarget, [prompt, text].filter(Boolean).join("\n\n"));
+    toastManager.add({ type: "success", title: gt`Added to chat draft` });
+  };
   const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
     addReviewComment(
       composerDraftTarget,
@@ -1582,6 +1751,7 @@ function FilePreviewPanelContent({
   const isAudio = isAudioPath && browserCanPlayAudio({ name: relativePath });
   const isImage = relativePath !== null && !isVideo && isWorkspaceImagePreviewPath(relativePath);
   const isMedia = isImage || isVideo || isAudio;
+  const isNotebook = relativePath !== null && /\.ipynb$/i.test(relativePath);
   const isPdf = relativePath !== null && isPdfPreviewFile(relativePath);
   const isDocument =
     relativePath !== null &&
@@ -1595,7 +1765,8 @@ function FilePreviewPanelContent({
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canRunNotebook = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
-  const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const writable = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const canWriteFiles = writable && !referenceActions;
   const file = useProjectFileQuery(
     environmentId,
     cwd,
@@ -1627,11 +1798,13 @@ function FilePreviewPanelContent({
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
-  const showExplorer = shouldShowFileExplorer({
-    relativePath: previewPath,
-    explorerOpen,
-    attachmentOpen: attachment !== undefined,
-  });
+  const showExplorer =
+    !referenceActions &&
+    shouldShowFileExplorer({
+      relativePath: previewPath,
+      explorerOpen,
+      attachmentOpen: attachment !== undefined,
+    });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
     false,
@@ -1693,6 +1866,7 @@ function FilePreviewPanelContent({
   const [writing, setWriting] = useState<{ key: string; reveal: number } | null>(null);
   const writingThisFile =
     writing !== null && writing.key === positionKey && writing.reveal === revealRequestId;
+  const insertQuote = useRef<((quote: string) => void) | null>(null);
   const canWriteDocument =
     DocumentEditor !== null &&
     previewPath !== null &&
@@ -1716,11 +1890,21 @@ function FilePreviewPanelContent({
   } else if (!writerSelected && writing !== null) {
     setWriting(null);
   }
+  const [referenceSource, setReferenceSource] = useState(false);
   const renderMarkdown =
-    !writerSelected && markdownRenderable && renderMarkdownPreferred && revealHandled;
-  const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
-  const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
-  const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
+    !writerSelected &&
+    markdownRenderable &&
+    (referenceActions ? !referenceSource : renderMarkdownPreferred) &&
+    revealHandled;
+  const renderMermaid =
+    isMermaid && (referenceActions ? !referenceSource : renderMermaidPreferred) && revealHandled;
+  const renderBrowserFile =
+    isPdf ||
+    (isHtml && (referenceActions ? !referenceSource : renderBrowserFilePreferred) && revealHandled);
+  const renderTable =
+    tableDelimiter !== null &&
+    (referenceActions ? !referenceSource : renderTablePreferred) &&
+    revealHandled;
   const renderedMode = isMermaid
     ? ("mermaid" as const)
     : isMarkdown
@@ -1884,8 +2068,8 @@ function FilePreviewPanelContent({
     canReadFiles &&
       attachment === undefined &&
       relativePath !== null &&
-      // Skip mutation reads for media and documents; folders still detect conversion to files.
-      (isFolder || (!isMedia && !isPdf && !isDocument)) &&
+      // Editable notebooks use the workspace read, unlike other document previews.
+      (isFolder || isNotebook || (!isMedia && !isPdf && !isDocument)) &&
       !selectedFilePending
       ? revisionedQuery(
           getProjectFileQueryAtom(environmentId, cwd, relativePath),
@@ -1981,7 +2165,28 @@ function FilePreviewPanelContent({
   const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {showsHeader ? (
+      {referenceActions ? (
+        <div className={FILE_SURFACE_SUBHEADER_CLASS}>
+          <SharedTooltipTrigger
+            label={<TooltipPath>{relativePath ?? ""}</TooltipPath>}
+            render={
+              <span className="min-w-0 flex-1 truncate text-left text-xs font-medium" dir="rtl" />
+            }
+          >
+            <bdi>{relativePath}</bdi>
+          </SharedTooltipTrigger>
+          {canToggleRendered && renderedMode ? (
+            <FileSurfaceAction
+              label={renderedToggleLabel(renderedMode, rendered, m)}
+              onPress={() => setReferenceSource(!referenceSource)}
+            >
+              {rendered ? <Code2Icon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+            </FileSurfaceAction>
+          ) : null}
+          <div ref={setDocumentActionsSlot} className="contents" />
+          {referenceActions}
+        </div>
+      ) : showsHeader ? (
         <div
           className={cn(FILE_SURFACE_SUBHEADER_CLASS, "@container/file-bar")}
           data-surface-subheader
@@ -2029,6 +2234,14 @@ function FilePreviewPanelContent({
               onPress={() => setWordWrapOverride(!wordWrap)}
             >
               <WrapTextIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
+          {chooseReference && previewPath ? (
+            <FileSurfaceAction
+              label={side ? gt`Change reference` : gt`Open reference beside file`}
+              onPress={chooseReference}
+            >
+              <Columns2Icon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {canWriteDocument ? (
@@ -2109,7 +2322,12 @@ function FilePreviewPanelContent({
           ) : null}
         </div>
       ) : null}
-      {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
+      {relativePath &&
+      !attachment &&
+      !isHostFile &&
+      !writable &&
+      !fileAccess.isPending &&
+      !referenceActions ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
@@ -2131,8 +2349,20 @@ function FilePreviewPanelContent({
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div
-          className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
+        <FileSplit
+          visible={Boolean(previewPath || referenceActions)}
+          reference={
+            previewPath && side && referenceName ? (
+              <ReferenceSelection
+                key={referenceName}
+                path={referenceName}
+                onInsert={editingDocument ? (quote) => insertQuote.current?.(quote) : undefined}
+                onQuote={quoteInChat}
+              >
+                <ReferencePane value>{side}</ReferencePane>
+              </ReferenceSelection>
+            ) : null
+          }
         >
           {mayOpenEditor ? (
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
@@ -2148,7 +2378,11 @@ function FilePreviewPanelContent({
               onFocus={() => queueMicrotask(focusEditorFromContent)}
             />
           ) : null}
-          {isFolder ? null : relativePath && attachment ? (
+          {isFolder ? (
+            referenceActions ? (
+              <FileSurfaceNotice>{gt`This reference is now a folder.`}</FileSurfaceNotice>
+            ) : null
+          ) : relativePath && attachment ? (
             <AttachmentFilePreview
               key={`${environmentId}:${attachment.id}`}
               name={attachment.name}
@@ -2236,17 +2470,17 @@ function FilePreviewPanelContent({
               environmentId={environmentId}
               cwd={cwd}
               relativePath={relativePath}
-              contents={
+              onQuote={quoteInChat}
+              enabled={
                 canRunNotebook &&
                 canWriteFiles &&
                 !isHostFile &&
                 !file.error &&
-                !file.data?.truncated &&
                 !file.data?.readOnly &&
-                /\.ipynb$/i.test(relativePath)
-                  ? file.data?.contents
-                  : undefined
+                isNotebook
               }
+              truncated={file.data?.truncated === true}
+              contents={file.data?.contents}
               onPendingChange={handlePendingChange}
             >
               <WorkspaceDocumentPreview
@@ -2310,6 +2544,7 @@ function FilePreviewPanelContent({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <DocumentEditor
                   key={positionKey}
+                  insertQuote={insertQuote}
                   environmentId={environmentId}
                   cwd={cwd}
                   relativePath={relativePath}
@@ -2329,6 +2564,7 @@ function FilePreviewPanelContent({
               </Suspense>
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
+                reference={Boolean(referenceActions)}
                 key={relativePath}
                 environmentId={environmentId}
                 cwd={cwd}
@@ -2383,7 +2619,7 @@ function FilePreviewPanelContent({
               </DiffWorkerPoolProvider>
             )
           ) : null}
-        </div>
+        </FileSplit>
         {showExplorer ? (
           <FileExplorerPane
             resizable={Boolean(previewPath)}
@@ -2423,7 +2659,7 @@ function FilePreviewPanelContent({
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
+                        if (isNotebook || (!isDocument && !isPdf && !isMedia)) file.refresh();
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }

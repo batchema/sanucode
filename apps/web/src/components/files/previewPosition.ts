@@ -1,4 +1,11 @@
 import { createContext } from "react";
+import type { FileSaveTarget } from "./fileSaveSessions";
+
+export const ReferencePane = createContext(false);
+
+export const NotebookPracticeTarget = createContext<
+  (FileSaveTarget & { onQuote: (text: string) => void }) | null
+>(null);
 
 /** Names the open workspace file per environment and thread, so viewers outlive remounts. */
 export const PreviewPositionKey = createContext<string | null>(null);
