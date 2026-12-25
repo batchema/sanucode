@@ -784,6 +784,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
   ).pipe(
+    Layer.provide(McpToolkitSupport.layerThreadProjectMove(box.environmentId)),
     Layer.provide(DocumentText.layer),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),

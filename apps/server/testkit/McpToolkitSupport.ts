@@ -51,6 +51,8 @@ import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
+import * as ThreadProjectMove from "../src/project/ThreadProjectMove.ts";
+import * as ThreadWorkspaceService from "../src/project/ThreadWorkspaceService.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
@@ -163,6 +165,16 @@ const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrche
 export const layerMcpToolkitSupport = ScheduledTaskService.layer.pipe(
   Layer.provideMerge(layerLaunch),
 );
+
+export const layerThreadProjectMove = (environmentId: EnvironmentId) =>
+  ThreadProjectMove.layer.pipe(
+    Layer.provide(ThreadWorkspaceService.layer),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    ),
+  );
 
 const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {
   environmentId: EnvironmentId.make("env-local"),

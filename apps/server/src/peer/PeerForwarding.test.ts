@@ -55,8 +55,6 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ThreadProjectMove from "../project/ThreadProjectMove.ts";
-import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -108,17 +106,6 @@ const makeRun = (threadId: ThreadId, status: OrchestrationV2Run["status"]): Orch
   checkpointId: null,
   contextHandoffId: null,
 });
-
-/** Real thread moves for either environment, over its own toolkit support services. */
-const layerThreadProjectMove = (environmentId: EnvironmentId) =>
-  ThreadProjectMove.layer.pipe(
-    Layer.provide(ThreadWorkspaceService.layer),
-    Layer.provide(
-      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-        getEnvironmentId: Effect.succeed(environmentId),
-      }),
-    ),
-  );
 
 /** Real OrchestrationV2 + SQLite core for either the box or the laptop. */
 const layerOrchestrationCore = (name: string) => {
@@ -480,7 +467,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit,
     ).pipe(
-      Layer.provide(layerThreadProjectMove(box.environmentId)),
+      Layer.provide(McpToolkitSupport.layerThreadProjectMove(box.environmentId)),
       Layer.provide(DocumentText.layer),
       Layer.provide(wrapBoxThreads(seen, linkSession)),
       Layer.provide(wrapBoxLaunches(seen)),
@@ -563,7 +550,7 @@ const makeLaptop = Effect.gen(function* () {
     McpHttpServer.layerProjectRegistration,
     McpHttpServer.layerThreadToolkit,
   ).pipe(
-    Layer.provide(layerThreadProjectMove(laptop.environmentId)),
+    Layer.provide(McpToolkitSupport.layerThreadProjectMove(laptop.environmentId)),
     Layer.provide(DocumentText.layer),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerNamedProjectsRoot),

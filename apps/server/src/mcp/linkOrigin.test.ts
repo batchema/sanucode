@@ -55,8 +55,6 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ThreadProjectMove from "../project/ThreadProjectMove.ts";
-import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -189,20 +187,12 @@ const makeTestLayer = () => {
       });
     }),
   );
-  const layerThreadProjectMove = ThreadProjectMove.layer.pipe(
-    Layer.provide(ThreadWorkspaceService.layer),
-    Layer.provide(
-      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-        getEnvironmentId: Effect.succeed(boxEnvironmentId),
-      }),
-    ),
-  );
   return Layer.mergeAll(
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
   ).pipe(
-    Layer.provide(layerThreadProjectMove),
+    Layer.provide(McpToolkitSupport.layerThreadProjectMove(boxEnvironmentId)),
     Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerSeed),

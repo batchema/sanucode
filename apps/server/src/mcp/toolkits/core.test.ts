@@ -42,7 +42,6 @@ import {
   threadCreatedEvent,
 } from "../../../testkit/PersistenceFixtures.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
-import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
@@ -58,8 +57,6 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
-import * as ThreadProjectMove from "../../project/ThreadProjectMove.ts";
-import * as ThreadWorkspaceService from "../../project/ThreadWorkspaceService.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
@@ -207,19 +204,10 @@ const layerCoreSupport = (options: CoreSupportOptions = {}) => {
   );
 };
 
-const layerThreadProjectMove = ThreadProjectMove.layer.pipe(
-  Layer.provide(ThreadWorkspaceService.layer),
-  Layer.provide(
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-      getEnvironmentId: Effect.succeed(environmentId),
-    }),
-  ),
-);
-
 const layerThreadServer = (options: CoreSupportOptions = {}) =>
   McpHttpServer.layerThreadToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(layerThreadProjectMove),
+    Layer.provide(McpToolkitSupport.layerThreadProjectMove(environmentId)),
     Layer.provide(layerCoreSupport(options)),
   );
 

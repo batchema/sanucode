@@ -234,6 +234,7 @@ describe("orchestrator MCP toolkit", () => {
         McpHttpServer.layerOrchestratorToolkit,
         McpHttpServer.layerThreadToolkit,
       ).pipe(
+        Layer.provide(McpToolkitSupport.layerThreadProjectMove(environmentId)),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(layerAdapterRegistry),
         Layer.provide(layerProviderRegistry),
