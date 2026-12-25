@@ -10,13 +10,13 @@ const KEPT_DOCUMENT_LIMIT = 3;
 /** A file tab the Office viewer draws, from the workspace or a chat attachment. */
 export function isOfficeDocumentSurface(surface: RightPanelSurface): surface is FileSurface {
   if (surface.kind !== "file") return false;
-  return (
-    officePreviewKind(
-      surface.attachment
-        ? { name: surface.attachment.name, mimeType: surface.attachment.mimeType }
-        : { name: surface.relativePath },
-    ) !== null
+  const kind = officePreviewKind(
+    surface.attachment
+      ? { name: surface.attachment.name, mimeType: surface.attachment.mimeType }
+      : { name: surface.relativePath },
   );
+  // Keeping a workspace notebook in the Office viewer would bypass its editor and kernel.
+  return kind !== null && (kind !== "ipynb" || surface.attachment !== undefined);
 }
 
 /**

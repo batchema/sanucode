@@ -32,12 +32,13 @@ describe("keptDocumentSurfaceIds", () => {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   );
   const video = attachment("a2", "clip.mp4", "video/mp4");
-  const surfaces = [report, sheet, deck, source, upload, video, diff];
+  const lesson = workspaceFile("course/Lesson.ipynb");
+  const surfaces = [report, sheet, deck, source, upload, video, diff, lesson];
 
   it("keeps workspace and attachment documents while another tab is selected", () => {
     let kept = keptDocumentSurfaceIds([], surfaces, report.id);
     kept = keptDocumentSurfaceIds(kept, surfaces, upload.id);
-    for (const other of [diff, source, video]) {
+    for (const other of [diff, source, video, lesson]) {
       kept = keptDocumentSurfaceIds(kept, surfaces, other.id);
       expect(kept).toEqual([upload.id, report.id]);
     }
