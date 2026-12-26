@@ -3370,19 +3370,18 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   ),
                 )
                 .pipe(
-                  Effect.tap((result) =>
-                    result.replayed
-                      ? Effect.void
-                      : recordClientCommandAnalytics(command).pipe(
-                          Effect.andThen(
-                            controlClient &&
-                              command.type === "message.dispatch" &&
-                              !command.guestMessageId
-                              ? appControl.sent(controlClient(metadata), command)
-                              : Effect.void,
-                          ),
-                        ),
-                  ),
+                  Effect.tap((result) => {
+                    if (result.replayed) return Effect.void;
+                    const origin =
+                      controlClient && AppControl.sentOrigin(command, result.storedEvents);
+                    return recordClientCommandAnalytics(command).pipe(
+                      Effect.andThen(
+                        controlClient && origin
+                          ? appControl.sent(controlClient(metadata), origin)
+                          : Effect.void,
+                      ),
+                    );
+                  }),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;

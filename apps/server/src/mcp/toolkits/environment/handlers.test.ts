@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GuestMessageId,
   MessageId,
   ProjectId,
   RunId,
@@ -57,7 +58,8 @@ const keybindingsSnapshot = {
   issues: [],
 };
 
-const seedState = (agentSteer = false) =>
+type FollowUp = "agent" | "guest";
+const seedState = (followUp?: FollowUp) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -149,7 +151,7 @@ const seedState = (agentSteer = false) =>
       ];
       const steer = events.at(-1);
       if (
-        agentSteer &&
+        followUp &&
         steer?.type === "turn-item.updated" &&
         steer.payload.type === "user_message"
       ) {
@@ -158,15 +160,29 @@ const seedState = (agentSteer = false) =>
             ...events,
             {
               ...steer,
-              id: EventId.make("seed:agent"),
+              id: EventId.make(`seed:${followUp}`),
               payload: {
                 ...steer.payload,
-                id: TurnItemId.make("agent"),
+                id: TurnItemId.make(followUp),
                 ordinal: 2,
-                messageId: MessageId.make("msg:agent"),
-                createdBy: "agent",
-                creationSource: "mcp",
-                senderThreadId: ThreadId.make("other"),
+                messageId: MessageId.make(`msg:${followUp}`),
+                ...(followUp === "agent"
+                  ? {
+                      createdBy: "agent" as const,
+                      creationSource: "mcp" as const,
+                      senderThreadId: ThreadId.make("other"),
+                    }
+                  : {
+                      context: {
+                        version: 1 as const,
+                        records: [],
+                        guest: {
+                          guestMessageId: GuestMessageId.make("guest"),
+                          name: "Guest",
+                          text: steer.payload.text,
+                        },
+                      },
+                    }),
               },
             },
           ],
@@ -181,7 +197,7 @@ const layerEnvironment = (
     readonly settings?: Partial<ServerSettings>;
     /** Counts keybinding writes and app commands that ran. */
     readonly writes?: Ref.Ref<number>;
-    readonly agentSteer?: boolean;
+    readonly followUp?: FollowUp;
     readonly appCommand?: Effect.Effect<AppControlResult, AppControl.AppControlNoWindowError>;
     /** Wraps each read of the caller thread's shell. */
     readonly callerShell?: (
@@ -206,7 +222,7 @@ const layerEnvironment = (
     },
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
   });
-  const layerSupport = seedState(overrides.agentSteer).pipe(Layer.provideMerge(layerBase));
+  const layerSupport = seedState(overrides.followUp).pipe(Layer.provideMerge(layerBase));
   const layerSecrets =
     overrides.consumeSecret === undefined
       ? layerSupport
@@ -606,6 +622,10 @@ it.effect("refuses settings and shortcuts agents may not or cannot write", () =>
         "invalid_request",
       ],
       [
+        call("t3_keybinding_upsert", { key: "ctrl+shift+<", command: "sidebar.toggle" }),
+        "invalid_request",
+      ],
+      [
         call("t3_keybinding_upsert", { key: "enter", command: "sidebar.toggle" }),
         "invalid_request",
       ],
@@ -778,19 +798,21 @@ it.effect("reads and updates only client display preferences from the sending wi
   }),
 );
 
-it.effect("does not let an agent steer inherit the preceding user message’s client", () =>
-  Effect.gen(function* () {
-    const writes = yield* Ref.make(0);
-    yield* Effect.gen(function* () {
-      expect(yield* call("t3_client_settings_update", { patch: { wordWrap: true } })).toMatchObject(
-        { code: "invalid_request" },
-      );
-      expect(
-        yield* call("t3_keybinding_upsert", { key: "mod+alt+j", command: "sidebar.toggle" }),
-      ).toMatchObject({ code: "invalid_request" });
-      expect(yield* Ref.get(writes)).toBe(0);
-    }).pipe(Effect.provide(layerEnvironment({ writes, agentSteer: true })));
-  }),
+it.effect.each(["agent", "guest"] as const)(
+  "denies client and shortcut changes after %s messages",
+  (followUp) =>
+    Effect.gen(function* () {
+      const writes = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        expect(
+          yield* call("t3_client_settings_update", { patch: { wordWrap: true } }),
+        ).toMatchObject({ code: "invalid_request" });
+        expect(
+          yield* call("t3_keybinding_upsert", { key: "mod+alt+j", command: "sidebar.toggle" }),
+        ).toMatchObject({ code: "invalid_request" });
+        expect(yield* Ref.get(writes)).toBe(0);
+      }).pipe(Effect.provide(layerEnvironment({ writes, followUp })));
+    }),
 );
 
 it.effect("says when the user's window cannot run an app command", () =>

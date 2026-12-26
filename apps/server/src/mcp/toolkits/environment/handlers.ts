@@ -6,7 +6,11 @@ import type {
   McpServerVariable,
 } from "@t3tools/contracts/agentTools";
 import { AppCommand, ClientPreferencePatch, type AppAction } from "@t3tools/contracts/appControl";
-import { KeybindingRule, type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import {
+  KeybindingRule,
+  type KeybindingShortcut,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts/keybindings";
 import { ProjectId, type SecretRef } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -19,6 +23,7 @@ import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import {
   compileResolvedKeybindingRule,
   matchesKeybindingShortcutModifiers,
+  US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Effect from "effect/Effect";
@@ -41,6 +46,10 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, threadNotFound, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
+
+function shortcutKey({ key, shiftKey }: KeybindingShortcut) {
+  return shiftKey ? (US_SHIFTED_TO_UNSHIFTED_KEYS.get(key) ?? key) : key;
+}
 
 function cutInstructions(text: string, limit: number) {
   const kept = graphemePrefixByCodePoints(text, limit);
@@ -599,7 +608,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           const shadows = current.keybindings.some(
             (binding) =>
               !isAppCommand(binding.command) &&
-              binding.shortcut.key === shortcut.key &&
+              shortcutKey(binding.shortcut) === shortcutKey(shortcut) &&
               ["mac", "linux"].some((platform) =>
                 matchesKeybindingShortcutModifiers(
                   {

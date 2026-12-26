@@ -100,6 +100,18 @@ it("does not acknowledge failed persistence or a revoked grant as a change", asy
   expect(adapter.changed).not.toHaveBeenCalled();
 });
 
+it("keeps Undo available if access is revoked as the save completes", async () => {
+  const { adapter, update, state } = fixture();
+  adapter.save.mockImplementationOnce(async (patch) => {
+    Object.assign(state, patch);
+    adapter.allowed.mockReturnValue(false);
+  });
+  expect(await update({ wordWrap: false })).toBe("disabled");
+  expect(state.wordWrap).toBe(false);
+  await adapter.changed.mock.calls[0]?.[0]();
+  expect(state.wordWrap).toBe(true);
+});
+
 it("rechecks the persisted grant and preference inside a queued mobile write", async () => {
   const { adapter, update, state } = fixture();
   adapter.save.mockImplementation(async (_, current) => {

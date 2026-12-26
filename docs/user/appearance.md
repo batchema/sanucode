@@ -45,7 +45,7 @@ Open **Custom CSS** in the theme editor for styling beyond palette colors. Custo
 
 To let an agent change display preferences, open **Settings → Tools → Client control** and enable it for the environment you trust. Select **All projects** if you don't see the option. Access starts off for each environment on each device. You can turn it off in the same place.
 
-Send a new message from that device, such as “Enable the [Working section](./thread-sidebar.md#working-section-beta)” or “Put the branch on the top line and hide the project name.” Use **Undo** on the notification to restore the previous settings. If the device reconnects, send a new message to reestablish access. Web and desktop also support navigation and opening panels. On mobile, agents can change the thread rows, Working section, project grouping and group tint.
+Use a thread with **Full access** and the default interaction mode. Send a new message from that device, such as “Enable the [Working section](./thread-sidebar.md#working-section-beta)” or “Put the branch on the top line and hide the project name.” Use **Undo** on the notification to restore the previous settings. If the device reconnects, send a new message to reestablish access. Web and desktop also support navigation and opening panels. On mobile, agents can change the thread rows, Working section, project grouping and group tint.
 
 Environment themes are separate. A local agent with **Full access** can publish an [environment theme](#environment-themes) and switch the server's web app and local desktop app to it. Ask the agent to switch back to a built-in theme to undo.
 

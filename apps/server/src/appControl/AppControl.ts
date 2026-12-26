@@ -5,6 +5,10 @@ import type {
   AppControlResult,
 } from "@t3tools/contracts/appControl";
 import type { AuthSessionId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -59,6 +63,25 @@ export class AppControl extends Context.Service<
 interface Origin {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
+}
+
+export function sentOrigin(
+  command: OrchestrationV2Command,
+  events: readonly OrchestrationV2StoredEvent[],
+): Origin | undefined {
+  if (command.type === "message.dispatch" && !command.guestMessageId) return command;
+  if (command.type !== "runtime-request.respond") return;
+  // Both live and queued answers can create a new user message on the answering device.
+  for (const { event } of events) {
+    if (
+      event.type === "message.updated" &&
+      event.threadId === command.threadId &&
+      event.payload.role === "user" &&
+      event.payload.createdBy === "user" &&
+      (event.payload.creationSource === "web" || event.payload.creationSource === "mobile")
+    )
+      return { threadId: command.threadId, messageId: event.payload.id };
+  }
 }
 
 interface Window {

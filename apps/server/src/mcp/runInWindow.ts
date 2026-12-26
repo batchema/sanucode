@@ -35,6 +35,7 @@ export const userOrigin = Effect.fn("ClientControl.userOrigin")(function* (check
     latest.createdBy !== "user" ||
     (latest.creationSource !== "web" && latest.creationSource !== "mobile") ||
     latest.status !== "completed" ||
+    latest.context?.guest ||
     latest.workflowScript ||
     latest.senderThreadId ||
     latest.linkedSender ||

@@ -90,8 +90,7 @@ export async function applyClientControl(
   } catch {
     return "save-failed";
   }
-  if (!adapter.allowed(id)) return "disabled";
-  if (!matches(patch)) return "conflict";
+  if (!matches(patch)) return adapter.allowed(id) ? "conflict" : "disabled";
   adapter.changed(async () => {
     const now = adapter.read();
     const unchanged = keys.filter(
@@ -105,7 +104,7 @@ export async function applyClientControl(
       },
     );
   });
-  return result();
+  return adapter.allowed(id) ? result() : "disabled";
 }
 
 export const listenForClientControl = Effect.fn("AppControl.listen")(function* (
