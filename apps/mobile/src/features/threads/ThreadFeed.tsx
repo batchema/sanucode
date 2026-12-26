@@ -503,6 +503,7 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly hideEmptyPlaceholder?: boolean;
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
@@ -5439,7 +5440,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {gapControls(info.item.id)}
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.freshContext ? (
+          info.item.message.projectedItem.item.freshContext &&
+          info.item.message.projectedItem.item.scheduledTaskId !== undefined ? (
             <ThreadContextDivider
               label={gt`New session`}
               icon="arrow.clockwise"
@@ -5693,7 +5695,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
           />
         </View>
-        {presentedFeed.length === 0 &&
+        {!props.hideEmptyPlaceholder &&
+        presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
         props.contentPresentation.kind === "ready" ? (

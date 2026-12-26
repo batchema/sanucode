@@ -136,10 +136,14 @@ import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   canResumeThread,
+  currentSessionHistory,
+  currentSessionRows,
+  timelineSessionStart,
   deriveProviderExtensionStatuses,
   deriveReportedModelSelection,
   formatModelSelectionEffort,
@@ -1962,6 +1966,20 @@ export default function ChatView(props: ChatViewProps) {
     blobPreviews: optimisticBlobPreviews,
     setOptimisticUserMessages: setHeldOptimisticUserMessages,
   });
+  const freshSessionAvailable =
+    activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
+  const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
+  const freshSessionPending =
+    freshSessionAvailable &&
+    freshSessionArmed &&
+    !isProviderSubagent &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0;
+  const sessionStart = timelineSessionStart(
+    serverProjection,
+    serverConversationRows,
+    freshSessionPending || optimisticUserMessages.some((message) => message.freshContext),
+  );
   const anchoredTimelineMessages = feedbackSubmissions.flatMap((submission) =>
     submission.status === "interrupted"
       ? []
@@ -1979,8 +1997,20 @@ export default function ChatView(props: ChatViewProps) {
   const serverWorkRows = useQuietThreadVisibleTurnItems(workRowsRef);
   const serverWorkNodes = useThreadNodes(workRowsRef);
   const timelineEntriesInput = {
-    optimisticMessages: optimisticUserMessages,
-    anchoredMessages: anchoredTimelineMessages,
+    optimisticMessages:
+      sessionStart === "pending"
+        ? optimisticUserMessages.filter((message) => message.freshContext)
+        : optimisticUserMessages,
+    anchoredMessages:
+      sessionStart === undefined
+        ? anchoredTimelineMessages
+        : sessionStart === "pending"
+          ? []
+          : anchoredTimelineMessages.filter(
+              (message) =>
+                message.createdAt >=
+                DateTime.formatIso(sessionStart.startedAt ?? sessionStart.updatedAt),
+            ),
     attachmentUrlById: timelineAttachmentUrlById,
     ...(serverProjection === null
       ? {}
@@ -1992,7 +2022,7 @@ export default function ChatView(props: ChatViewProps) {
   const serverTimelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...timelineEntriesInput,
     ...(serverProjection === null ? {} : { nodes: serverWorkNodes }),
-    visibleTurnItems: serverTimelineRows,
+    visibleTurnItems: currentSessionRows(serverTimelineRows, sessionStart),
   });
   const draftTimelineEntries = optimisticUserMessages.map(
     (message) =>
@@ -2656,7 +2686,10 @@ export default function ChatView(props: ChatViewProps) {
     attachComposerOverlay: attachFollowComposerOverlay,
   } = useTimelineFollow({
     legendListRef,
-    loadOldestHistory: serverThreadHistory.hasMoreHistory ? loadOldestTimelineHistory : undefined,
+    loadOldestHistory:
+      sessionStart === undefined && serverThreadHistory.hasMoreHistory
+        ? loadOldestTimelineHistory
+        : undefined,
     composerTimelineInset,
     routeThreadKey,
     activeThreadKey,
@@ -3090,10 +3123,6 @@ export default function ChatView(props: ChatViewProps) {
     hasMoreHistory: serverThreadHistory.hasMoreHistory,
     latestUserMessageAt: serverThread?.latestUserMessageAt ?? null,
   });
-  const freshSessionAvailable =
-    activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
-  const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
-  const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   const pendingHandoffSelection =
     (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
     composerThreadModelSelection;
@@ -3295,10 +3324,9 @@ export default function ChatView(props: ChatViewProps) {
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
-    const freshSessionItems =
-      freshSessionPending && activePendingApproval === null
-        ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
-        : [];
+    const freshSessionItems = freshSessionPending
+      ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
+      : [];
     const heldSendItems = composerSendHeld
       ? [
           heldComposerSendBannerItem(
@@ -4394,6 +4422,7 @@ export default function ChatView(props: ChatViewProps) {
                   onRespondToApproval={onRespondToApprovalStable}
                   canOperateThread={canOperateThread}
                   threadDetailRef={routeThreadDetailRef}
+                  sessionStart={sessionStart}
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
@@ -4436,7 +4465,7 @@ export default function ChatView(props: ChatViewProps) {
                       ? (providerStartingRun.providerStarting ?? null)
                       : null
                   }
-                  worktreeSetup={worktreeSetup}
+                  worktreeSetup={sessionStart === undefined ? worktreeSetup : null}
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
@@ -4474,7 +4503,9 @@ export default function ChatView(props: ChatViewProps) {
                   parentThreadLink={timelineOriginLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}
-                  threadStartCheckpointAvailable={threadStartCheckpointAvailable}
+                  threadStartCheckpointAvailable={
+                    sessionStart === undefined && threadStartCheckpointAvailable
+                  }
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
@@ -4496,16 +4527,16 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={
+                    isDraftHeroState || threadDetailLoading || sessionStart === "pending"
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
-                  {...(threadHistoryControls === undefined
-                    ? {}
-                    : { historyControls: threadHistoryControls })}
+                  historyControls={currentSessionHistory(threadHistoryControls, sessionStart)}
                 />
               </ThreadWorkspaceMutationIdProvider>
 
-              {showScrollToBottom && !isThreadFindActive && (
+              {sessionStart !== "pending" && showScrollToBottom && !isThreadFindActive && (
                 <ScrollToEndButton
                   bottom={scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
@@ -4677,7 +4708,11 @@ export default function ChatView(props: ChatViewProps) {
                                                 : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
-                                scrollToEndShown={showScrollToBottom && !isThreadFindActive}
+                                scrollToEndShown={
+                                  sessionStart !== "pending" &&
+                                  showScrollToBottom &&
+                                  !isThreadFindActive
+                                }
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS

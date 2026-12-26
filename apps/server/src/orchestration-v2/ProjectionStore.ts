@@ -12456,7 +12456,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT ordinal FROM orchestration_v2_projection_turn_items
             WHERE turn_item_id = ${decoded.success.si} AND thread_id = ${threadId}`,
           ) ?? decoded.success.o;
-        const target =
+        const requested =
           ordinalOf(
             yield* sql<{ ordinal: number }>`
               SELECT ordinal FROM orchestration_v2_projection_turn_items
@@ -12471,7 +12471,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT ordinal FROM orchestration_v2_projection_turn_items
               WHERE turn_item_id = ${throughEntryId} AND thread_id = ${threadId}`,
           );
-        if (from === undefined || target === undefined || target >= from) return null;
+        if (from === undefined || requested === undefined || requested >= from) return null;
+        // A detached gap must never skip a /clear prompt. Jump to that prompt instead so
+        // the client can trim the page without loading every turn between it and the cursor.
+        const [boundary] = yield* sql<{ id: string; ordinal: number }>`
+          SELECT turn_item_id AS id, ordinal FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+          WHERE thread_id = ${threadId} AND inline_work_output >= 0 AND type = 'user_message'
+            AND ordinal > ${requested} AND ordinal < ${from}
+            AND run_id IN (
+              SELECT run_id FROM orchestration_v2_projection_runs
+                INDEXED BY orchestration_v2_projection_runs_turn_start_idx
+              WHERE thread_id = ${threadId} AND ${turnStartExceptions}
+                AND json_extract(payload_json, '$.freshContext') IS 1
+                AND status NOT IN ('queued', 'rolled_back')
+                AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL
+                  AND json_extract(payload_json, '$.restartContinuationOfRunId') IS NULL)
+            )
+            AND json_extract(payload_json, '$.freshContext') IS 1
+            AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
+          ORDER BY ordinal DESC LIMIT 1`;
+        const target = boundary?.ordinal ?? requested;
+        const targetId = boundary?.id ?? throughEntryId;
         const [between] = yield* sql<{ rows: number }>`
           SELECT COUNT(*) AS rows FROM (
             SELECT 1 FROM orchestration_v2_projection_turn_items
@@ -12529,12 +12550,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             conversationOnly,
             deferWorkMode === "turn" ? "deferred-turns" : "deferred",
             THREAD_HISTORY_DETACHED_PAGE_POLICY,
-            throughEntryId,
+            targetId,
           );
           const reached = page.items.some(
             ({ item }) =>
-              item.id === throughEntryId ||
-              ("messageId" in item && item.messageId === throughEntryId),
+              item.id === targetId || ("messageId" in item && item.messageId === targetId),
           );
           if (reached) {
             const { hasEarlierUserMessage: _, ...rest } = page;

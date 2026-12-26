@@ -11,6 +11,8 @@ import {
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
+import { freshSessionAtom, setFreshSessionPending } from "../../state/composerDrafts.ts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   finishThreadMessageJump,
@@ -33,6 +35,8 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   backgroundWorkRefusedRunId,
+  currentSessionRows,
+  timelineSessionStart,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
@@ -122,7 +126,12 @@ import {
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
-import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
+import {
+  resumeThreadRun,
+  stopThread,
+  useQueuedRunEdit,
+  useThreadRunControls,
+} from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
@@ -1439,6 +1448,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           activeWorkStartedAt={activeWorkStartedAt}
           hasSubagents={hasSubagents}
           cwd={cwd}
+          freshSessionAvailable={
+            hasComposer &&
+            shell?.latestRun != null &&
+            composerApprovals.length === 0 &&
+            userInput === null
+          }
           canQuoteBase={hasComposer && canOperate}
           openAgents={openAgents}
           contentSidesLeft={contentSides.left}
@@ -1524,6 +1539,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 }
 
 interface ThreadTimelinePaneProps {
+  readonly freshSessionAvailable: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
@@ -1572,8 +1588,37 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
 
-  const items = useAtomValue(
+  const timelineRows = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
+  );
+  const threadKey = scopedThreadKey(threadRef);
+  const freshSession = useAtomValue(freshSessionAtom(threadKey));
+  const editing = useQueuedRunEdit(threadRef) !== null;
+  const supportsClear = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.freshContext === true,
+  );
+  const caughtUp = useAtomValue(
+    environmentThreadDetails.sequenceAtom(threadRef),
+    (sequence) =>
+      typeof freshSession === "object" &&
+      threadHasCaughtUpTo(freshSession, { sequence, messages: projection?.messages }),
+  );
+  useEffect(() => {
+    if (caughtUp && appAtomRegistry.get(freshSessionAtom(threadKey)) === freshSession)
+      setFreshSessionPending(threadKey, false);
+  }, [caughtUp, freshSession, threadKey]);
+  const pendingClear =
+    typeof freshSession === "object"
+      ? !caughtUp
+      : freshSession && props.freshSessionAvailable && supportsClear && !editing;
+  const sessionStart = useMemo(
+    () => timelineSessionStart(projection, timelineRows, pendingClear),
+    [projection, timelineRows, pendingClear],
+  );
+  const items = useMemo(
+    () => currentSessionRows(timelineRows, sessionStart),
+    [timelineRows, sessionStart],
   );
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
@@ -1582,11 +1627,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
-  const {
-    hasMoreHistory,
-    loading: historyLoading,
-    error: historyError,
-  } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
+  const history = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
+  const hasMoreHistory = sessionStart === undefined && history.hasMoreHistory;
+  const historyLoading = history.loading;
+  const historyError = sessionStart === undefined ? history.error : null;
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
   const openAtLastUserMessage = useAtomValue(
     preferencesAtom,
@@ -1622,7 +1666,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     return () => foldExpansion.dispose();
   }, [foldExpansion]);
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
-  const threadKey = scopedThreadKey(threadRef);
   const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(threadKey),
   );
@@ -1683,7 +1726,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
     [projection],
   );
-  const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
+  const { visible: setupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
     preparing: latestRun?.status === "preparing" || shellPreparing,
@@ -1692,6 +1735,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     runs: projection?.runs ?? [],
     userMessages,
   });
+  const worktreeSetupSnapshot = sessionStart === undefined ? setupSnapshot : null;
   const setupTurnStarted = latestRun?.startedAt != null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>
@@ -2154,6 +2198,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   );
 
   const showEmptyPlaceholder =
+    sessionStart !== "pending" &&
     projection !== null &&
     items.length === 0 &&
     !preparingWorktree &&

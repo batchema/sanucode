@@ -1,5 +1,8 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import {
+  currentSessionHistory,
+  currentSessionRows,
+  timelineSessionStart,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
@@ -69,7 +72,9 @@ export function ReadOnlyThreadTimeline(props: {
   const { resolvedTheme } = useTheme();
   // The rest is what ChatView derives from the same projection.
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
-  const items = projectQuestionHistory(projection);
+  const rows = projectQuestionHistory(projection);
+  const sessionStart = timelineSessionStart(projection, rows, false);
+  const items = currentSessionRows(rows, sessionStart);
   const entries = useIncrementalTimelineEntries(threadKey, {
     visibleTurnItems: items,
     optimisticMessages: NO_OPTIMISTIC_MESSAGES,
@@ -132,7 +137,7 @@ export function ReadOnlyThreadTimeline(props: {
             onFileDownload={props.onFileOpen}
             renderHtmlRender={props.renderHtmlRender}
             turnItemSource={props.turnItemSource}
-            historyControls={props.historyControls}
+            historyControls={currentSessionHistory(props.historyControls, sessionStart)}
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
             markdownCwd={undefined}
             resolvedTheme={resolvedTheme}

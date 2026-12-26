@@ -68,6 +68,10 @@ import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import {
+  finishThreadMessageJump,
+  pendingThreadMessageJump,
+} from "@t3tools/client-runtime/thread-message-jump";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -857,12 +861,20 @@ function ThreadRouteContent(
           input: { threadId: selectedThread.id },
         });
       },
-      onLoadThrough: (throughEntryId: string) => {
-        void loadEarlierHistory({
+      onLoadThrough: async (throughEntryId: string) => {
+        const result = await loadEarlierHistory({
           environmentId: selectedThread.environmentId,
           // The feed draws gaps, so a message far back loads as the page around it.
           input: { threadId: selectedThread.id, throughEntryId, detach: true },
         });
+        const key = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+        if (
+          pendingThreadMessageJump(key) === throughEntryId &&
+          (result._tag === "Failure" ||
+            result.value._tag === "noop" ||
+            result.value._tag === "error")
+        )
+          finishThreadMessageJump(key);
       },
     };
   })();

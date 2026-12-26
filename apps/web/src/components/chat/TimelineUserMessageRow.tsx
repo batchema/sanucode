@@ -409,7 +409,9 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
     ) : null;
   return (
     <>
-      {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
+      {item?.type === "user_message" && item.freshContext && item.scheduledTaskId !== undefined ? (
+        <FreshSessionRow />
+      ) : null}
       {specialRow ? (
         <>
           {specialRow}

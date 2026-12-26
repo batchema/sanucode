@@ -404,14 +404,18 @@ export function restoreComposerDraft(
   update(key, (draft) => putAhead(draft, text, records));
 }
 
-const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));
+// The receipt can arrive before the stream, or the stream before the receipt.
+type FreshSession = boolean | { readonly messageId: string; readonly sequence?: number };
+const freshSessionFamily = Atom.family((_key: string) =>
+  Atom.make<FreshSession>(false).pipe(Atom.keepAlive),
+);
 
 /** Set while `/clear` is armed: the thread's next message starts a fresh provider session. */
 export function freshSessionAtom(key: string) {
   return freshSessionFamily(key);
 }
 
-export function setFreshSessionPending(key: string, pending: boolean): void {
+export function setFreshSessionPending(key: string, pending: FreshSession): void {
   appAtomRegistry.set(freshSessionFamily(key), pending);
 }
 

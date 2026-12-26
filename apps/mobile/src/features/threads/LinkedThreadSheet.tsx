@@ -1,4 +1,8 @@
 import {
+  currentSessionRows,
+  timelineSessionStart,
+} from "@t3tools/client-runtime/state/thread-execution";
+import {
   StackActions,
   useIsFocused,
   useNavigation,
@@ -283,13 +287,15 @@ export function LinkedThreadView(props: {
   const appActive = useSyncExternalStore(subscribeAppState, appIsActive);
   const { view, error, retry } = useLinkedThreadView(target, focused && appActive);
   const projection = view?.thread.projection ?? null;
+  const sessionStart = timelineSessionStart(projection, projection?.visibleTurnItems ?? [], false);
+  const historyCursor = sessionStart === undefined ? (view?.thread.historyCursor ?? null) : null;
   const label = target.label;
   const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
   const [feedCache] = useState(() => createThreadFeedCache());
   const feed =
     projection === null
       ? []
-      : buildThreadFeed(projection.visibleTurnItems, {
+      : buildThreadFeed(currentSessionRows(projection.visibleTurnItems, sessionStart), {
           attempts: projection.attempts,
           nodes: projection.nodes,
           cache: feedCache,
@@ -299,8 +305,7 @@ export function LinkedThreadView(props: {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // Follows new items only while the reader is already at the end.
   const atEnd = useRef(true);
-  const showHistoryError =
-    view !== null && view.thread.historyCursor !== null && view.history.failed;
+  const showHistoryError = view !== null && historyCursor !== null && view.history.failed;
   const lastLayoutHadHistoryError = useRef(false);
   const linkedThreadKey = `${target.viaEnvironmentId}:${target.environmentId}:${target.threadId}`;
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -329,7 +334,7 @@ export function LinkedThreadView(props: {
     },
   ) => {
     if (view === null || projection === null) return;
-    if (view.thread.historyCursor === null && historyAutoLoadRef.current.phase === "idle") {
+    if (historyCursor === null && historyAutoLoadRef.current.phase === "idle") {
       return;
     }
     const currentMetrics = metrics ?? scrollMetricsRef.current;
@@ -343,10 +348,10 @@ export function LinkedThreadView(props: {
         suppressed: !hasInitializedScrollRef.current,
       },
       boundary: {
-        hasMoreHistory: view.thread.historyCursor !== null,
+        hasMoreHistory: historyCursor !== null,
         loading: view.history.loading,
         error: showHistoryError ? "failed" : null,
-        leadingItemId: view.thread.historyCursor ?? feed[0]?.id ?? null,
+        leadingItemId: historyCursor ?? feed[0]?.id ?? null,
         gaps: [],
       },
     });
@@ -395,9 +400,9 @@ export function LinkedThreadView(props: {
       }
     },
   );
-  const historyHasMore = view?.thread.historyCursor != null;
+  const historyHasMore = historyCursor != null;
   const historyLoading = view?.history.loading ?? false;
-  const historyLeadingItemId = view?.thread.historyCursor ?? feed[0]?.id ?? null;
+  const historyLeadingItemId = historyCursor ?? feed[0]?.id ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs the imperative scroll history auto-loader with linked thread history changes
   useEffect(
     () =>
@@ -493,7 +498,7 @@ export function LinkedThreadView(props: {
               atEnd.current =
                 contentSize.height + bottomInset - layoutMeasurement.height - contentOffset.y < 80;
             }
-            if (view?.thread.historyCursor == null && historyAutoLoadRef.current.phase === "idle") {
+            if (historyCursor == null && historyAutoLoadRef.current.phase === "idle") {
               return;
             }
             dispatchHistoryAutoLoad(
@@ -508,7 +513,7 @@ export function LinkedThreadView(props: {
             };
             if (view === null || projection === null) return;
             const firstFeedId = feed[0]?.id ?? null;
-            const currentHistoryCursor = view.thread.historyCursor;
+            const currentHistoryCursor = historyCursor;
             const historyPrepended =
               (previousFeedStartIdRef.current !== null &&
                 firstFeedId !== null &&
@@ -558,7 +563,7 @@ export function LinkedThreadView(props: {
             )
           ) : (
             <>
-              {view.thread.historyCursor !== null ? (
+              {historyCursor !== null ? (
                 <View className="flex-row flex-wrap justify-center">
                   <Button
                     size="compact"

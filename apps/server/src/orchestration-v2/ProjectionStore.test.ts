@@ -13961,12 +13961,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           rootNodeId: NodeId,
           userMessageId: MessageId,
           runOrdinal: number,
+          options?: { readonly freshContext: true },
         ) =>
           store.apply(
             runEvent(
               nextEventId(),
               "run.created",
-              makeRun(threadId, runId, now, { ordinal: runOrdinal, userMessageId, rootNodeId }),
+              makeRun(threadId, runId, now, {
+                ordinal: runOrdinal,
+                userMessageId,
+                rootNodeId,
+                ...options,
+              }),
             ),
           );
 
@@ -13977,6 +13983,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           messageId: MessageId,
           ordinal: number,
           text: string,
+          options?: { readonly freshContext: true },
         ) =>
           store.apply(
             turnItemUpdatedEvent(
@@ -13992,6 +13999,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                 inputIntent: "turn_start",
                 text,
                 attachments: [],
+                ...options,
               }),
             ),
           );
@@ -14231,13 +14239,32 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ord++,
           "Reply-only stream",
         );
+        const freshRun = RunId.make("run:defer-inv:fresh");
+        const freshPrompt = MessageId.make("msg:defer-inv:fresh");
+        const freshNode = NodeId.make("node:defer-inv:fresh");
         let targetEntryId: TurnItemId | null = null;
         let lastEntryId: TurnItemId | null = null;
         for (let i = 0; i < 2_000; i += 1) {
+          if (i === 500) {
+            yield* createCompletedRun(detachedThread, freshRun, freshNode, freshPrompt, 2, {
+              freshContext: true,
+            });
+            yield* addUserPrompt(
+              detachedThread,
+              freshRun,
+              freshNode,
+              freshPrompt,
+              ord++,
+              "New conversation",
+              {
+                freshContext: true,
+              },
+            );
+          }
           const reply = yield* addAssistant(
             detachedThread,
-            runDetached,
-            nodeDetached,
+            i < 500 ? runDetached : freshRun,
+            i < 500 ? nodeDetached : freshNode,
             ord++,
             `Note ${i}`,
           );
@@ -14252,7 +14279,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               snapshotSequence: 0,
               sourceThreadId: detachedThread,
               sourceItemId: lastEntryId!,
-              position: 2_000,
+              position: ord - 2,
               ordinal: ord - 1,
             }),
             String(targetEntryId!),
@@ -14270,6 +14297,27 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           /AND item\.ordinal >= \? AND item\.ordinal < \?/.test(statement),
         );
         assert.isEmpty(widenedRangeReads);
+
+        // An unloaded fresh prompt between a jump and its cursor must land on the page.
+        const pageAfterClear = yield* store.getThreadHistoryPage(
+          detachedThread,
+          encodeThreadHistoryCursor({
+            snapshotSequence: 0,
+            sourceThreadId: detachedThread,
+            sourceItemId: lastEntryId!,
+            position: ord - 2,
+            ordinal: ord - 1,
+          }),
+          String(promptDetached),
+          false,
+          "detached-turns",
+        );
+        assert.isTrue(pageAfterClear.detached);
+        assert.isTrue(
+          pageAfterClear.items.some(
+            ({ item }) => item.type === "user_message" && item.messageId === freshPrompt,
+          ),
+        );
 
         // 4. view=work expansion with dt=true includes backing messages[] bytes in the byte budget
         // and carries dt=true on nextCursor when combined cost spills a row onto the next page.
