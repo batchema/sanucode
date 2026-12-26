@@ -12,11 +12,13 @@ import {
   Undo2Icon,
   MessageCircleIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { mountEditor, type DocumentHandle } from "virtual:document-editor";
-import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
+import { composerTargetKey, type DraftId } from "~/composerDraftStore";
+import { useComposerHandleContext } from "~/composerHandleContext";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
@@ -29,7 +31,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { toastManager } from "~/components/ui/toast";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
 import {
   changeFileSaveSession,
@@ -39,6 +41,14 @@ import {
 } from "./fileSaveSessions";
 import { setProjectFileQueryData } from "./projectFilesQueryState";
 import { DocumentAssistant } from "./DocumentAssistant";
+import { WriterReview } from "./WriterReview";
+import { WriterSelection, type WriterSelectionHandle } from "./WriterSelection";
+import {
+  addWriterRequest,
+  quotePassage,
+  replacementFence,
+  useWriterRequests,
+} from "./WriterSuggestions";
 
 const VIM = "Vim";
 const DocumentWidth = Schema.Literals(["comfortable", "wide", "full"]);
@@ -46,8 +56,12 @@ const DocumentWidth = Schema.Literals(["comfortable", "wide", "full"]);
 type Props = FileSaveTarget & {
   contents: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
+  /** The thread whose replies can propose edits. A draft target can't name it. */
+  threadRef?: ScopedThreadRef | undefined;
   onPendingChange: FilePendingListener;
   onUnavailable: () => void;
+  readSelection: React.Ref<() => string>;
+  insertQuote: React.Ref<(quote: string) => void>;
 };
 
 export default function DocumentEditor(props: Props) {
@@ -58,6 +72,42 @@ export default function DocumentEditor(props: Props) {
   const handle = useRef<DocumentHandle | null>(null);
   const last = useRef(contents);
   const [selected, setSelected] = useState(false);
+  useImperativeHandle(props.readSelection, () => () => handle.current?.selection() ?? "", []);
+  useImperativeHandle(
+    props.insertQuote,
+    () => (quote: string) => {
+      // Restore Writer's caret. Its text selection API omits selected nodes such as images.
+      handle.current?.insert("");
+      const root = container.current;
+      const selection = root?.ownerDocument.getSelection();
+      if (
+        !handle.current ||
+        selected ||
+        !selection?.isCollapsed ||
+        !selection.anchorNode ||
+        !root?.contains(selection.anchorNode) ||
+        root.querySelector(".ProseMirror-selectednode")
+      ) {
+        toastManager.add({
+          type: "warning",
+          title: gt`Place the cursor in the draft without selecting text.`,
+        });
+        return;
+      }
+      const node = selection.anchorNode;
+      const parent = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+      // Writer accepts literal text in code blocks and Markdown elsewhere. Encode leading
+      // indentation so a quoted line can't start an indented code block.
+      handle.current.insert(
+        parent?.closest("pre")
+          ? quote
+          : quote
+              .replace(/[!-/:-@[-`{-~]/g, "\\$&")
+              .replace(/^[ \t]+/gm, (indent) => "&#32;".repeat(indent.length)),
+      );
+    },
+    [gt, selected],
+  );
   const [vim, setVim] = useLocalStorage("sanucode.document.vim", false, Schema.Boolean);
   const [width, setWidth] = useLocalStorage("sanucode.document.width", "wide", DocumentWidth);
   const widthLabels = {
@@ -67,6 +117,9 @@ export default function DocumentEditor(props: Props) {
   };
   const [chat, setChat] = useState<"closed" | "open" | "hidden">("closed");
   const [version, setVersion] = useState(0);
+  const [rewriting, setRewriting] = useState<"chat" | "review" | null>(null);
+  const selectionActions = useRef<WriterSelectionHandle>(null);
+  const composerHandle = useComposerHandleContext();
   useFileSaveSession({ environmentId, cwd, relativePath }, onPendingChange);
   const onUnavailable = useStableCallback(props.onUnavailable);
   const persist = useStableCallback((markdown: string) => {
@@ -135,15 +188,43 @@ export default function DocumentEditor(props: Props) {
     readDraft: () => ({ text: "", selection: { start: 0, end: 0 } }),
     commitDraft: (text) => handle.current?.insert(text),
   });
-  const quote = () => {
-    const selection = handle.current?.selection();
-    if (!selection) return;
-    const store = useComposerDraftStore.getState();
-    const prompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    store.setPrompt(
-      composerDraftTarget,
-      [prompt, relativePath + "\n" + selection.replace(/^/gm, "> ")].filter(Boolean).join("\n\n"),
-    );
+  const threadRef =
+    props.threadRef ?? (typeof composerDraftTarget === "string" ? null : composerDraftTarget);
+  const targetKey = composerTargetKey(composerDraftTarget);
+  const reviewKey = JSON.stringify([ownerKey, threadRef?.threadId ?? targetKey]);
+  const requests = useWriterRequests(reviewKey);
+  const addToPrompt = (text: string, send: boolean) => {
+    const result = composerHandle?.current?.appendFileQuote(targetKey, text, send);
+    if (!result) {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to add to chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
+      });
+      return false;
+    }
+    const sent = result === "submitted";
+    const chatHidden =
+      threadRef !== null &&
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
+        .maximized === true;
+    toastManager.add({
+      type: send && !sent ? "warning" : "success",
+      title: sent ? gt`Message sent` : gt`Added to chat draft`,
+      ...(send && !sent ? { description: gt`Not sent` } : {}),
+      ...(chatHidden
+        ? {
+            actionProps: {
+              children: gt`Show chat`,
+              onClick: () => {
+                useRightPanelStore.getState().setMaximized(threadRef, false);
+                requestAnimationFrame(() => composerHandle?.current?.focusAtEnd());
+              },
+            },
+          }
+        : {}),
+    });
+    return true;
   };
   const actions = [
     ["undo", gt`Undo`, Undo2Icon],
@@ -174,7 +255,10 @@ export default function DocumentEditor(props: Props) {
         </FileSurfaceAction>
         <div className="flex flex-1 items-center justify-end">
           {selected ? (
-            <FileSurfaceAction label={gt`Quote selection in composer`} onPress={quote}>
+            <FileSurfaceAction
+              label={gt`Quote selection in composer`}
+              onPress={() => selectionActions.current?.quote()}
+            >
               <QuoteIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
@@ -214,14 +298,51 @@ export default function DocumentEditor(props: Props) {
           width === "full" && "[&_.document-page]:max-w-none!",
         )}
       />
+      <WriterSelection
+        key={`selection-${version}-${targetKey}`}
+        ref={selectionActions}
+        editor={handle}
+        container={container}
+        disabled={rewriting !== null}
+        environmentId={environmentId}
+        documentKey={ownerKey}
+        onQuote={(passage, comment, action) => {
+          const parts = [quotePassage(relativePath, passage.markdown)];
+          if (comment) parts.push(comment);
+          const request = action === "edit" ? { ...passage, id: randomUUID().slice(0, 8) } : null;
+          if (request) {
+            const { opening, closing } = replacementFence(request);
+            parts.push(
+              `Reply with replacement Markdown for only the quoted passage, in a code block that opens with ${opening} and closes with ${closing}. I will review it in Sanu Writer, so do not edit the file.`,
+            );
+          }
+          if (!addToPrompt(parts.join("\n\n"), action === "send")) return false;
+          if (request) addWriterRequest(reviewKey, request);
+          return true;
+        }}
+      />
+      {requests.length > 0 ? (
+        <WriterReview
+          key={`review-${version}-${reviewKey}`}
+          requests={requests}
+          threadRef={threadRef}
+          documentKey={reviewKey}
+          editor={handle}
+          container={container}
+          blocked={rewriting === "chat"}
+          onActiveChange={(active) => setRewriting(active ? "review" : null)}
+        />
+      ) : null}
       {chat !== "closed" ? (
         <DocumentAssistant
-          key={version}
+          key={`chat-${version}`}
           open={chat === "open"}
           ownerKey={ownerKey}
           environmentId={environmentId}
           editor={handle}
           selected={selected}
+          rewriteBlocked={rewriting === "review"}
+          onRewritingChange={(active) => setRewriting(active ? "chat" : null)}
         />
       ) : null}
     </div>

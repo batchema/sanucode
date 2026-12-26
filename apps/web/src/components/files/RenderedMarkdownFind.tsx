@@ -468,6 +468,8 @@ export function RenderedMarkdownFind(props: {
           const host = surface.closest('[role="dialog"], [data-preview-panel-mode]');
           return (
             host?.contains(focused) === true &&
+            surface.closest("[data-file-reference]") ===
+              focused?.closest("[data-file-reference]") &&
             focused?.closest("[data-file-browser-panel]") == null
           );
         },

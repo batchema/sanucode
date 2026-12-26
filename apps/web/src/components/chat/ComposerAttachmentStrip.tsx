@@ -10,6 +10,9 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
+  BookMarkedIcon,
+  UsersIcon,
+  PencilRulerIcon,
   CircleAlertIcon,
   FileIcon,
   FolderIcon,
@@ -19,7 +22,8 @@ import {
   PlayIcon,
   XIcon,
 } from "lucide-react";
-import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
+import { ChatTools } from "./ChatTools";
+import { use, type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
 
 import {
   type ComposerFileAttachment,
@@ -49,7 +53,7 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuSeparator, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { isQueuedFileAttachment } from "./queuedMessageEdit";
 import { fileFitsUploadLimit } from "./composerAttachmentFiles";
@@ -859,9 +863,11 @@ export function ComposerAttachButton({
   readonly onAddSecret?: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const tools = use(ChatTools);
+  const hasTools = tools?.sketch || tools?.corrections || tools?.council;
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
   const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined && onAddSecret === undefined) {
+  if (!hasTools && onPickFolder === undefined && onAddSecret === undefined) {
     return (
       <SharedTooltipTrigger
         render={
@@ -884,8 +890,9 @@ export function ComposerAttachButton({
       </SharedTooltipTrigger>
     );
   }
-  const label =
-    onAddSecret === undefined
+  const label = hasTools
+    ? gt`Attachments and tools`
+    : onAddSecret === undefined
       ? gt`Attach files or a folder`
       : onPickFolder === undefined
         ? gt`Attach files or a secret`
@@ -913,12 +920,31 @@ export function ComposerAttachButton({
             <T context="attach menu item, opens a folder picker">Folder…</T>
           </MenuItem>
         ) : null}
+        {tools?.sketch ? (
+          <MenuItem onClick={() => tools.sketch?.()}>
+            <PencilRulerIcon />
+            {gt`Sketch or compare images…`}
+          </MenuItem>
+        ) : null}
         {onAddSecret ? (
           <MenuItem onClick={onAddSecret}>
             <KeyRoundIcon />
             <T context="attach menu item, opens a dialog to add an API key or password to the message">
               Secret…
             </T>
+          </MenuItem>
+        ) : null}
+        {tools?.corrections || tools?.council ? <MenuSeparator /> : null}
+        {tools?.corrections ? (
+          <MenuItem onClick={() => tools.corrections?.()}>
+            <BookMarkedIcon />
+            {gt`Corrections…`}
+          </MenuItem>
+        ) : null}
+        {tools?.council ? (
+          <MenuItem onClick={tools.council}>
+            <UsersIcon />
+            {gt`Review council replies…`}
           </MenuItem>
         ) : null}
       </MenuPopup>

@@ -51,7 +51,7 @@ import {
 } from "react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
-import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
+import { createPositionMemory, PreviewPositionKey, ReferencePane } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -140,7 +140,10 @@ function PdfDocumentRevision(props: {
   const openLink = useOpenLink(props.threadRef);
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
+  // The native plugin owns its selection. References need PDF.js text and page numbers.
+  const reference = useContext(ReferencePane);
   const native =
+    !reference &&
     props.isLocalFile &&
     !isElectron &&
     navigator.pdfViewerEnabled &&

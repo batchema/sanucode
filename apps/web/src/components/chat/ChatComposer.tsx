@@ -474,6 +474,11 @@ export interface ChatComposerHandle {
     clipboardData: DataTransfer,
     options: { bypassAutoAttachment: boolean; trusted: boolean },
   ) => boolean;
+  appendFileQuote: (
+    targetKey: string,
+    text: string,
+    send: boolean,
+  ) => "saved" | "submitted" | false;
   citeAssistantText: (
     citation: AssistantCitation,
     sourceAnchor?: AssistantCitationSourceAnchor,
@@ -4690,6 +4695,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
       },
+      appendFileQuote: (targetKey, text, send) => {
+        if (
+          targetKey !== composerTargetKey(composerDraftTarget) ||
+          pendingUserInputs.length > 0 ||
+          isEditingQueuedMessage ||
+          voiceInputActive ||
+          readComposerDraftPrompt(composerDraftTarget) !== promptRef.current
+        )
+          return false;
+        // Use the same synchronous edit as typing so submission reads the new prompt even before React commits.
+        const appended = insertComposerTextStable(promptRef.current ? "\n\n" + text : text, "end", {
+          focus: false,
+        });
+        if (!appended) return false;
+        return send && submitCitationAndSendStable() ? "submitted" : "saved";
+      },
       citeAssistantText: (citation, sourceAnchor) =>
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
@@ -4932,6 +4953,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftReplyTo,
       insertComposerTextStable,
       insertComposerTextAtEndStable,
+      submitCitationAndSendStable,
       promptRef,
       composerImagesRef,
       composerFilesRef,

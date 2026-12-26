@@ -178,6 +178,81 @@ To read a file from this device beside your work, choose **File from this device
 menu. It stays on this device unless you attach it to a message, and its tab closes when you reload the
 app.
 
+### Read and write side by side
+
+Open a workspace file, then choose **Open reference beside file** in its toolbar. Pick a project
+file or **Choose from device…**. The reference is read-only. Drag the divider to resize, or focus
+it and use the arrow keys. Double-click it to reset. Narrow panels stack the files vertically.
+Use **Swap files** to edit a project reference, or close the reference with its **×**.
+
+Project references follow the folder or worktree across chats on this device. Device files stay
+local and need to be picked again after a reload. Selecting text in a PDF or rendered Markdown
+reference lets you **Copy as Markdown** or **Quote in chat**. The quote includes its source and,
+for PDFs, the displayed page numbers. Check the reading order in multi-column PDFs. Only rendered
+text is selectable. Quoting adds to the current chat draft without sending it.
+
+With Sanu Writer open, place the cursor in your draft before selecting a passage in the reference.
+Choose **Insert into draft** to add the quote there. This edits the draft and uses its usual
+autosave and undo history. Clear any selection in the draft first.
+
+Select **Save as evidence** to keep a source passage with the Markdown draft. Open **Evidence**
+under the draft to return to the cited PDF page, try other numbers, or link a selected phrase
+from Writer. For example, select a quote with two counts and try `A / B`. Editing an operand
+only changes the calculation. A missing phrase or changed source is a reason to review the
+claim. Sanu Code checks the file revision when available, not whether the source supports the
+claim. Device files can only be checked while open. Quotes and links stay in this browser under
+the draft’s path. Renaming the draft leaves them at the old path.
+
+### Study a notebook
+
+Open an `.ipynb` and use **Outline** to jump to a heading, search cell text or enter a cell number
+such as `#153`. Bookmarked cells appear first. Workspace bookmarks and the last reading position
+stay in this browser. Editing a cell without a stable ID can detach its bookmark.
+
+For Python notebooks, select an environment with `ipykernel` and turn on **Practice** before
+editing. Try a variation, or use **Run code cells above** to set up earlier definitions. Practice
+doesn't save edits or outputs to the notebook. **The code still runs in the live kernel** and can
+change variables, write files or start jobs. Inspect the code first, including cells outside the
+current view. **Restore original cell** resets its displayed contents. Restart the kernel to clear
+variables. Neither action undoes file changes made by code.
+
+Practice edits survive a reload in the same tab. Copy anything you want to keep before closing
+the tab. Outputs are temporary. If the lesson changes, expand the recovery notice to copy any
+edits that no longer match a cell. Turn off Practice to return to normal editing and saving.
+To ask about a result, quote the cell in chat. Long source and text output each keep the first
+and last 6,000 characters. Images and HTML outputs stay in the notebook.
+
+Practice also works above the 1 MiB workspace editing limit by using the full notebook preview
+without rewriting the file. Larger notebooks open in Practice only. The usual preview limits
+still apply, including 500 cells, 256,000 characters per source and an 8 MiB initial download
+limit for remote notebooks. Execution still requires both file write and terminal access.
+
+In Practice, turn on **Predict** to hide answers while you work through the cells. Enter a
+prediction before revealing the saved output. **Missed it** adds the example to **Review**.
+**Broadcasting** has six shape exercises you can try without running Python. Review schedules
+stay in this browser.
+
+### Bring feedback into chat
+
+Use the paperclip menu to open **Sketch or compare images**. Draw on an empty canvas or load
+screenshots from your computer or clipboard. In Compare, drag the divider, mark a difference
+and attach a PNG to the draft. The PNG captures the current split and marks. Keep your originals
+for later comparisons.
+
+In the desktop browser, pick an element and open the style controls. Drag a property label to
+adjust it. Shift makes larger steps and Alt makes smaller ones. Switch between **Original** and
+**Edited** to compare, then attach the proposed values to chat. The page returns to its original
+styles. Applying the change to source is a separate step.
+
+Select a passage in an assistant reply and choose **Save correction**. Record what to do instead
+and how to check it. Open **Corrections** from the paperclip menu to add it to another prompt
+or review and download a portable skill. Corrections stay in this browser for this project.
+Nothing is installed automatically.
+
+After agents finish delegated tasks, use **Review council replies** in the same menu. Compare
+the replies with model names hidden, select the passages that matter and draft a rebuttal or
+a deciding experiment. Review the prompt before sending it.
+
 ## Optional Markdown editor
 
 For a private build, pass an absolute path to a trusted, self-contained browser ES module
@@ -197,6 +272,17 @@ to use source and rendered preview by default. The file toolbar switches editors
 current file. Line links, explicit previews and unsupported documents open in T3 Viewer.
 Formatting can normalize edited Markdown. Saving uses the file’s existing environment and
 permissions.
+
+Select prose in Writer and choose **Quote**. Add an optional comment or dictate one. **Save**
+(Enter) adds the passage and comment to your draft and keeps you in Writer so you can quote
+more passages. Shift+Enter adds a line. **Send** (⌘+Enter or Ctrl+Enter) submits the entire
+chat draft, including earlier quotes and attachments. When Writer fills the window, choose
+**Show chat** on the confirmation to see the conversation.
+
+To propose a revision, type a comment and choose **Request an edit**. Review the prompt and
+send it with the generated code fence instructions. A matching reply opens a change for review
+in Writer. If the original passage moved or changed,
+check the selection before accepting. Reloading the app clears pending review requests.
 
 **Document chat** sends the current document, selection, optional additional context,
 instruction, and up to six previous exchanges to the chat completions URL you enter.

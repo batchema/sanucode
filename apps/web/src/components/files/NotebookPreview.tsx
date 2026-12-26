@@ -1,5 +1,22 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
-import { CheckIcon, PencilIcon, PlayIcon } from "lucide-react";
+import {
+  QuoteIcon,
+  BookmarkIcon,
+  Undo2Icon,
+  ListStartIcon,
+  CheckIcon,
+  PencilIcon,
+  PlayIcon,
+} from "lucide-react";
+import * as Schema from "effect/Schema";
+import {
+  readLocalStorageValue,
+  writeLocalStorageValue,
+  useLocalStorage,
+} from "~/hooks/useLocalStorage";
+import { NotebookOutline, notebookCellKeys } from "./NotebookOutline";
+import { NotebookPrediction, NotebookStudyBar, type Prediction, type Study } from "./NotebookStudy";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { Spinner } from "~/components/ui/spinner";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -19,7 +36,10 @@ import {
 import type { OfficeWorkerResult } from "./officePreviewProtocol";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
+const Bookmarks = Schema.Array(Schema.String);
+const ReadingPoint = Schema.Struct({ key: Schema.String, cell: Schema.Number });
 const savedPositions = createPositionMemory<{
+  readonly first: number;
   readonly visible: number;
   readonly cell: number;
   readonly offset: number;
@@ -90,8 +110,15 @@ export default function NotebookPreview(props: {
   readonly notebook: Extract<OfficeWorkerResult, { type: "notebook" }>;
   readonly sizeBytes?: number | undefined;
   readonly editor?: {
+    keys: readonly string[];
+    study?: Study | undefined;
+    quote: (index: number, includeOutput: boolean) => void;
+    toolbar: React.ReactNode;
+    notice: React.ReactNode;
+    reset?: ((index: number) => void) | undefined;
+    changed: ReadonlySet<number>;
     running: number | null;
-    run: (index: number) => boolean;
+    run: (index: number, above?: boolean) => boolean;
     change: (index: number, source: string) => void;
   };
 }) {
@@ -101,8 +128,41 @@ export default function NotebookPreview(props: {
   const editor = props.editor;
   const [editing, setEditing] = useState<number | null>(null);
   const positionKey = useContext(PreviewPositionKey);
-  const [saved] = useState(() => savedPositions.get(positionKey));
-  const [visible, setVisible] = useState(saved?.visible ?? 20);
+  const cells = props.notebook.cells;
+  const keys = editor?.keys ?? notebookCellKeys(cells);
+  const firstCode = cells.findIndex((cell) => cell.kind === "code");
+  const [marks, setMarks] = useLocalStorage("sanucode.bookmarks." + positionKey, [], Bookmarks);
+  const markedKeys = new Set(marks);
+  const bookmarks = new Set(keys.flatMap((key, i) => (markedKeys.has(key) ? [i] : [])));
+  const location = "sanucode.reading." + positionKey;
+  const [anchor, setAnchor] = useState(() => {
+    const recent = savedPositions.get(positionKey);
+    if (recent && recent.cell < cells.length) return recent;
+    const stored = positionKey
+      ? readLocalStorageValue(location, { key: "", cell: 0 }, ReadingPoint)
+      : null;
+    const found = stored ? keys.indexOf(stored.key) : -1;
+    const cell =
+      found >= 0 ? found : Math.max(0, Math.min(Math.floor(stored?.cell ?? 0), cells.length - 1));
+    return { first: cell, cell, visible: cell + 20, offset: 0 };
+  });
+  const first = anchor.first < cells.length ? anchor.first : 0;
+  const [visible, setVisible] = useState(anchor.visible);
+  const jump = (index: number) => {
+    setEditing(null);
+    setAnchor({ first: index, cell: index, visible: index + 20, offset: 0 });
+    setVisible(index + 20);
+    if (positionKey)
+      writeLocalStorageValue(
+        location,
+        { key: keys[index]!, cell: index },
+        { key: "", cell: 0 },
+        ReadingPoint,
+      );
+  };
+  const outline = cells.length ? (
+    <NotebookOutline cells={cells} bookmarks={bookmarks} jump={jump} />
+  ) : null;
   const scroll = useRef<HTMLDivElement>(null);
   const savePosition = (root: HTMLElement, expanded: number) => {
     const top = root.getBoundingClientRect().top;
@@ -114,35 +174,77 @@ export default function NotebookPreview(props: {
       if (cells[mid]!.getBoundingClientRect().bottom > top) high = mid;
       else low = mid + 1;
     }
-    const cell = low < cells.length ? low : 0;
+    const cell = Math.min(low, Math.max(0, cells.length - 1));
     savedPositions.set(positionKey, {
+      first,
       visible: expanded,
-      cell,
+      cell: first + cell,
       offset: top - (cells[cell]?.getBoundingClientRect().top ?? top),
     });
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return a reopened notebook to its saved cell once the cells have laid out.
   useLayoutEffect(() => {
     const root = scroll.current;
-    const cell = saved && root ? cellsOf(root)[saved.cell] : undefined;
-    if (!root || !saved || !cell) return;
+    const cell = root ? cellsOf(root)[anchor.cell - anchor.first] : undefined;
+    if (!root || !cell) return;
     root.scrollTop +=
-      cell.getBoundingClientRect().top - root.getBoundingClientRect().top + saved.offset;
-  }, [saved]);
+      cell.getBoundingClientRect().top -
+      root.getBoundingClientRect().top +
+      anchor.offset -
+      (anchor.offset === 0 ? 12 : 0);
+    savedPositions.set(positionKey, anchor);
+  }, [anchor, positionKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Save the top cell after scrolling settles without writing to storage on every frame.
+  useEffect(() => {
+    const root = scroll.current;
+    if (!root || !positionKey) return;
+    const remember = () => {
+      const cell = savedPositions.get(positionKey)?.cell;
+      if (cell !== undefined && keys[cell])
+        writeLocalStorageValue(
+          location,
+          { key: keys[cell], cell },
+          { key: "", cell: 0 },
+          ReadingPoint,
+        );
+    };
+    root.addEventListener("scrollend", remember);
+    return () => root.removeEventListener("scrollend", remember);
+  }, [keys, location, positionKey]);
   const [outputView, setOutputView] = useState(() => ({
     mounted: new Set<string>(),
     heights: new Map<string, number>(),
   }));
-  const outputCount = props.notebook.cells
-    .slice(0, visible)
-    .reduce(
-      (count, cell) => count + cell.outputs.filter((output) => output.kind === "html").length,
-      0,
-    );
+  const [predict, setPredict] = useState(true);
+  const [predictions, setPredictions] = useState<ReadonlyMap<string, Prediction>>(new Map());
+  const study = editor?.study;
+  const prompts =
+    predict && study ? study.ids.map((id, i) => (editor?.changed.has(i) ? null : id)) : [];
+  function retry(id: string) {
+    setPredictions((old) => {
+      const next = new Map(old);
+      next.delete(id);
+      return next;
+    });
+  }
+  function hidden(index: number) {
+    const id = prompts[index];
+    return !!id && !predictions.has(id);
+  }
+  const outputKeys = cells
+    .slice(first, visible)
+    .flatMap((cell, i) =>
+      hidden(i + first)
+        ? []
+        : cell.outputs.flatMap((out, j) =>
+            out.kind === "html" ? [String(i + first) + "-" + j] : [],
+          ),
+    )
+    .join(",");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe output visibility and measure departing outputs to bound iframe lifetimes while preserving scroll height.
   useEffect(() => {
     const root = scroll.current;
-    if (!root || !outputCount) return;
+    if (!root || !outputKeys) return;
     const inView = new Set<Element>();
     const nearby = new Set<Element>();
     let active = new Set<Element>();
@@ -179,15 +281,39 @@ export default function NotebookPreview(props: {
       viewportObserver.disconnect();
       preloadObserver.disconnect();
     };
-  }, [outputCount]);
+  }, [outputKeys]);
   return (
     <>
-      {!editor ? (
+      {editor ? (
+        <>
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 py-1">
+            {outline}
+            {editor.toolbar}
+          </div>
+          {editor.notice}
+          {study ? (
+            <NotebookStudyBar
+              study={study}
+              changed={editor.changed}
+              predictions={predictions}
+              predict={predict}
+              toggle={setPredict}
+              jump={jump}
+              retry={(index) => {
+                setPredict(true);
+                retry(study.ids[index]!);
+                jump(index);
+              }}
+            />
+          ) : null}
+        </>
+      ) : (
         <>
           <div
-            className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
+            className="flex flex-wrap items-center gap-2 border-b border-border/60 px-2 py-1 text-xs text-muted-foreground tabular-nums"
             role="status"
           >
+            {outline}
             {gt`${plural(
               { count: props.notebook.cells.length },
               {
@@ -204,7 +330,7 @@ export default function NotebookPreview(props: {
             <T>Saved outputs only. Code is never executed.</T>
           </FileSurfaceNotice>
         </>
-      ) : null}
+      )}
       <div
         ref={scroll}
         className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
@@ -217,110 +343,199 @@ export default function NotebookPreview(props: {
           className="min-h-full outline-none"
         >
           <div className="mx-auto max-w-4xl space-y-5 px-5 py-6">
-            {props.notebook.cells.slice(0, visible).map((cell, index) => (
-              <section
-                key={index}
-                aria-label={gt`Cell ${{ number: String(index + 1) }}`}
-                className="min-w-0 overflow-clip rounded-md border border-border/60"
-              >
-                <div className="flex items-center gap-1 border-b border-border/60 bg-muted/30 px-2 py-1 text-xs text-muted-foreground">
-                  {editor && cell.kind === "code" ? (
-                    <FileSurfaceAction
-                      label={gt`Run cell ${{ number: String(index + 1) }}`}
-                      disabled={editor.running !== null}
-                      onPress={() => void editor.run(index)}
-                    >
-                      {editor.running === index ? <Spinner size="sm" /> : <PlayIcon />}
-                    </FileSurfaceAction>
-                  ) : null}
-                  <span className="mr-auto">
-                    {editor && cell.kind === "code" ? `[${cell.executionCount ?? " "}] ` : null}
-                    {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
-                  </span>
-                  {editor ? (
-                    <FileSurfaceAction
-                      label={
-                        editing === index
-                          ? gt`Done editing`
-                          : gt`Edit cell ${{ number: String(index + 1) }}`
-                      }
-                      onPress={() => setEditing(editing === index ? null : index)}
-                    >
-                      {editing === index ? <CheckIcon /> : <PencilIcon />}
-                    </FileSurfaceAction>
-                  ) : null}
-                </div>
-                {editor && editing === index ? (
-                  <textarea
-                    ref={focusCell}
-                    className="block max-h-96 min-h-20 w-full resize-y bg-background px-3 py-2 font-mono text-sm leading-5 field-sizing-content outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
-                    aria-label={gt`Cell ${{ number: String(index + 1) }}`}
-                    spellCheck={false}
-                    value={cell.source}
-                    onChange={(event) => editor.change(index, event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.nativeEvent.isComposing) return;
-                      if (event.key === "Escape") setEditing(null);
-                      if (event.key === "Enter" && event.shiftKey) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        if (cell.kind === "code" && !editor.run(index)) return;
-                        const next = index + 1;
-                        if (next === visible) setVisible(visible + 20);
-                        setEditing(next < props.notebook.cells.length ? next : null);
-                      }
-                    }}
-                  />
-                ) : cell.kind === "markdown" ? (
-                  <ChatMarkdown
-                    text={cell.source}
-                    cwd={undefined}
-                    parseRawHtml={false}
-                    extensions={NOTEBOOK_MARKDOWN}
-                    className="px-4 py-3"
-                  />
-                ) : cell.source.trim() ? (
-                  <NotebookSource
-                    name={notebookCellFileName(cell.kind, props.notebook.language)}
-                    text={cell.source}
-                  />
-                ) : null}
-                {cell.outputs.map((output, outputIndex) => {
-                  const key = `${index}-${outputIndex}`;
-                  const mounted = outputView.mounted.has(key);
-                  const estimatedHeight = outputView.heights.get(key) ?? 80;
-                  return (
-                    <div
-                      key={outputIndex}
-                      data-notebook-output={output.kind === "html" ? key : undefined}
-                      className="box-content border-t border-border/60"
-                      style={{
-                        minHeight: output.kind === "html" && !mounted ? estimatedHeight : undefined,
-                      }}
-                    >
-                      {output.kind === "html" ? (
-                        mounted ? (
-                          <DocumentPages
-                            html={output.text}
-                            name={gt`Cell ${{ number: String(index + 1) }} HTML output`}
-                            output
-                            estimatedOutputHeight={estimatedHeight}
-                          />
-                        ) : null
-                      ) : output.kind === "image" ? (
-                        <NotebookImage
-                          src={output.text}
-                          alt={gt`Cell ${{ number: String(index + 1) }} output`}
-                          fallback={output.fallback}
+            {first > 0 ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const next = Math.max(0, first - 20);
+                  setAnchor({ first: next, cell: next, visible, offset: 0 });
+                }}
+              >{gt`Show earlier cells`}</Button>
+            ) : null}
+            {cells.slice(first, visible).map((cell, offset) => {
+              const index = first + offset;
+              const marked = bookmarks.has(index);
+              const id = prompts[index];
+              const prediction = id ? predictions.get(id) : undefined;
+              return (
+                <section
+                  key={index}
+                  aria-label={gt`Cell ${{ number: String(index + 1) }}`}
+                  className="min-w-0 overflow-hidden rounded-md border border-border/60"
+                >
+                  <div className="flex items-center gap-1 border-b border-border/60 bg-muted/30 px-2 py-1 text-xs text-muted-foreground">
+                    {editor && cell.kind === "code" ? (
+                      <FileSurfaceAction
+                        label={gt`Run cell ${{ number: String(index + 1) }}`}
+                        disabled={editor.running !== null}
+                        onPress={() => void editor.run(index)}
+                      >
+                        {editor.running === index ? <Spinner size="sm" /> : <PlayIcon />}
+                      </FileSurfaceAction>
+                    ) : null}
+                    <span className="mr-auto">
+                      {editor && cell.kind === "code" ? `[${cell.executionCount ?? " "}] ` : null}
+                      {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
+                    </span>
+                    {editor?.reset && editor.changed.has(index) ? (
+                      <FileSurfaceAction
+                        label={gt`Restore original cell`}
+                        disabled={editor.running !== null}
+                        onPress={() => editor.reset?.(index)}
+                      >
+                        <Undo2Icon />
+                      </FileSurfaceAction>
+                    ) : null}
+                    {editor?.reset && cell.kind === "code" && index > firstCode ? (
+                      <FileSurfaceAction
+                        label={gt`Run code cells above`}
+                        disabled={editor.running !== null}
+                        onPress={async () => {
+                          if (
+                            await requestConfirmDialog(
+                              gt`Run all code above this cell in the live kernel? This includes cells outside the current view.`,
+                              { initialFocus: "cancel" },
+                            )
+                          )
+                            editor.run(index, true);
+                        }}
+                      >
+                        <ListStartIcon />
+                      </FileSurfaceAction>
+                    ) : null}
+                    {editor ? (
+                      <FileSurfaceAction
+                        label={
+                          hidden(index)
+                            ? gt`Quote cell in chat`
+                            : gt`Quote cell and text output in chat`
+                        }
+                        onPress={() => editor.quote(index, !hidden(index))}
+                      >
+                        <QuoteIcon />
+                      </FileSurfaceAction>
+                    ) : null}
+                    {positionKey ? (
+                      <FileSurfaceAction
+                        label={marked ? gt`Remove bookmark` : gt`Bookmark cell`}
+                        pressed={marked}
+                        onPress={() => {
+                          const key = keys[index]!;
+                          setMarks((old) =>
+                            old.includes(key)
+                              ? old.filter((item) => item !== key)
+                              : [key, ...old].slice(0, 500),
+                          );
+                        }}
+                      >
+                        <BookmarkIcon
+                          className={marked ? "fill-current text-primary" : undefined}
                         />
-                      ) : (
-                        <NotebookText text={output.text} />
-                      )}
-                    </div>
-                  );
-                })}
-              </section>
-            ))}
+                      </FileSurfaceAction>
+                    ) : null}
+                    {editor ? (
+                      <FileSurfaceAction
+                        label={
+                          editing === index
+                            ? gt`Done editing`
+                            : gt`Edit cell ${{ number: String(index + 1) }}`
+                        }
+                        onPress={() => setEditing(editing === index ? null : index)}
+                      >
+                        {editing === index ? <CheckIcon /> : <PencilIcon />}
+                      </FileSurfaceAction>
+                    ) : null}
+                  </div>
+                  {editor && editing === index ? (
+                    <textarea
+                      ref={focusCell}
+                      className="block max-h-96 min-h-20 w-full resize-y bg-background px-3 py-2 font-mono text-sm leading-5 field-sizing-content outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
+                      aria-label={gt`Cell ${{ number: String(index + 1) }}`}
+                      spellCheck={false}
+                      maxLength={256_000}
+                      readOnly={Boolean(editor.reset && editor.running !== null)}
+                      value={cell.source}
+                      onChange={(event) => editor.change(index, event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
+                        if (event.key === "Escape") setEditing(null);
+                        if (event.key === "Enter" && event.shiftKey) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          if (cell.kind === "code" && !editor.run(index)) return;
+                          const next = index + 1;
+                          if (next === visible) setVisible(visible + 20);
+                          setEditing(next < props.notebook.cells.length ? next : null);
+                        }
+                      }}
+                    />
+                  ) : cell.kind === "markdown" ? (
+                    <ChatMarkdown
+                      text={cell.source}
+                      cwd={undefined}
+                      parseRawHtml={false}
+                      extensions={NOTEBOOK_MARKDOWN}
+                      className="px-4 py-3"
+                    />
+                  ) : cell.source.trim() ? (
+                    <NotebookSource
+                      name={notebookCellFileName(cell.kind, props.notebook.language)}
+                      text={cell.source}
+                    />
+                  ) : null}
+                  {study && id ? (
+                    <NotebookPrediction
+                      key={id}
+                      prediction={prediction}
+                      due={study.reviews.find((card) => card.id === id)?.due}
+                      reveal={(value) => setPredictions((old) => new Map(old).set(id, value))}
+                      retry={() => retry(id)}
+                      grade={(correct) => {
+                        if (!prediction) return;
+                        study.grade(id, correct);
+                        setPredictions((old) => new Map(old).set(id, { ...prediction, correct }));
+                      }}
+                    />
+                  ) : null}
+                  {(hidden(index) ? [] : cell.outputs).map((output, outputIndex) => {
+                    const key = `${index}-${outputIndex}`;
+                    const mounted = outputView.mounted.has(key);
+                    const estimatedHeight = outputView.heights.get(key) ?? 80;
+                    return (
+                      <div
+                        key={outputIndex}
+                        data-notebook-output={output.kind === "html" ? key : undefined}
+                        className="box-content border-t border-border/60"
+                        style={{
+                          minHeight:
+                            output.kind === "html" && !mounted ? estimatedHeight : undefined,
+                        }}
+                      >
+                        {output.kind === "html" ? (
+                          mounted ? (
+                            <DocumentPages
+                              html={output.text}
+                              name={gt`Cell ${{ number: String(index + 1) }} HTML output`}
+                              output
+                              estimatedOutputHeight={estimatedHeight}
+                            />
+                          ) : null
+                        ) : output.kind === "image" ? (
+                          <NotebookImage
+                            src={output.text}
+                            alt={gt`Cell ${{ number: String(index + 1) }} output`}
+                            fallback={output.fallback}
+                          />
+                        ) : (
+                          <NotebookText text={output.text} />
+                        )}
+                      </div>
+                    );
+                  })}
+                </section>
+              );
+            })}
             {props.notebook.cells.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 <T>This notebook is empty.</T>

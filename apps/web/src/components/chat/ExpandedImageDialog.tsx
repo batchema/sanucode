@@ -1,4 +1,7 @@
-import { memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
+import { ChatTools } from "./ChatTools";
+import { readFileAsDataUrl } from "~/lib/imageCompression";
+import { toastManager } from "../ui/toast";
+import { use, memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useGT } from "gt-react";
 import {
@@ -6,6 +9,7 @@ import {
   ChevronRightIcon,
   ImageIcon,
   MessageSquarePlusIcon,
+  Columns2Icon,
   PencilIcon,
   TextIcon,
   XIcon,
@@ -53,33 +57,72 @@ interface ExpandedImageDialogProps {
 function AttachPreviewFileButton(props: {
   readonly source: MediaActionSource;
   readonly disabled: boolean;
-  readonly onAttach: AttachPreviewFile;
+  readonly onAttach: AttachPreviewFile | undefined;
+  readonly onClose: () => void;
 }) {
   const gt = useGT();
   const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
   const [attaching, setAttaching] = useState(false);
   const disabled = props.disabled || !canReadMedia || attaching;
   const label = gt`Add to chat`;
+  const { onAttach } = props;
+  const tools = use(ChatTools);
+  const compare = async (button: HTMLButtonElement) => {
+    if (disabled || !tools?.sketch) return;
+    setAttaching(true);
+    const image = await readAttachmentFile()
+      .then(readFileAsDataUrl)
+      .catch(() => null);
+    setAttaching(false);
+    if (!button.isConnected) return;
+    if (!image) {
+      toastManager.add({ type: "error", title: gt`The attachment is unavailable.` });
+      return;
+    }
+    props.onClose();
+    tools.sketch(image);
+  };
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          aria-label={label}
-          aria-disabled={disabled}
-          onClick={() => {
-            if (disabled) return;
-            setAttaching(true);
-            void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
-          }}
-          size="icon"
-          variant="media-action"
-        />
-      }
-      label={label}
-    >
-      <MessageSquarePlusIcon aria-hidden="true" />
-    </SharedTooltipTrigger>
+    <>
+      {tools?.sketch && props.source.kind === "image" ? (
+        <SharedTooltipTrigger
+          label={gt`Sketch or compare images…`}
+          render={
+            <Button
+              type="button"
+              aria-label={gt`Sketch or compare images…`}
+              disabled={disabled}
+              onClick={(event) => void compare(event.currentTarget)}
+              size="icon"
+              variant="media-action"
+            />
+          }
+        >
+          <Columns2Icon aria-hidden="true" />
+        </SharedTooltipTrigger>
+      ) : null}
+      {onAttach ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              aria-label={label}
+              aria-disabled={disabled}
+              onClick={() => {
+                if (disabled) return;
+                setAttaching(true);
+                void onAttach(readAttachmentFile).finally(() => setAttaching(false));
+              }}
+              size="icon"
+              variant="media-action"
+            />
+          }
+          label={label}
+        >
+          <MessageSquarePlusIcon aria-hidden="true" />
+        </SharedTooltipTrigger>
+      ) : null}
+    </>
   );
 }
 
@@ -375,8 +418,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 <SnapShotContentsButton source={item.source} expanded />
               ) : null}
               {item.onCopySnapshot && <SnapShotCopyButton onCopy={item.onCopySnapshot} expanded />}
-              {onAttachFile ? (
+              {onAttachFile || item.edit ? (
                 <AttachPreviewFileButton
+                  key={index}
+                  onClose={close}
                   source={actionsSource}
                   disabled={
                     (item.src === null && actionsSource.asset === undefined) ||

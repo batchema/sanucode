@@ -33,6 +33,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { usePortalContainer } from "../ui/portal-container";
+import { ChatTools } from "./ChatTools";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
@@ -68,6 +69,7 @@ export function AssistantSelectionToolbar({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
+  const tools = use(ChatTools);
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -262,6 +264,15 @@ export function AssistantSelectionToolbar({
       tooLong={tooLong}
       onCite={onCite && cite}
       onAskInSideChat={onAskInSideChat && askInSideChat}
+      onCorrect={
+        tools?.corrections && !tooLong
+          ? () => {
+              tools.corrections?.(selection.citation.text);
+              view.getSelection()?.removeAllRanges();
+              dismiss();
+            }
+          : undefined
+      }
       onRead={readable ? read : undefined}
       dismiss={dismiss}
     />,

@@ -2,6 +2,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  ANNOTATION_CAPTURED_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
@@ -51,7 +52,7 @@ const startAnnotation = (): ShadowRoot => {
   return shadowRoot;
 };
 
-const pickAndAttach = async (element: Element) => {
+const pickAndAttach = async (element: Element, edit?: (root: ShadowRoot) => void) => {
   ipcSend.calls.length = 0;
   document.elementsFromPoint = () => [element];
   using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
@@ -59,6 +60,7 @@ const pickAndAttach = async (element: Element) => {
   element.dispatchEvent(
     new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
   );
+  edit?.(shadowRoot);
   const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
     (button) => button.textContent === "Attach",
   );
@@ -93,12 +95,58 @@ it("restores an edited element's inline !important style when the annotation is 
   opacity.value = "0.2";
   opacity.dispatchEvent(new Event("input"));
   expect(element.style.getPropertyValue("opacity")).toBe("0.2");
+  element.style.setProperty("--page-update", "1");
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 
+  expect(element.style.getPropertyValue("--page-update")).toBe("1");
   expect(element.style.getPropertyValue("opacity")).toBe("0.5");
   expect(element.style.getPropertyPriority("opacity")).toBe("important");
   expect(element.style.getPropertyValue("color")).toBe("red");
   element.remove();
+});
+
+it("attaches only final edits from the original view and restores the DOM after capture", async () => {
+  const card = document.body.appendChild(document.createElement("div"));
+  card.id = "card";
+  const originalPadding = getComputedStyle(card).padding;
+  pageElementContext.mockResolvedValueOnce({ selector: "#card", stack: [] });
+  await pickAndAttach(card, (root) => {
+    root.querySelector<HTMLButtonElement>('[aria-label="Expand annotation editor"]')!.click();
+    const button = (label: string) =>
+      Array.from(root.querySelectorAll("button")).find((item) => item.textContent === label)!;
+    const set = (label: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    };
+    set("Font size", "22");
+    button("Reset").click();
+    expect(card.hasAttribute("style")).toBe(false);
+    set("Padding", "12px 16px");
+    set("Padding", "16px 20px");
+    set("Radius", "8");
+    root.querySelector<HTMLButtonElement>('[aria-label="Reset border-radius"]')!.click();
+    button("Original").click();
+    expect(card.hasAttribute("style")).toBe(false);
+    button("Edited").click();
+    expect(card.style.padding).toBe("16px 20px");
+    button("Original").click();
+  });
+  const [, payload] = ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL)!;
+  const annotation = payload as PreviewAnnotationPayload;
+  expect(annotation.styleChanges).toEqual([
+    {
+      targetId: annotation.elements[0]!.id,
+      selector: "#card",
+      property: "padding",
+      previousValue: originalPadding,
+      value: "16px 20px",
+    },
+  ]);
+  expect(card.style.padding).toBe("16px 20px");
+  for (const listener of ipcListeners.get(ANNOTATION_CAPTURED_CHANNEL) ?? []) listener({});
+  expect(card.hasAttribute("style")).toBe(false);
+  card.remove();
 });
 
 it("starts on pages that require Trusted Types", () => {

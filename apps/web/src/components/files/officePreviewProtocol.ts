@@ -35,6 +35,7 @@ export type OfficeWorkerRequest =
   | { readonly type: "sheet-copy"; readonly sheet: number };
 
 export type NotebookCell = {
+  readonly colabId?: string;
   readonly id?: string;
   readonly executionCount?: number;
   readonly kind: "markdown" | "code" | "raw";

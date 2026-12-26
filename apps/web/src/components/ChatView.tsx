@@ -58,6 +58,7 @@ import {
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { ChatToolsProvider } from "./chat/ChatTools";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import {
@@ -5129,7 +5130,17 @@ export default function ChatView(props: ChatViewProps) {
           settings.sharedPanelWidth ? undefined : `t3code:preview-panel-width:${activeThreadKey}`
         }
       >
-        {content}
+        <ChatToolsProvider
+          thread={routeThreadRef}
+          projectId={activeProject?.id}
+          writable={canOperateThread && !isProviderSubagent}
+          supportsImages={canAttachPreviewFile}
+          serverThread={isServerThread}
+          focus={scheduleComposerFocusStable}
+          composer={composerRef}
+        >
+          {content}
+        </ChatToolsProvider>
       </ChatPanelSplit>
     </FileMetadataThreadProvider>
   );

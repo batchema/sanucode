@@ -858,6 +858,45 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
     .join(": ");
   return summary;
 }
+export function notebookOutputs(outputs: unknown): NotebookCell["outputs"] {
+  // Count outputs as shown: consecutive stream records of one name join into one block.
+  const groups = Array.from(
+    notebookOutputGroups(Array.isArray(outputs) ? outputs : [], notebookText),
+  );
+  if (groups.length > 100) throw new PreviewError({ code: "notebook-too-many-outputs" });
+  return Array.from(groups, (group) => {
+    if (group.kind === "stream") {
+      return {
+        kind: "text" as const,
+        text: notebookStreamText(group.text),
+      };
+    }
+    const output = record(group.output);
+    const data = record(output.data);
+    for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
+      if (data[mime]) {
+        const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
+        if (base64ImageFits(base64))
+          return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
+      }
+    }
+    const html = notebookText(data["text/html"]);
+    if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
+    // An <img> runs no scripts and loads no URLs, so a saved diagram can be drawn as it is.
+    const svg = notebookText(data["image/svg+xml"], Infinity)
+      .trim()
+      .replaceAll(/\p{Cs}/gu, "\ufffd");
+    const text = notebookOutputText(output, data);
+    return svgFits(svg)
+      ? {
+          kind: "image" as const,
+          text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+          fallback: text,
+        }
+      : { kind: "text" as const, text };
+  }).filter((output) => output.text.trim().length > 0);
+}
+
 export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells) || notebook.cells.length > 500)
@@ -878,47 +917,14 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
       .slice(0, 40) || "text";
   const cells: NotebookCell[] = notebook.cells.map((value) => {
     const cell = record(value);
-    // Count outputs as shown: consecutive stream records of one name join into one block.
-    const groups = Array.from(
-      notebookOutputGroups(Array.isArray(cell.outputs) ? cell.outputs : [], notebookText),
-    );
-    if (groups.length > 100) throw new PreviewError({ code: "notebook-too-many-outputs" });
+    const colabId = record(cell.metadata).id;
     return {
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       ...(typeof cell.id === "string" ? { id: cell.id } : {}),
       ...(typeof cell.execution_count === "number" ? { executionCount: cell.execution_count } : {}),
       source: notebookText(cell.source),
-      outputs: Array.from(groups, (group) => {
-        if (group.kind === "stream") {
-          return {
-            kind: "text" as const,
-            text: notebookStreamText(group.text),
-          };
-        }
-        const output = record(group.output);
-        const data = record(output.data);
-        for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
-          if (data[mime]) {
-            const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
-            if (base64ImageFits(base64))
-              return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
-          }
-        }
-        const html = notebookText(data["text/html"]);
-        if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
-        // An <img> runs no scripts and loads no URLs, so a saved diagram can be drawn as it is.
-        const svg = notebookText(data["image/svg+xml"], Infinity)
-          .trim()
-          .replaceAll(/\p{Cs}/gu, "\ufffd");
-        const text = notebookOutputText(output, data);
-        return svgFits(svg)
-          ? {
-              kind: "image" as const,
-              text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
-              fallback: text,
-            }
-          : { kind: "text" as const, text };
-      }).filter((output) => output.text.trim().length > 0),
+      ...(typeof colabId === "string" ? { colabId } : {}),
+      outputs: notebookOutputs(cell.outputs),
     };
   });
   return { type: "notebook", language, cells };

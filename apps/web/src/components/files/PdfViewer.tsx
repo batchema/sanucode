@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  use,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -31,6 +32,7 @@ import { readBoundedDocument } from "./readBoundedDocument";
 import { previewErrorText } from "./previewFailureMessages";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
+import { PdfPageTarget } from "./PdfPageTarget";
 import {
   currentPdfPage,
   foldPdfPageText,
@@ -638,6 +640,33 @@ export default function PdfViewer(props: {
   useLayoutEffect(() => {
     if (firstMatch !== undefined) jumpToPage(firstMatch);
   }, [firstMatch]);
+  const target = use(PdfPageTarget);
+  const targetAnchor = useRef<{ index: number; top: number } | null>(null);
+  const handledTarget = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Apply a citation after restoration and keep it aligned until the reader scrolls.
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const node = scroll.current;
+    if (!node || !pdf) return;
+    if (target && handledTarget.current !== target.requestId) {
+      handledTarget.current = target.requestId;
+      const index = target.page - 1;
+      targetAnchor.current =
+        Number.isInteger(index) && index >= 0 && index < pdf.numPages
+          ? { index, top: node.scrollTop }
+          : null;
+      target.onHandled();
+    }
+    // Virtual pages above the citation can change height as pdf.js measures them.
+    const anchor = targetAnchor.current;
+    if (!anchor) return;
+    if (node.scrollTop !== anchor.top) {
+      targetAnchor.current = null;
+      return;
+    }
+    node.scrollTo({ top: pdfPageScrollTop(offsets, anchor.index) });
+    anchor.top = node.scrollTop;
+  }, [ready, target, pdf, offsets]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
     if (!pdf || !query.trim()) {
@@ -910,6 +939,7 @@ export default function PdfViewer(props: {
               {visible.map(({ index, ratio }) => (
                 <div
                   key={index}
+                  data-pdf-page={index + 1}
                   className="absolute bg-white shadow-sm"
                   style={
                     {

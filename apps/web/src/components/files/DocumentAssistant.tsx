@@ -19,12 +19,17 @@ export function DocumentAssistant({
   selected,
   ownerKey,
   environmentId,
+  rewriteBlocked,
+  onRewritingChange,
 }: {
   open: boolean;
   editor: RefObject<DocumentHandle | null>;
   selected: boolean;
   ownerKey: string;
   environmentId: EnvironmentId;
+  /** Another suggestion is open. The editor holds one, and a second would replace it. */
+  rewriteBlocked: boolean;
+  onRewritingChange: (rewriting: boolean) => void;
 }) {
   const gt = useGT();
   const [url, setUrl] = useState("");
@@ -47,10 +52,14 @@ export function DocumentAssistant({
     textareaRef: field,
     onTextChange: setPrompt,
   });
+  const release = useStableCallback(() => {
+    if (request.current?.suggestion) onRewritingChange(false);
+    request.current = null;
+  });
   const stop = useStableCallback(() => {
     request.current?.controller.abort();
     request.current?.suggestion?.cancel();
-    request.current = null;
+    release();
     setBusy(false);
     setProposal("");
   });
@@ -77,8 +86,9 @@ export function DocumentAssistant({
     () => () => {
       request.current?.controller.abort();
       request.current?.suggestion?.cancel();
+      release();
     },
-    [],
+    [release],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the newest exchange visible in the scrollable chat history
   useEffect(() => {
@@ -89,12 +99,13 @@ export function DocumentAssistant({
   const ready = endpoint !== null && model.trim() && prompt.trim() && !speech.blocksSubmission;
   const send = (rewrite: boolean) => {
     const handle = editor.current;
-    if (!handle || !ready || !endpoint || request.current) return;
+    if (!handle || !ready || !endpoint || request.current || (rewrite && rewriteBlocked)) return;
     const selection = handle.selection();
     const suggestion = rewrite ? handle.rewrite() : null;
     if (rewrite && !suggestion) return;
     const controller = new AbortController();
     request.current = { controller, suggestion };
+    if (suggestion) onRewritingChange(true);
     setBusy(true);
     setFailed(false);
     void askDocument({
@@ -231,7 +242,7 @@ export function DocumentAssistant({
               size="xs"
               onClick={() => {
                 request.current?.suggestion?.finish(proposal);
-                request.current = null;
+                release();
                 setProposal("");
                 setPrompt("");
               }}
@@ -244,7 +255,7 @@ export function DocumentAssistant({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={!ready}
+                disabled={!ready || rewriteBlocked}
                 onClick={() => send(true)}
               >{gt`Rewrite`}</Button>
             ) : null}
