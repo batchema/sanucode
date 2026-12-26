@@ -2,6 +2,7 @@ import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/files
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { environmentSession } from "../../state/session";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectEntryChange } from "@t3tools/contracts/project";
 import { AppBar } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useGT, useMessages } from "gt-react-native";
@@ -13,6 +14,7 @@ import { useEnvironmentConnection } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
+import { useProjectEntryActions } from "./useProjectEntryActions";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 
 export function ThreadFileNavigatorPane(props: {
@@ -21,6 +23,9 @@ export function ThreadFileNavigatorPane(props: {
   readonly projectName: string;
   readonly selectedPath: string | null;
   readonly onSelectFile: (path: string) => void;
+  /** A folder outside the project, where entries cannot change. */
+  readonly hostFolder?: boolean;
+  readonly onEntryChange?: (change: ProjectEntryChange) => void;
 }) {
   const gt = useGT();
   const workspaceKey = JSON.stringify([props.environmentId, props.cwd]);
@@ -48,6 +53,20 @@ export function ThreadFileNavigatorPane(props: {
     environmentId: props.environmentId,
     cwd: canReadFiles ? props.cwd : null,
     searchQuery,
+  });
+  const entryActions = useProjectEntryActions({
+    environmentId: props.environmentId,
+    cwd: canReadFiles ? props.cwd : null,
+    projectName: props.projectName,
+    hostFolder: props.hostFolder,
+    onChange: (change) => {
+      entriesQuery.followChange(change);
+      props.onEntryChange?.(change);
+      if (change._tag === "createFile") {
+        entriesQuery.selectPath(change.relativePath);
+        props.onSelectFile(change.relativePath);
+      }
+    },
   });
   const handlePreviewFile = (relativePath: string) => {
     preloadWorkspaceFileContents({
@@ -85,6 +104,7 @@ export function ThreadFileNavigatorPane(props: {
         entriesQuery.selectPath(path);
         props.onSelectFile(path);
       }}
+      entryActions={entryActions}
     />
   );
 
@@ -99,6 +119,7 @@ export function ThreadFileNavigatorPane(props: {
           placeholder: gt`Search files`,
         }}
         refresh={{ accessibilityLabel: gt`Refresh files`, onPress: entriesQuery.refresh }}
+        menus={entryActions ? [entryActions.newEntryMenu] : undefined}
       />
       <ScreenContent insetHorizontal avoidsKeyboard>
         {fileTree}

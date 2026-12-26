@@ -509,6 +509,9 @@ export const ProjectFileFailure = Schema.Literals([
   "binary_file",
   // Only for a write that names `ifRevisions`.
   "changed_on_disk",
+  // Only for an entry change: the name is taken, or the entry is gone.
+  "already_exists",
+  "not_found",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -522,6 +525,8 @@ export const ProjectFileOperation = Schema.Literals([
   "close",
   "make-directory",
   "write-file",
+  "rename",
+  "remove",
 ]);
 export type ProjectFileOperation = typeof ProjectFileOperation.Type;
 
@@ -621,6 +626,34 @@ export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
+
+const ProjectEntryPath = Schema.NonEmptyString.check(
+  Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH),
+);
+
+/** A change to a workspace entry. Renaming moves the entry and never replaces one at its new path. */
+export const ProjectEntryChange = Schema.Union([
+  Schema.TaggedStruct("createFile", { relativePath: ProjectEntryPath }),
+  Schema.TaggedStruct("createFolder", { relativePath: ProjectEntryPath }),
+  Schema.TaggedStruct("rename", {
+    relativePath: ProjectEntryPath,
+    newRelativePath: ProjectEntryPath,
+  }),
+  Schema.TaggedStruct("delete", { relativePath: ProjectEntryPath }),
+]);
+export type ProjectEntryChange = typeof ProjectEntryChange.Type;
+
+export const ProjectChangeEntryInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  change: ProjectEntryChange,
+});
+export type ProjectChangeEntryInput = typeof ProjectChangeEntryInput.Type;
+
+export const ProjectChangeEntryResult = Schema.Struct({
+  /** The entry's path afterwards: the new path of a rename, the removed path of a delete. */
+  relativePath: Schema.NonEmptyString,
+});
+export type ProjectChangeEntryResult = typeof ProjectChangeEntryResult.Type;
 
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,
@@ -737,6 +770,31 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
       message:
         decodedProjectErrorMessage(props) ??
         `Failed to write workspace file '${props.relativePath}' in '${props.cwd}'.`,
+    } as any);
+  }
+}
+
+export class ProjectChangeEntryError extends Schema.TaggedError<ProjectChangeEntryError>()(
+  "ProjectChangeEntryError",
+  {
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    relativePath: Schema.optional(Schema.NonEmptyString),
+    failure: Schema.optional(ProjectFileFailure),
+    resolvedPath: Schema.optional(Schema.NonEmptyString),
+    resolvedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+    operation: Schema.optional(ProjectFileOperation),
+    operationPath: Schema.optional(Schema.NonEmptyString),
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  // oxlint-disable-next-line effecttsgo/overridden-schema-constructor -- derives `message` from the other fields so callers do not pass it
+  constructor(props: ProjectFileFailureContext) {
+    super({
+      ...props,
+      message:
+        decodedProjectErrorMessage(props) ??
+        `Failed to change workspace entry '${props.relativePath}' in '${props.cwd}'.`,
     } as any);
   }
 }

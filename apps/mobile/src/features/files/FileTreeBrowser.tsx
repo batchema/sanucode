@@ -8,6 +8,7 @@ import { T, useGT } from "gt-react-native";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { Menu } from "../../components/ui/Menu";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
@@ -19,6 +20,9 @@ import {
   type FileTreeNode,
   type VisibleFileTreeNode,
 } from "./fileTree";
+import type { ProjectEntryActions } from "./useProjectEntryActions";
+
+type EntryAction = "new-file" | "new-folder" | "rename" | "delete";
 
 const fileTreeCache = new WeakMap<ReadonlyArray<ProjectEntry>, ReadonlyArray<FileTreeNode>>();
 const OPTIMISTIC_SELECTION_TIMEOUT_MS = 1_000;
@@ -37,6 +41,7 @@ interface FileTreeRowHandlers {
   readonly onPressDirectory: (path: string, expand: boolean) => void;
   readonly onPreviewFile: (path: string) => void;
   readonly onPressFile: (path: string) => void;
+  readonly onEntryAction: (action: EntryAction, path: string, kind: FileTreeNode["kind"]) => void;
 }
 
 // Memoized on plain fields: the list renders every visible row again on each selection, and the
@@ -50,16 +55,36 @@ const FileTreeRow = memo(function FileTreeRow(props: {
   readonly selected: boolean;
   readonly expanded: boolean;
   readonly loading: boolean;
+  readonly canChangeEntries: boolean;
   readonly handlers: FileTreeRowHandlers;
 }) {
   const { path, name, kind, handlers } = props;
   const gt = useGT();
+  const entryActions: ReadonlyArray<{ readonly id: EntryAction; readonly title: string }> =
+    props.canChangeEntries
+      ? [
+          ...(kind === "directory"
+            ? [
+                { id: "new-file" as const, title: gt`New file…` },
+                { id: "new-folder" as const, title: gt`New folder…` },
+              ]
+            : []),
+          { id: "rename", title: gt({ context: "menu item, renames a file or folder" })`Rename…` },
+          { id: "delete", title: gt`Delete…` },
+        ]
+      : [];
+  const runEntryAction = (id: string) => {
+    const action = entryActions.find((entry) => entry.id === id);
+    if (action) handlers.onEntryAction(action.id, path, kind);
+  };
 
-  return (
+  const row = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={path}
       accessibilityState={{ selected: props.selected }}
+      accessibilityActions={entryActions.map(({ id, title }) => ({ name: id, label: title }))}
+      onAccessibilityAction={(event) => runEntryAction(event.nativeEvent.actionName)}
       onPressIn={() => {
         if (kind === "file") {
           handlers.onPreviewFile(path);
@@ -107,7 +132,30 @@ const FileTreeRow = memo(function FileTreeRow(props: {
       ) : null}
     </Pressable>
   );
+  if (entryActions.length === 0) return row;
+  return (
+    <Menu
+      shouldOpenOnLongPress
+      title={name}
+      actions={entryActions.map(({ id, title }) => ({
+        id,
+        title,
+        image: ENTRY_ACTION_ICONS[id],
+        ...(id === "delete" ? { attributes: { destructive: true } } : {}),
+      }))}
+      onPressAction={({ nativeEvent }) => runEntryAction(nativeEvent.event)}
+    >
+      {row}
+    </Menu>
+  );
 });
+
+const ENTRY_ACTION_ICONS: Record<EntryAction, string> = {
+  "new-file": "doc.badge.plus",
+  "new-folder": "folder.badge.plus",
+  rename: "pencil",
+  delete: "trash",
+};
 
 export function FileTreeBrowser(props: {
   readonly revealSelection: (path: string | null) => void;
@@ -128,6 +176,8 @@ export function FileTreeBrowser(props: {
   readonly onPreviewFile?: (path: string) => void;
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
+  /** Long-press actions that change entries; absent when this tree cannot change them. */
+  readonly entryActions?: ProjectEntryActions | null;
   readonly bottomPadding?: number;
 }) {
   const { expandedPaths, setExpandedPaths } = props;
@@ -151,6 +201,7 @@ export function FileTreeBrowser(props: {
     pendingSelection?.selectedPathAtPress === controlledSelectedPath
       ? pendingSelection.path
       : controlledSelectedPath;
+  const canChangeEntries = (props.entryActions ?? null) !== null;
   const tree = cachedFileTree(props.entries);
   const visibleNodes = flattenFileTree({
     nodes: tree,
@@ -216,6 +267,14 @@ export function FileTreeBrowser(props: {
     onPressDirectory: toggleDirectory,
     onPreviewFile: (path) => onPreviewFile?.(path),
     onPressFile: handleSelectFile,
+    onEntryAction: (action, path, kind) => {
+      const actions = props.entryActions;
+      if (!actions) return;
+      if (action === "new-file") actions.create("createFile", path);
+      else if (action === "new-folder") actions.create("createFolder", path);
+      else if (action === "rename") actions.rename(path);
+      else actions.delete(path, kind === "directory");
+    },
   };
   const handlersRef = useRef(handlers);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed handlers to a ref that the rows' stable handlers call
@@ -226,6 +285,7 @@ export function FileTreeBrowser(props: {
     onPressDirectory: (path, expand) => handlersRef.current.onPressDirectory(path, expand),
     onPreviewFile: (path) => handlersRef.current.onPreviewFile(path),
     onPressFile: (path) => handlersRef.current.onPressFile(path),
+    onEntryAction: (action, path, kind) => handlersRef.current.onEntryAction(action, path, kind),
   }));
   const renderItem = ({ item }: { readonly item: VisibleFileTreeNode }) => (
     <FileTreeRow
@@ -241,11 +301,12 @@ export function FileTreeBrowser(props: {
           : expandedPaths.has(item.node.path)
       }
       loading={loadingDirectories.has(item.node.path)}
+      canChangeEntries={canChangeEntries}
       handlers={rowHandlers}
     />
   );
 
-  const extraData = { expandedPaths, loadingDirectories, selectedPath };
+  const extraData = { expandedPaths, loadingDirectories, selectedPath, canChangeEntries };
 
   // Keep the list as direct screen content so UIKit can apply header insets.
   return (

@@ -72,6 +72,7 @@ import IconExternalLink from "@tabler/icons-react-native/IconExternalLink";
 import IconEyeOff from "@tabler/icons-react-native/IconEyeOff";
 import IconEye from "@tabler/icons-react-native/IconEye";
 import IconFileText from "@tabler/icons-react-native/IconFileText";
+import IconFilePlus from "@tabler/icons-react-native/IconFilePlus";
 import IconFileDiff from "@tabler/icons-react-native/IconFileDiff";
 import IconFilter from "@tabler/icons-react-native/IconFilter";
 import IconFilterFilled from "@tabler/icons-react-native/IconFilterFilled";
@@ -229,6 +230,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "chevron.up": IconChevronUp,
   desktopcomputer: IconDeviceDesktop,
   doc: IconFileText,
+  "doc.badge.plus": IconFilePlus,
   "doc.on.doc": IconCopy,
   "doc.text": IconFileText,
   "file.diff": IconFileDiff,

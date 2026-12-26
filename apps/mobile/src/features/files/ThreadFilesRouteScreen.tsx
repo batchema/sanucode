@@ -1,9 +1,12 @@
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { pathAfterEntryChange } from "@t3tools/client-runtime/project-entry-changes";
+import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "../../state/session";
 import {
+  CommonActions,
   StackActions,
   useNavigation,
   usePreventRemove,
@@ -17,7 +20,11 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
+import {
+  ProjectReadFileError,
+  type ProjectEntryChange,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { FILE_COMMENT_SECTION_TITLE } from "@t3tools/shared/reviewCommentFormat";
@@ -65,6 +72,7 @@ import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
+import { type ProjectEntryActions, useProjectEntryActions } from "./useProjectEntryActions";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { buildNativeSourceCommentData } from "./nativeSourceFileAdapter";
 import { prepareSourceFileDocument } from "./source-file-document";
@@ -100,8 +108,10 @@ function FilesBrowserHeader(props: {
   readonly onSearchQueryChange: (query: string) => void;
   readonly onRefresh: () => void;
   readonly onBack: () => void;
+  readonly entryActions?: ProjectEntryActions | null;
 }) {
   const gt = useGT();
+  const { entryActions } = props;
   return (
     <AppBar
       title={gt({ context: "screen title, workspace files" })`Files`}
@@ -109,6 +119,7 @@ function FilesBrowserHeader(props: {
       onBack={props.onBack}
       hideBottomBorder
       matchSearchSurface
+      menus={entryActions ? [entryActions.newEntryMenu] : undefined}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
@@ -133,6 +144,7 @@ function FileHeader(props: {
     readonly title: string;
     readonly icon: string;
     readonly inline: boolean;
+    readonly destructive?: boolean;
     readonly onPress: () => unknown;
   }>;
 }) {
@@ -587,6 +599,18 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       theme: highlightTheme,
     });
   };
+  const entryActions = useProjectEntryActions({
+    environmentId,
+    cwd,
+    projectName,
+    onChange: (change) => {
+      entriesQuery.followChange(change);
+      if (change._tag === "createFile") {
+        entriesQuery.selectPath(change.relativePath);
+        handleSelectFile(change.relativePath);
+      }
+    },
+  });
   if (environmentId === null || (threadId !== null && selectedThread === null)) {
     if (hasFileInspector) {
       return (
@@ -635,6 +659,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
         onSearchQueryChange={setSearchQuery}
         onRefresh={entriesQuery.refresh}
         onBack={handleReturnToThread}
+        entryActions={entryActions}
       />
       <ScreenContent avoidsKeyboard>
         <FileTreeBrowser
@@ -658,6 +683,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
             entriesQuery.selectPath(path);
             handleSelectFile(path);
           }}
+          entryActions={entryActions}
           bottomPadding={bottomInset}
         />
         <FilesToolbarBottomFade />
@@ -930,6 +956,51 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     onQuoted: () => setQuotedToastCount((count) => count + 1),
   });
 
+  const handleReturnToThread = () => {
+    if (environmentId !== null && threadId !== null) {
+      const { action, revealInspector } = fileReturnToThread(navigation.getState(), {
+        environmentId: String(environmentId),
+        threadId: String(threadId),
+      });
+      navigation.dispatch(action);
+      // The split keeps its inspector params, so its reveal effect won't undo "Hide file navigator".
+      if (revealInspector) showInspector();
+    }
+  };
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    handleReturnToThread();
+  };
+
+  // Attachments and host files outside the project are not workspace entries.
+  const workspaceEntryPath =
+    relativePath !== null && !isHostPath(relativePath) ? projectEntryPath(relativePath) : null;
+  /** Follows the open file to its new path after a rename, or leaves it once it is deleted. */
+  const followEntryChange = (change: ProjectEntryChange) => {
+    if (workspaceEntryPath === null || directoryPath !== null) return;
+    const next = pathAfterEntryChange(workspaceEntryPath, change);
+    if (next === workspaceEntryPath) return;
+    if (next === null) {
+      handleBack();
+      return;
+    }
+    navigation.dispatch(
+      CommonActions.setParams({
+        path: fileRoutePathSegments(projectPanelPath(next)),
+        line: undefined,
+      }),
+    );
+  };
+  const fileEntryActions = useProjectEntryActions({
+    environmentId,
+    cwd,
+    projectName,
+    onChange: followEntryChange,
+  });
+
   const handleSelectFile = (path: string) => {
     const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
     // A tree entry is already workspace-relative; resolving `~/` here would read it as home.
@@ -965,6 +1036,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         cwd={directoryPath ?? cwd}
         environmentId={environmentId}
         projectName={directoryPath ?? projectName}
+        hostFolder={directoryPath !== null}
+        onEntryChange={followEntryChange}
         selectedPath={
           directoryPath === null && relativePath !== null ? projectEntryPath(relativePath) : null
         }
@@ -1118,27 +1191,27 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             },
           } as const)
         : null,
+      ...(fileEntryActions !== null && workspaceEntryPath !== null && directoryPath === null
+        ? [
+            {
+              id: "rename",
+              title: gt({ context: "menu item, renames a file or folder" })`Rename…`,
+              icon: "pencil",
+              inline: false,
+              onPress: () => fileEntryActions.rename(workspaceEntryPath),
+            } as const,
+            {
+              id: "delete",
+              title: gt`Delete…`,
+              icon: "trash",
+              inline: false,
+              destructive: true,
+              onPress: () => fileEntryActions.delete(workspaceEntryPath, false),
+            } as const,
+          ]
+        : []),
     ].filter((action) => action !== null);
   })();
-
-  const handleReturnToThread = () => {
-    if (environmentId !== null && threadId !== null) {
-      const { action, revealInspector } = fileReturnToThread(navigation.getState(), {
-        environmentId: String(environmentId),
-        threadId: String(threadId),
-      });
-      navigation.dispatch(action);
-      // The split keeps its inspector params, so its reveal effect won't undo "Hide file navigator".
-      if (revealInspector) showInspector();
-    }
-  };
-  const handleBack = () => {
-    if (navigation.canGoBack()) {
-      navigation.goBack();
-      return;
-    }
-    handleReturnToThread();
-  };
 
   if (environmentId === null || (threadId !== null && selectedThread === null)) {
     return withInspector(

@@ -846,4 +846,164 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
   });
+
+  describe("changeEntry", () => {
+    it.effect("creates, renames and deletes entries without replacing any", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const change = (change: Parameters<typeof service.changeEntry>[0]["change"]) =>
+          service.changeEntry({ cwd, change });
+
+        yield* change({ _tag: "createFile", relativePath: "notes/plan.md" });
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes/plan.md"))).toBe("");
+        yield* change({ _tag: "createFolder", relativePath: "notes/drafts" });
+        expect((yield* fileSystem.stat(path.join(cwd, "notes/drafts"))).type).toBe("Directory");
+
+        yield* writeTextFile(cwd, "notes/plan.md", "keep\n");
+        const taken = yield* change({ _tag: "createFile", relativePath: "notes/plan.md" }).pipe(
+          Effect.flip,
+        );
+        expect(taken).toBeInstanceOf(WorkspaceFileSystem.WorkspaceEntryExistsError);
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes/plan.md"))).toBe("keep\n");
+
+        yield* writeTextFile(cwd, "notes/other.md", "other\n");
+        const occupied = yield* change({
+          _tag: "rename",
+          relativePath: "notes/plan.md",
+          newRelativePath: "notes/other.md",
+        }).pipe(Effect.flip);
+        expect(occupied).toBeInstanceOf(WorkspaceFileSystem.WorkspaceEntryExistsError);
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes/other.md"))).toBe("other\n");
+
+        expect(
+          yield* change({
+            _tag: "rename",
+            relativePath: "notes/plan.md",
+            newRelativePath: "archive/Plan.md",
+          }),
+        ).toEqual({ relativePath: "archive/Plan.md" });
+        expect(yield* fileSystem.readFileString(path.join(cwd, "archive/Plan.md"))).toBe("keep\n");
+        expect(yield* fileSystem.exists(path.join(cwd, "notes/plan.md"))).toBe(false);
+        // Only the case changes, which a case-insensitive disk reports as the same entry.
+        yield* change({
+          _tag: "rename",
+          relativePath: "archive/Plan.md",
+          newRelativePath: "archive/plan.md",
+        });
+        expect(yield* fileSystem.readDirectory(path.join(cwd, "archive"))).toEqual(["plan.md"]);
+
+        yield* change({ _tag: "delete", relativePath: "notes" });
+        expect(yield* fileSystem.exists(path.join(cwd, "notes"))).toBe(false);
+        const gone = yield* change({ _tag: "delete", relativePath: "notes" }).pipe(Effect.flip);
+        expect(gone).toBeInstanceOf(WorkspaceFileSystem.WorkspaceEntryNotFoundError);
+      }),
+    );
+
+    it.effect(
+      "changes a link itself, and refuses the root, Git's folder and unknown workspaces",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, ".git/config", "[core]\n");
+          yield* writeTextFile(cwd, "target/data.txt", "data\n");
+
+          for (const change of [
+            { _tag: "delete", relativePath: "." },
+            { _tag: "delete", relativePath: ".git" },
+            { _tag: "delete", relativePath: ".git/config" },
+            { _tag: "createFile", relativePath: ".git/hooks/pre-commit" },
+            { _tag: "rename", relativePath: "target", newRelativePath: ".git/target" },
+            { _tag: "rename", relativePath: "target", newRelativePath: "../target" },
+          ] as const) {
+            const error = yield* service.changeEntry({ cwd, change }).pipe(Effect.flip);
+            expect(["WorkspaceFilePathEscapeError", "WorkspacePathOutsideRootError"]).toContain(
+              error._tag,
+            );
+          }
+          expect(yield* fileSystem.readFileString(path.join(cwd, ".git/config"))).toBe("[core]\n");
+
+          const unknown = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: UNKNOWN_WORKSPACE_PREFIX,
+          });
+          yield* writeTextFile(unknown, "file.txt");
+          const refused = yield* service
+            .changeEntry({ cwd: unknown, change: { _tag: "delete", relativePath: "file.txt" } })
+            .pipe(Effect.flip);
+          expect(refused).toBeInstanceOf(KnownWorkspaces.UnknownWorkspaceError);
+
+          yield* writeTextFile(cwd, "folder/inner.txt", "inner\n");
+          const intoItself = yield* service
+            .changeEntry({
+              cwd,
+              change: {
+                _tag: "rename",
+                relativePath: "folder",
+                newRelativePath: "folder/sub/folder",
+              },
+            })
+            .pipe(Effect.flip);
+          expect(intoItself._tag).toBe("WorkspaceFileSystemOperationError");
+          expect(yield* fileSystem.readDirectory(path.join(cwd, "folder"))).toEqual(["inner.txt"]);
+
+          // A hard link is another name for the same file, not the file itself.
+          yield* fileSystem.link(path.join(cwd, "folder/inner.txt"), path.join(cwd, "hard.txt"));
+          const hardLink = yield* service
+            .changeEntry({
+              cwd,
+              change: {
+                _tag: "rename",
+                relativePath: "folder/inner.txt",
+                newRelativePath: "hard.txt",
+              },
+            })
+            .pipe(Effect.flip);
+          expect(hardLink).toBeInstanceOf(WorkspaceFileSystem.WorkspaceEntryExistsError);
+
+          if (!symlinksSupported) return;
+          const outside = yield* makeTempDir;
+          yield* fileSystem.symlink(outside, path.join(cwd, "outside-link"));
+          yield* fileSystem.symlink(path.join(cwd, "missing"), path.join(cwd, "broken-link"));
+          yield* service.changeEntry({
+            cwd,
+            change: { _tag: "rename", relativePath: "outside-link", newRelativePath: "away" },
+          });
+          expect(yield* fileSystem.readLink(path.join(cwd, "away"))).toBe(outside);
+          yield* service.changeEntry({ cwd, change: { _tag: "delete", relativePath: "away" } });
+          yield* service.changeEntry({
+            cwd,
+            change: { _tag: "delete", relativePath: "broken-link" },
+          });
+          expect(yield* fileSystem.exists(outside)).toBe(true);
+          expect((yield* fileSystem.readDirectory(cwd)).toSorted()).toEqual([
+            ".git",
+            "folder",
+            "hard.txt",
+            "target",
+          ]);
+
+          yield* fileSystem.symlink(path.join(cwd, "target"), path.join(cwd, "link"));
+          yield* service.changeEntry({
+            cwd,
+            change: { _tag: "rename", relativePath: "link", newRelativePath: "renamed-link" },
+          });
+          expect(yield* fileSystem.readLink(path.join(cwd, "renamed-link"))).toBe(
+            path.join(cwd, "target"),
+          );
+          yield* service.changeEntry({
+            cwd,
+            change: { _tag: "delete", relativePath: "renamed-link" },
+          });
+          expect(yield* fileSystem.exists(path.join(cwd, "renamed-link"))).toBe(false);
+          expect(yield* fileSystem.readFileString(path.join(cwd, "target/data.txt"))).toBe(
+            "data\n",
+          );
+        }),
+    );
+  });
 });

@@ -1,13 +1,16 @@
-import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
+import { pathAfterEntryChange } from "@t3tools/client-runtime/project-entry-changes";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { ProjectReadFileError } from "@t3tools/contracts/project";
+import { ProjectReadFileError, type ProjectEntryChange } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
+  isHostPath,
   isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
@@ -22,7 +25,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -42,6 +45,7 @@ import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -65,6 +69,7 @@ import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
+import { deleteProjectEntry, renameProjectEntry } from "./projectEntryActions.ts";
 import {
   buildSourceCommentLines,
   sourceLineRowId,
@@ -143,6 +148,20 @@ export function ThreadFileScreen() {
   const subtitle = isAbsolutePath(params.path)
     ? parent
     : [projectName, parent].filter(Boolean).join(" · ");
+  const canWrite = useEnvironmentScope(params.environmentId, AuthFilesystemWriteScope);
+  // Host files outside the project are not workspace entries.
+  const workspaceEntryPath = isHostPath(params.path) ? null : entryPath;
+  /** Follows the open file to its new path after a rename, or leaves it once it is deleted. */
+  const followEntryChange = useCallback(
+    (change: ProjectEntryChange | null) => {
+      if (change === null || workspaceEntryPath === null) return;
+      const next = pathAfterEntryChange(workspaceEntryPath, change);
+      if (next === workspaceEntryPath) return;
+      if (next === null) navigation.goBack();
+      else navigation.setParams({ path: projectPanelPath(next), line: undefined });
+    },
+    [navigation, workspaceEntryPath],
+  );
 
   const inspectorConfig = useMemo<SplitInspectorConfig | null>(
     () =>
@@ -164,12 +183,13 @@ export function ThreadFileScreen() {
                     onSelectFile={(nextPath) =>
                       navigation.setParams({ path: nextPath, line: undefined })
                     }
+                    onEntryChange={followEntryChange}
                   />
                 ),
               },
             ],
           },
-    [canUseInspector, cwd, m, navigation, params.path, parent, threadRef],
+    [canUseInspector, cwd, m, navigation, params.path, parent, threadRef, followEntryChange],
   );
   const onToggleFilesInspector =
     inspectorConfig === null || split === null
@@ -205,6 +225,29 @@ export function ThreadFileScreen() {
     );
   }
   const view = fileView(params.path);
+  const entryTarget = { environmentId: params.environmentId, cwd, projectName };
+  const entryMenuItems: MenuItem[] =
+    canWrite && workspaceEntryPath !== null
+      ? [
+          {
+            id: "rename",
+            title: m(msg({ context: "menu item, renames a file or folder" })`Rename…`),
+            icon: "pencil",
+            onPress: () =>
+              void renameProjectEntry(entryTarget, workspaceEntryPath).then(followEntryChange),
+          },
+          {
+            id: "delete",
+            title: m(msg("Delete…")),
+            icon: "trash",
+            destructive: true,
+            onPress: () =>
+              void deleteProjectEntry(entryTarget, workspaceEntryPath, false).then(
+                followEntryChange,
+              ),
+          },
+        ]
+      : [];
   const fileProps = {
     threadRef,
     cwd,
@@ -212,6 +255,7 @@ export function ThreadFileScreen() {
     title,
     subtitle,
     onToggleFilesInspector,
+    entryMenuItems,
   };
   return (
     <>
@@ -237,6 +281,8 @@ interface FileProps {
   readonly title: string;
   readonly subtitle: string;
   readonly onToggleFilesInspector: (() => void) | undefined;
+  /** Rename and Delete for a workspace file, when this connection can change it. */
+  readonly entryMenuItems: ReadonlyArray<MenuItem>;
 }
 
 /** A binary, media, archive, or document file shown through its signed URL. */
@@ -273,6 +319,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               m,
               props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
             ),
+            ...props.entryMenuItems,
           ],
         }}
       />
@@ -479,6 +526,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             onPress: () => copyText(file.contents),
           },
         ]),
+    ...props.entryMenuItems,
   ];
   const refresh = () => appAtomRegistry.refresh(fileAtom);
 

@@ -92,6 +92,7 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
@@ -2175,6 +2176,8 @@ function FilePreviewPanelContent({
     shiftKey: boolean;
   }) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // Committing an inline rename keeps focus in the tree.
+    if (isEditableFocused(event.nativeEvent.composedPath()[0] ?? null)) return;
     const row = event.nativeEvent
       .composedPath()
       .find(
@@ -2925,6 +2928,9 @@ function FilePreviewPanelContent({
                 }}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
+                onEntryChange={(change) =>
+                  useRightPanelStore.getState().followEntryChange(threadRef, change)
+                }
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
