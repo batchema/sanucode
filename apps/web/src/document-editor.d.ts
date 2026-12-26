@@ -23,6 +23,8 @@ declare module "virtual:document-editor" {
       markdown: string;
       onChange(markdown: string): void;
       onSelection(selected: boolean): void;
+      /** Vim's quote keys: `q` on the visual selection, or `<Space>q` with a motion. */
+      onQuote(quote: { markdown: string; range: Range }): void;
       vim: boolean;
     },
   ): DocumentHandle | null;

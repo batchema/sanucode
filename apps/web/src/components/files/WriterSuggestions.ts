@@ -95,13 +95,10 @@ function uniqueIndex(content: string, text: string) {
   return index !== -1 && content.indexOf(text, index + 1) === -1 ? index : -1;
 }
 
-/** Captures the selection for WriterPassage.text. */
-export function selectedUniqueText(root: HTMLElement) {
+/** Captures a passage's range for WriterPassage.text. */
+export function uniqueTextOf(root: HTMLElement, range: Range) {
   const editable = editableOf(root);
-  const selection = root.ownerDocument.getSelection();
-  if (!editable || !selection?.rangeCount) return "";
-  const range = selection.getRangeAt(0);
-  if (!editable.contains(range.commonAncestorContainer)) return "";
+  if (!editable?.contains(range.commonAncestorContainer)) return "";
   const text = range.toString();
   return uniqueIndex(editable.textContent, text) === -1 ? "" : text;
 }

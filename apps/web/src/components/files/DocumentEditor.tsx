@@ -166,6 +166,7 @@ export default function DocumentEditor(props: Props) {
       vim,
       onChange: persist,
       onSelection: setSelected,
+      onQuote: (quote) => selectionActions.current?.quote(quote),
     });
     if (!handle.current) onUnavailable();
   }, [contents, persist, onUnavailable, recover, vim]);
