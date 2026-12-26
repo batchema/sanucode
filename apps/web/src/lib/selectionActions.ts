@@ -269,6 +269,10 @@ export function observeSelectionActions({
       return timer !== null || frame !== null;
     },
     cancel,
+    /** Lets the next selection show actions again after `cancel`, as a key press would. */
+    resume() {
+      dismissed = false;
+    },
     selectionChanged() {
       if (isActionTarget(document.activeElement)) return;
       if (pointerDown || gestureActive) {

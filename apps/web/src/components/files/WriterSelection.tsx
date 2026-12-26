@@ -25,12 +25,13 @@ import {
 import { AssistantCitationCommentEditor } from "../chat/AssistantCitationCommentEditor";
 import { Button } from "../ui/button";
 import { HiddenThreadContext } from "../chat/backgroundThread";
+import { Kbd } from "../ui/kbd";
 import { usePortalContainer } from "../ui/portal-container";
 import {
   resolveVisibleSelectionPlacement,
   type FileSelectionPlacement,
 } from "./FileSelectionToolbar";
-import { selectedUniqueText, type WriterPassage } from "./WriterSuggestions";
+import { uniqueTextOf, type WriterPassage } from "./WriterSuggestions";
 
 function FloatingSurface({
   surfaceRef,
@@ -78,7 +79,8 @@ function FloatingSurface({
 }
 
 export interface WriterSelectionHandle {
-  quote(): void;
+  /** Quotes the passage vim names, or else the selection. */
+  quote(passage?: { markdown: string; range: Range }): void;
 }
 
 /** Quote and comment actions beside the selected prose. */
@@ -101,7 +103,11 @@ export function WriterSelection({
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
-  const [toolbar, setToolbar] = useState<FileSelectionPlacement | null>(null);
+  const [toolbar, setToolbar] = useState<{
+    placement: FileSelectionPlacement;
+    /** Vim outside insert mode, where `q` quotes instead of typing. */
+    quoteKey: boolean;
+  } | null>(null);
   const [draft, setDraft] = useState<{
     passage: WriterPassage;
     placement: FileSelectionPlacement;
@@ -109,19 +115,22 @@ export function WriterSelection({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
 
-  const readPlacement = () => {
-    const root = container.current;
+  const selectedRange = () => {
     const selection = view.getSelection();
-    if (!root || !selection?.rangeCount || selection.isCollapsed) return null;
-    const range = selection.getRangeAt(0);
-    if (!root.contains(range.commonAncestorContainer)) return null;
+    return selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+  };
+  const readPlacement = (range = selectedRange()) => {
+    const root = container.current;
+    if (!root || !range || !root.contains(range.commonAncestorContainer)) return null;
     return resolveVisibleSelectionPlacement(
       root.getBoundingClientRect(),
       Array.from(range.getClientRects()),
     );
   };
   const showToolbar = useEffectEvent(() => {
-    setToolbar(!draft && editor.current?.selection() ? readPlacement() : null);
+    const placement = !draft && editor.current?.selection() ? readPlacement() : null;
+    const quoteKey = container.current?.querySelector(".vim-normal") != null;
+    setToolbar(placement && { placement, quoteKey });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes pointer, scroll, keyboard and selection events on the embedded editor's DOM
   useEffect(() => {
@@ -148,19 +157,20 @@ export function WriterSelection({
     actionsRef.current?.cancel();
     setToolbar(null);
   };
-  const quote = () => {
+  const quote = (passage?: { markdown: string; range: Range }) => {
     if (draft || disabled) return;
     const root = container.current;
-    const markdown = editor.current?.selection();
+    const markdown = passage ? passage.markdown : editor.current?.selection();
+    const range = passage ? passage.range : selectedRange();
     if (!root || !markdown) return;
     const bounds = root.getBoundingClientRect();
     // The toolbar above the document can open this while the passage is scrolled out of view.
-    const placement = readPlacement() ?? {
+    const placement = readPlacement(range) ?? {
       bounds,
       selection: { top: bounds.top, bottom: bounds.top },
       anchorLeft: bounds.left,
     };
-    setDraft({ passage: { markdown, text: selectedUniqueText(root) }, placement });
+    setDraft({ passage: { markdown, text: range ? uniqueTextOf(root, range) : "" }, placement });
     dismiss();
   };
   useImperativeHandle(ref, () => ({ quote }));
@@ -168,6 +178,7 @@ export function WriterSelection({
     setDraft(null);
     // Inserting nothing only returns focus and the selection to the editor.
     editor.current?.insert("");
+    actionsRef.current?.resume();
   };
 
   if (draft) {
@@ -198,7 +209,7 @@ export function WriterSelection({
   }
   if (!toolbar || disabled) return null;
   return (
-    <FloatingSurface surfaceRef={toolbarRef} placement={toolbar}>
+    <FloatingSurface surfaceRef={toolbarRef} placement={toolbar.placement}>
       <div
         role="toolbar"
         aria-label={gt`Selection actions`}
@@ -213,10 +224,12 @@ export function WriterSelection({
           size="sm"
           variant="ghost"
           aria-label={gt`Quote selection in composer`}
-          onClick={quote}
+          aria-keyshortcuts={toolbar.quoteKey ? "q" : undefined}
+          onClick={() => quote()}
         >
           <QuoteIcon aria-hidden="true" />
           {gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
+          {toolbar.quoteKey ? <Kbd aria-hidden="true">q</Kbd> : null}
         </Button>
       </div>
     </FloatingSurface>
