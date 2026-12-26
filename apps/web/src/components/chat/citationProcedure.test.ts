@@ -63,6 +63,7 @@ describe("loadCitedHistory", () => {
     const thread = () =>
       ({
         projection: {
+          runs: [],
           visibleTurnItems: [
             ...folds.slice(0, folds.length - opened).map((id) => row(id, true)),
             ...(opened === folds.length ? [row("item-cited", false)] : []),
@@ -133,10 +134,30 @@ describe("citedThreadSnapshot", () => {
     messageId: "cited",
   } satisfies Parameters<typeof citedThreadSnapshot>[0];
 
+  it("ends a citation jump to a loaded response hidden by /clear", () => {
+    const thread = {
+      projection: {
+        runs: [],
+        visibleTurnItems: [
+          { item: { type: "assistant_message", messageId: "cited", ordinal: 1 } },
+          { item: { type: "user_message", freshContext: true, ordinal: 2 } },
+        ],
+      },
+    } as unknown as NonNullable<Parameters<typeof citedThreadSnapshot>[0]["thread"]>;
+    expect(
+      citedThreadSnapshot({
+        ...unloaded,
+        thread,
+        history: { ...settledHistory, hasMoreHistory: true },
+      }),
+    ).toEqual({ message: null, hasMoreHistory: false, deferredTurnFolds: 0 });
+  });
+
   it("treats loaded deferredTurn anchors as unloaded history for missing cited messages", () => {
     const threadWithAnchor = (deferredTurn: boolean) =>
       ({
         projection: {
+          runs: [],
           visibleTurnItems: [
             {
               position: 0,

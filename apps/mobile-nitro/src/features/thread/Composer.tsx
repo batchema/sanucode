@@ -859,7 +859,7 @@ export const Composer = memo(function Composer(props: {
     latestReplaceDraft.current(readComposerDraft(draftKey).text);
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
-  const freshSession = useAtomValue(freshSessionAtom(composerKey));
+  const freshSession = useAtomValue(freshSessionAtom(composerKey)) === true;
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
@@ -1163,6 +1163,11 @@ export const Composer = memo(function Composer(props: {
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
+  const freshSessionAvailable =
+    local.offersFreshSession &&
+    queuedEdit === null &&
+    !redirectsApproval &&
+    props.run?.userInput == null;
   // Local commands never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
     text: draft,
@@ -1171,7 +1176,7 @@ export const Composer = memo(function Composer(props: {
     usageLimits: local.offersUsageLimits,
     codexFeedback: local.codexFeedback && !redirectsApproval,
     fork: local.handlesFork,
-    freshSession: local.offersFreshSession && !redirectsApproval,
+    freshSession: freshSessionAvailable,
   });
   const presentation = resolveComposerSendPresentation(
     {
@@ -1195,7 +1200,7 @@ export const Composer = memo(function Composer(props: {
       connected &&
       queuedEdit === null &&
       !showResume &&
-      !(freshSession && local.offersFreshSession),
+      !(freshSession && freshSessionAvailable),
     selection: picks.selection,
     config: picks.config,
     idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
@@ -1272,7 +1277,7 @@ export const Composer = memo(function Composer(props: {
     }
     if (
       threadCommand &&
-      local.offersFreshSession &&
+      freshSessionAvailable &&
       sending.length === 0 &&
       records.length === 0 &&
       isClearComposerCommand(text)
@@ -1423,7 +1428,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
+    const freshContext = freshSession && freshSessionAvailable;
     const keptFullHistory = compaction.readKeepFullHistory();
     // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
     const compactFirst =
@@ -1457,7 +1462,6 @@ export const Composer = memo(function Composer(props: {
       setSentOverSuggestion(composerKey, null);
     } else {
       reviewComments.commit();
-      if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
@@ -1962,7 +1966,7 @@ export const Composer = memo(function Composer(props: {
           </Text>
         </Pressable>
       ) : null}
-      {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
+      {freshSession && freshSessionAvailable ? (
         <ComposerNotice
           icon="arrow.clockwise"
           text={m(

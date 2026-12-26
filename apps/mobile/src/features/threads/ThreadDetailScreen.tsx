@@ -42,7 +42,10 @@ import {
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
+import type {
+  ThreadStructure,
+  ThreadStructureVisibleTurnItem,
+} from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -96,6 +99,9 @@ import {
   compactBackgroundWorkLabels,
   splitPendingBackgroundWork,
   presentProviderGoal,
+  currentSessionHistory,
+  currentSessionRows,
+  timelineSessionStart,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
@@ -165,6 +171,7 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   getComposerDraftSnapshot,
   setFreshSessionPending,
+  useComposerDraftSettings,
   insertComposerCitation,
 } from "../../state/use-composer-drafts";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
@@ -217,6 +224,7 @@ import {
 import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
 import { pendingThreadCreationMessage } from "../../state/pending-thread-creation";
 import {
+  useThreadStructureValue,
   useQuietThreadStructure,
   useQuietVisibleTurnItemsValue,
   useTimelineVisibleTurnItems,
@@ -475,6 +483,9 @@ const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
 );
 
+const selectSessionStart = (structure: ThreadStructure | null) =>
+  timelineSessionStart(structure, structure?.visibleTurnItems ?? [], false);
+
 const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
   rows.some(
     ({ item }) =>
@@ -490,10 +501,11 @@ const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleT
  */
 function ThreadTimelineFeed(
   props: Omit<ComponentProps<typeof ThreadFeed>, "feed"> & {
+    readonly freshSessionAvailable: boolean;
     readonly pendingCreationMessage: QueuedThreadMessage | null;
   },
 ) {
-  const { pendingCreationMessage, ...feedProps } = props;
+  const { pendingCreationMessage, freshSessionAvailable, ...feedProps } = props;
   const resolve = useMessages();
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
@@ -516,7 +528,24 @@ function ThreadTimelineFeed(
     !projectedMessages?.some((message) => message.id === pendingCreationMessage.messageId)
       ? [pendingThreadCreationMessage(pendingCreationMessage)]
       : [];
-  const baseFeed = buildThreadFeed(timelineVisibleTurnItems, {
+  const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
+    threadKey,
+    queuedMessages: feedProps.queuedMessages.filter((message) => message.creation === undefined),
+    sequence,
+    projectedMessages,
+  });
+  const draft = useComposerDraftSettings(freshSessionAvailable ? threadKey : null);
+  const sessionStart = timelineSessionStart(
+    structure?.projection,
+    timelineVisibleTurnItems,
+    draft.freshContext === true ||
+      feedProps.queuedMessages.some(
+        (message) =>
+          message.freshContext && !projectedMessages?.some((row) => row.id === message.messageId),
+      ) ||
+      pendingAcknowledgments.some((message) => message.freshContext),
+  );
+  const baseFeed = buildThreadFeed(currentSessionRows(timelineVisibleTurnItems, sessionStart), {
     anchoredMessages: pendingCreation,
     attempts: structure?.projection.attempts,
     nodes: structure?.projection.nodes,
@@ -524,15 +553,11 @@ function ThreadTimelineFeed(
     resolve,
     locale,
   });
-  const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
-    threadKey,
-    queuedMessages: feedProps.queuedMessages.filter((message) => message.creation === undefined),
-    sequence,
-    projectedMessages,
-  });
   const feed = appendAcceptedThreadMessages(
     baseFeed,
-    pendingAcknowledgments,
+    sessionStart === "pending"
+      ? pendingAcknowledgments.filter((message) => message.freshContext)
+      : pendingAcknowledgments,
     pendingCreation.length > 0 ? pendingCreationMessage : null,
   );
   // A message on its way is already taking the merged context along.
@@ -540,7 +565,16 @@ function ThreadTimelineFeed(
     feedProps.queuedMessages.length === 0 &&
     pendingAcknowledgments.length === 0 &&
     hasPendingMergeBack(feedProps.threadId, structure?.projection.contextTransfers);
-  return <ThreadFeed {...feedProps} feed={feed} mergeBackPending={mergeBackPending} />;
+  return (
+    <ThreadFeed
+      {...feedProps}
+      feed={feed}
+      hideEmptyPlaceholder={sessionStart === "pending"}
+      mergeBackPending={mergeBackPending}
+      worktreeSetup={sessionStart === undefined ? feedProps.worktreeSetup : null}
+      historyControls={currentSessionHistory(feedProps.historyControls, sessionStart)}
+    />
+  );
 }
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
@@ -1122,7 +1156,7 @@ function ThreadDetailBody(
   );
   const selectJumpMessageInRows = useMemo(
     () => (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
-      rows.some(({ item }) => {
+      rows.find(({ item }) => {
         if (item.type === "user_message" || item.type === "assistant_message") {
           return item.messageId === jumpMessageId;
         }
@@ -1133,19 +1167,31 @@ function ThreadDetailBody(
               item.status === "completed" &&
               htmlRenderFromToolItem(item) !== undefined))
         );
-      }),
+      })?.item.ordinal,
     [jumpMessageId],
   );
-  const jumpMessageInRows = useQuietVisibleTurnItemsValue(
+  const jumpOrdinal = useQuietVisibleTurnItemsValue(
     jumpMessageId === null ? null : rowsRef,
     selectJumpMessageInRows,
   );
+  const jumpSessionStart = useThreadStructureValue(
+    jumpMessageId === null ? null : rowsRef,
+    selectSessionStart,
+  );
+  const hiddenJump =
+    jumpSessionStart === "pending" ||
+    (jumpSessionStart !== undefined &&
+      jumpOrdinal !== undefined &&
+      jumpOrdinal < jumpSessionStart.ordinal);
   const jumpMessageLoaded =
     jumpMessageId !== null &&
+    !hiddenJump &&
     (selectedThreadFeed !== undefined
       ? selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId))
-      : props.pendingCreationMessage?.messageId === jumpMessageId || jumpMessageInRows);
-  const historyForJump = props.historyControls;
+      : props.pendingCreationMessage?.messageId === jumpMessageId || jumpOrdinal !== undefined);
+  const historyForJump = hiddenJump
+    ? undefined
+    : currentSessionHistory(props.historyControls, jumpSessionStart);
   // History down to the message in one request; another page if it is not
   // there yet.
   const loadEarlierForJump = useEffectEvent(() => {
@@ -1940,6 +1986,7 @@ function ThreadDetailBody(
                   ) : (
                     <ThreadTimelineFeed
                       {...feedProps}
+                      freshSessionAvailable={freshSessionAvailable && !composerSlotHidden}
                       pendingCreationMessage={props.pendingCreationMessage ?? null}
                     />
                   )}
@@ -2133,7 +2180,7 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
-                    {freshSessionAvailable ? (
+                    {freshSessionAvailable && !composerSlotHidden ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
                     {props.canOperateThread ? (

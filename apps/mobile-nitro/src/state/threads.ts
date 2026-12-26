@@ -45,6 +45,7 @@ import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts"
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
+import { freshSessionAtom, setFreshSessionPending } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
@@ -424,13 +425,17 @@ export function sendMessage(
         },
       })
     : null;
+  const messageId = MessageId.make(randomUUID());
+  const key = scopedThreadKey(input);
+  const freshSend = input.freshContext ? { messageId } : null;
+  if (freshSend) setFreshSessionPending(key, freshSend);
   const send = () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
       input: {
         threadId: input.threadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId,
           role: "user",
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,
@@ -452,6 +457,12 @@ export function sendMessage(
       ? send()
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
+    if (freshSend && appAtomRegistry.get(freshSessionAtom(key)) === freshSend) {
+      setFreshSessionPending(
+        key,
+        result._tag === "Success" ? { messageId, sequence: result.value.sequence } : true,
+      );
+    }
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },

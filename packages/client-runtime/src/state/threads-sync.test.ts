@@ -1483,11 +1483,19 @@ describe("EnvironmentThreads", () => {
     );
   });
 
-  it.effect.each(["complete", "replacement snapshot", "retry", "a cancelled Home jump"] as const)(
+  const jumpCases = [
+    "complete",
+    "replacement snapshot",
+    "retry",
+    "a cancelled Home jump",
+    "a Home jump across /clear",
+  ] as const;
+  it.effect.each(jumpCases)(
     "holds the pages of a jump until its target loads, then handles %s",
     (mode) =>
       Effect.gen(function* () {
-        const throughStart = mode === "a cancelled Home jump";
+        const throughStart =
+          mode === "a cancelled Home jump" || mode === "a Home jump across /clear";
         const common = {
           threadId: THREAD_ID,
           runId: null,
@@ -1514,6 +1522,7 @@ describe("EnvironmentThreads", () => {
         const prompt = {
           ...message,
           id: "item:older-prompt",
+          ...(mode === "a Home jump across /clear" ? { freshContext: true } : {}),
           messageId: "message:older-prompt",
           ordinal: 0,
           type: "user_message",
@@ -1577,8 +1586,8 @@ describe("EnvironmentThreads", () => {
                 Response.json({
                   snapshotSequence: 14,
                   items: [projected(prompt, 0)],
-                  nextCursor: throughStart ? null : "before-prompt",
-                  hasMoreHistory: !throughStart,
+                  nextCursor: mode === "a cancelled Home jump" ? null : "before-prompt",
+                  hasMoreHistory: mode !== "a cancelled Home jump",
                 }),
               );
             }),
@@ -1607,7 +1616,7 @@ describe("EnvironmentThreads", () => {
         expect(Option.getOrThrow(held.data).visibleTurnItems).toEqual(
           BASE_PROJECTION.visibleTurnItems,
         );
-        if (throughStart) {
+        if (mode === "a cancelled Home jump") {
           yield* Fiber.interrupt(loading);
           expect(yield* Deferred.isDone(targetInterrupted)).toBe(true);
           const cancelled = yield* SubscriptionRef.get(harness.threadState);
@@ -1748,6 +1757,9 @@ describe("EnvironmentThreads", () => {
         history: state.history,
       }));
 
+      // A detached response retargeted by /clear cannot resolve the requested message.
+      expect(yield* harness.loadEarlier("item:hidden", { detach: true })).toEqual({ _tag: "noop" });
+      expect(yield* shown).toMatchObject({ rows: [recent.id], history: { loading: false } });
       expect(yield* harness.loadEarlier(target.id, { detach: true })).toEqual({ _tag: "loaded" });
       expect(yield* shown).toMatchObject({
         rows: [target.id, recent.id],
@@ -1796,6 +1808,7 @@ describe("EnvironmentThreads", () => {
         hasMoreHistory: !reachesStart,
       });
       expect(requests).toEqual([
+        { cursor: "top-cursor", through: "item:hidden", detach: "1" },
         { cursor: "top-cursor", through: target.id, detach: "1" },
         { cursor: "top-cursor", through: between.id, detach: "1" },
         { cursor: "before-late", through: between.id, detach: "1" },

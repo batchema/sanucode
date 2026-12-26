@@ -1,3 +1,7 @@
+import {
+  currentSessionRows,
+  timelineSessionStart,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   isLinkedThreadWorking,
@@ -150,11 +154,13 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
   const failure =
     error === null ? null : linkedThreadFailure(error, { via, label: target.label }, m);
   const projection = view?.thread.projection ?? null;
+  const sessionStart = timelineSessionStart(projection, projection?.visibleTurnItems ?? [], false);
+  const historyCursor = sessionStart === undefined ? (view?.thread.historyCursor ?? null) : null;
   const [feedCache] = useState(createThreadFeedCache);
   const feed =
     projection === null
       ? []
-      : buildThreadFeed(projection.visibleTurnItems, {
+      : buildThreadFeed(currentSessionRows(projection.visibleTurnItems, sessionStart), {
           attempts: projection.attempts,
           nodes: projection.nodes,
           cache: feedCache,
@@ -162,8 +168,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           locale,
         });
   const working = projection !== null && isLinkedThreadWorking(projection);
-  const showHistoryError =
-    view !== null && view.thread.historyCursor !== null && view.history.failed;
+  const showHistoryError = view !== null && historyCursor !== null && view.history.failed;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -214,7 +219,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           )
         ) : (
           <>
-            {view.thread.historyCursor !== null ? (
+            {historyCursor !== null ? (
               <View key="earlier" layout={{ alignItems: "center", gap: 4 }}>
                 <View>
                   <Button

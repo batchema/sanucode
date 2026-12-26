@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  currentSessionHistory,
+  currentSessionRows,
+  timelineSessionStart,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import type * as Effect from "effect/Effect";
@@ -154,7 +159,10 @@ export function citedThreadSnapshot(input: {
       : { message: null, hasMoreHistory: false, deferredTurnFolds: 0, loadFailed: true };
   }
   // Older pages merge into the visible turn items, not the message list.
-  const item = input.thread.projection.visibleTurnItems.find(
+  const { projection } = input.thread;
+  const start = timelineSessionStart(projection, projection.visibleTurnItems, false);
+  const history = currentSessionHistory(input.history, start);
+  const item = projection.visibleTurnItems.find(
     ({ item }) =>
       (item.type === "proposed_plan" && item.id === input.messageId) ||
       ((item.type === "assistant_message" || item.type === "user_message") &&
@@ -165,16 +173,17 @@ export function citedThreadSnapshot(input: {
         (sentMessageFromToolItem(item) !== undefined ||
           htmlRenderFromToolItem(item) !== undefined)),
   )?.item;
-  const deferredTurnFolds = input.thread.projection.visibleTurnItems.filter(
+  if (start === "pending" || (start && item && item.ordinal < start.ordinal)) {
+    return { message: null, hasMoreHistory: false, deferredTurnFolds: 0 };
+  }
+  const deferredTurnFolds = currentSessionRows(projection.visibleTurnItems, start).filter(
     (row) => row.item.deferredWork?.deferredTurn === true,
   ).length;
   return {
     message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
     // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
     hasMoreHistory:
-      input.history.hasMoreHistory ||
-      (input.history.gaps?.length ?? 0) > 0 ||
-      deferredTurnFolds > 0,
+      history?.hasMoreHistory || (history?.gaps?.length ?? 0) > 0 || deferredTurnFolds > 0,
     deferredTurnFolds,
   };
 }

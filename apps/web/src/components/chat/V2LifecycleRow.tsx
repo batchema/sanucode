@@ -806,7 +806,7 @@ function EnvironmentHandoffRow({
   return <HandoffRow {...props} environmentId={environmentId} providers={providers} />;
 }
 
-/** Marks where `/clear` or an automation started a new provider session in this thread. */
+/** Marks a scheduled task running in its own session within the conversation. */
 export function FreshSessionRow() {
   const gt = useGT();
   return <TimelineSystemDivider label={gt`New session`} icon={EraserIcon} />;

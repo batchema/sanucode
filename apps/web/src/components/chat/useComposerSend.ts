@@ -1573,6 +1573,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     const optimisticMessage: ChatMessage = {
       id: messageIdForSend,
+      ...(freshArm === undefined ? {} : { freshContext: true }),
       role: "user",
       text: outgoingMessageText,
       ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
@@ -1595,6 +1596,7 @@ export function useComposerSend(input: ComposerSendInput) {
       optimisticBlobPreviews.release(optimisticMessage);
     }
     setOptimisticUserMessages((existing) => [...existing, optimisticMessage]);
+    if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
     setThreadError(threadIdForSend, null);
     if (expiredTerminalContextCount > 0) {
       const toastCopy = buildExpiredTerminalContextToastCopy(
@@ -1817,7 +1819,6 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         // Like the fresh-session arm, a toggle made during this send belongs to the next message.
         if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
-        if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
         clearUsageLimitsFor(routeThreadKey);
         if (turnUsesAttachmentUploads) {
           releaseDraftAttachments(composerAttachmentsSnapshot);
@@ -1859,6 +1860,9 @@ export function useComposerSend(input: ComposerSendInput) {
     // A message can wait while its server is removed, which cleared the drafts of its threads.
     const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
     if (failure !== null && !serverRemoved) {
+      if (freshArm !== undefined && readFreshSessionArm(routeThreadKey) === undefined) {
+        armFreshSession(routeThreadKey);
+      }
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(

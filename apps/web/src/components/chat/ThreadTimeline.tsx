@@ -1,3 +1,7 @@
+import {
+  currentSessionRows,
+  type timelineSessionStart,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
@@ -21,6 +25,7 @@ import { MessagesTimeline } from "./MessagesTimeline";
  */
 export function ThreadTimeline({
   threadDetailRef,
+  sessionStart,
   entriesInput,
   draftEntries,
   activeThreadKey,
@@ -30,6 +35,7 @@ export function ThreadTimeline({
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
+  sessionStart: ReturnType<typeof timelineSessionStart>;
   /** Without the nodes: every tool call replaces them, so the timeline reads them itself. */
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems" | "nodes">;
   /** A local draft's optimistic rows; null for a server thread. */
@@ -46,13 +52,13 @@ export function ThreadTimeline({
     {
       ...entriesInput,
       nodes,
-      visibleTurnItems,
+      visibleTurnItems: currentSessionRows(visibleTurnItems, sessionStart),
     },
     remembered,
   );
   const entries = draftEntries ?? serverEntries;
   const displayedEntries = resolveThreadSwitchTimeline({
-    loading: entries.length === 0 && syncing,
+    loading: sessionStart === undefined && entries.length === 0 && syncing,
     activeThreadKey,
     nextEntries: entries,
     rememberedForActive: remembered,

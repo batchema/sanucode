@@ -61,6 +61,67 @@ import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
 import type { M } from "gt-i18n";
 
+// A queued clear has no timeline row until it starts. Scheduled fresh runs are side
+// conversations and leave the thread's own session in place.
+export function timelineSessionStart(
+  projection: Pick<ThreadStructure, "runs" | "messages"> | null | undefined,
+  rows: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }>,
+  pending: boolean,
+) {
+  if (
+    pending ||
+    projection?.runs.some(
+      (run) =>
+        run.freshContext &&
+        run.status === "queued" &&
+        projection.messages.some(
+          (message) => message.id === run.userMessageId && message.scheduledTaskId === undefined,
+        ),
+    )
+  )
+    return "pending" as const;
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const { item } = rows[index]!;
+    if (item.type !== "user_message" || !item.freshContext || item.scheduledTaskId !== undefined)
+      continue;
+    const run = projection?.runs.find((candidate) => candidate.id === item.runId);
+    if (
+      run?.status === "cancelled" &&
+      run.startedAt === null &&
+      run.restartContinuationOfRunId === undefined
+    )
+      continue;
+    return item;
+  }
+  return undefined;
+}
+
+export function currentSessionRows<Row extends { readonly item: ThreadStructureTurnItem }>(
+  rows: ReadonlyArray<Row>,
+  start: ReturnType<typeof timelineSessionStart>,
+): ReadonlyArray<Row> {
+  if (start === undefined) return rows;
+  if (start === "pending") return [];
+  const index = rows.findLastIndex(({ item }) => item.id === start.id);
+  return index === 0 ? rows : index < 0 ? [] : rows.slice(index);
+}
+
+export function currentSessionHistory<
+  History extends {
+    readonly hasMoreHistory: boolean;
+    readonly gaps?: ReadonlyArray<{ readonly ordinal: number }>;
+  },
+>(history: History | undefined, start: ReturnType<typeof timelineSessionStart>) {
+  if (start === undefined || history === undefined) return history;
+  if (start === "pending") return undefined;
+  return {
+    ...history,
+    hasMoreHistory: false,
+    error: null,
+    gaps: (history.gaps ?? []).filter((gap) => gap.ordinal > start.ordinal),
+  };
+}
+
 const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
 const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
 // Preparing runs show their workspace setup instead.

@@ -69,6 +69,7 @@ import {
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
+import { timelineSessionStart } from "./threadExecution.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import {
@@ -1267,8 +1268,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const reachesTarget = (item: OrchestrationV2TurnItem) =>
       item.id === throughEntryId || ("messageId" in item && item.messageId === throughEntryId);
     if (current.status === "deleted" || Option.isNone(current.data)) return { _tag: "noop" };
+    const projectionAtStart = current.data.value;
     const alreadyLoaded =
-      jumping && current.data.value.visibleTurnItems.some(({ item }) => reachesTarget(item));
+      jumping && projectionAtStart.visibleTurnItems.some(({ item }) => reachesTarget(item));
     const targetRunId = range?.runId ?? null;
     const allDeferredTurnAnchors =
       jumping && !alreadyLoaded && gapSeamItemId === undefined
@@ -1494,6 +1496,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Queue.offer(resubscribes, undefined);
           return yield* failLoad(WORK_HISTORY_CHANGED_ERROR);
         }
+        // A detached jump always includes its target unless the server stopped it at /clear.
+        // Retrying from the same gap would fetch that identical page indefinitely.
+        if (jumping && page.detached && !page.items.some(({ item }) => reachesTarget(item))) {
+          yield* clearLoadingIfCurrent();
+          return { _tag: "noop" } as const;
+        }
         const closesGap =
           fromGap &&
           gap !== undefined &&
@@ -1510,6 +1518,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? page.nextCursor !== null
             : page.detached !== true &&
               page.hasMoreHistory &&
+              (!(throughStart || jumping) ||
+                timelineSessionStart(projectionAtStart, page.items, false) === undefined) &&
               (throughStart ||
                 (jumping
                   ? !page.items.some(({ item }) => reachesTarget(item))
