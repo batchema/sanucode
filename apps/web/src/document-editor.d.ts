@@ -6,6 +6,8 @@ declare module "virtual:document-editor" {
   }
 
   export interface DocumentHandle {
+    /** Older private bundles predate read-only support. */
+    readonly readOnly?: boolean;
     read(): string;
     selection(): string;
     rewrite(): Suggestion | null;
@@ -21,6 +23,8 @@ declare module "virtual:document-editor" {
     container: HTMLElement,
     host: {
       markdown: string;
+      readOnly: boolean;
+      onReadOnlyAttempt(): void;
       onChange(markdown: string): void;
       onSelection(selected: boolean): void;
       /** Vim's quote keys: `q` on the visual selection, or `<Space>q` with a motion. */

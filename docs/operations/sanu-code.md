@@ -266,8 +266,11 @@ Leave the variable unset for public builds. The module runs with the app’s pri
 ships to every client served by that build, including remote browsers. Keep the module,
 build output, caches, and source maps private. No module is downloaded at runtime.
 
-With the module bundled, writable Markdown files up to 128 KiB open in **Sanu Writer** by
-default. Choose **T3 Viewer** under **Settings → General → File viewer → Markdown editor**
+With the module bundled, supported Markdown files up to 128 KiB open in **Sanu Writer** by
+default. You can still read, select and quote passages in a read-only file. If your bundled
+editor predates read-only support, update Sanu Writer to use it for these files.
+
+Choose **T3 Viewer** under **Settings → General → File viewer → Markdown editor**
 to use source and rendered preview by default. The file toolbar switches editors for the
 current file. Line links, explicit previews and unsupported documents open in T3 Viewer.
 Formatting can normalize edited Markdown. Saving uses the file’s existing environment and
