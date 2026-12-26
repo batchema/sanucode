@@ -2921,7 +2921,6 @@ export function isDesktopPreviewVersion(version: string): boolean {
 }
 
 export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
-  // Browsers and phones see the same blueprint icon as the app.
   return resolveDesktopUpdateChannel(version) === "nightly" ? "nightly" : "development";
 }
 
@@ -2934,9 +2933,8 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
     };
   }
 
-  // Sanu Code wears the blueprint icon `sn app` shows, so it never looks like T3 Code.
   return {
-    macIconPng: BRAND_ASSET_PATHS.developmentDesktopIconPng,
+    macIconPng: BRAND_ASSET_PATHS.sanuCodeMacIconPng,
     linuxIconPng: BRAND_ASSET_PATHS.developmentUniversalIconPng,
     windowsIconIco: BRAND_ASSET_PATHS.developmentWindowsIconIco,
   };

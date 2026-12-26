@@ -1,6 +1,10 @@
 # Brand icons
 
-The three Icon Composer projects are the source of truth for full application icons:
+Sanu Code's Mac app and `sn app` use `sanucode-macos-1024.png`. Render the web logo
+from [icon.svg](../apps/web/public/icon.svg) at 824×824, centered on a transparent
+1024×1024 canvas with a drop shadow (16px down, 16px standard deviation, 20% black).
+
+The three Icon Composer projects are the source of truth for T3 Code application icons:
 
 - `dev/app-icon.icon`
 - `nightly/app-icon.icon`
