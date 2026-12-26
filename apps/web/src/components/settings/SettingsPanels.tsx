@@ -968,7 +968,7 @@ export function GeneralSettingsPanel() {
         <SettingsSection id="file-viewer" title={gt`File viewer`}>
           <SettingsRow
             {...setting("markdown-editor")}
-            description={gt`Choose how writable Markdown files open by default. You can switch editors in the file toolbar.`}
+            description={gt`Choose how Markdown files open by default. You can switch editors in the file toolbar.`}
             resetAction={
               markdownEditor !== DEFAULT_MARKDOWN_EDITOR ? (
                 <SettingResetButton

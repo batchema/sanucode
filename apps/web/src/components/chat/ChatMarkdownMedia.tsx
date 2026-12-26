@@ -1,4 +1,4 @@
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { panelFileLinkPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type {
   AssetImageDimensions,
@@ -7,11 +7,7 @@ import type {
 } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  isWindowsAbsolutePath,
-  normalizeProjectPathForComparison,
-  resolveWorkspaceFilePath,
-} from "@t3tools/shared/path";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
@@ -421,20 +417,12 @@ export function threadPanelRoot(ref: ScopedThreadRef): string | undefined {
   );
 }
 
-// The panel reads relative paths from its host thread's folder. A pull request body's `cwd` is
-// the checkout of its repository, and a side chat's can be its own folder.
 export function resolvePanelFilePath(
   threadRef: ScopedThreadRef,
   path: string,
   workspaceRoot: string | undefined,
 ): string {
-  const panelRoot = threadPanelRoot(rightPanelHostRef(threadRef));
-  return workspaceRoot &&
-    panelRoot !== undefined &&
-    normalizeProjectPathForComparison(workspaceRoot) !==
-      normalizeProjectPathForComparison(panelRoot)
-    ? resolveWorkspaceFilePath(path, workspaceRoot)
-    : path;
+  return panelFileLinkPath(path, workspaceRoot, threadPanelRoot(rightPanelHostRef(threadRef)));
 }
 
 export function assetMediaActionsSource(input: {

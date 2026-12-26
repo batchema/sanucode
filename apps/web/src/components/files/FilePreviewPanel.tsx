@@ -2036,23 +2036,22 @@ function FilePreviewPanelContent({
     openSource: openSource ?? null,
   });
   const insertQuote = useRef<((quote: string) => void) | null>(null);
-  const canWriteDocument =
+  const readOnly = isHostFile || !canWriteFiles || file.data?.readOnly === true;
+  const canOpenWriter =
     DocumentEditor !== null &&
     previewPath !== null &&
     markdownRenderable &&
     !/\.mdx$/i.test(previewPath) &&
     positionKey !== null &&
-    !isHostFile &&
-    canWriteFiles &&
+    !referenceActions &&
     !file.error &&
     file.data !== null &&
-    !file.data.readOnly &&
     !file.data.truncated &&
     (writingThisFile || file.data.byteLength <= 128 * 1024);
   const markdownView =
     currentChoice?.editor ?? (revealLine === null ? preferredEditor : "t3-viewer");
-  const writerSelected = canWriteDocument && markdownView !== "t3-viewer";
-  const editingDocument = writerSelected && markdownView === "sanu-writer";
+  const writerSelected = canOpenWriter && markdownView !== "t3-viewer";
+  const showingWriter = writerSelected && markdownView === "sanu-writer";
   // The same Writer session can grow past the entry limit in either view.
   if (writerSelected && !writingThisFile) {
     setWriting({ key: positionKey, reveal: revealRequestId });
@@ -2097,7 +2096,7 @@ function FilePreviewPanelContent({
     previewPath !== null &&
     !isMedia &&
     file.data !== null &&
-    !editingDocument &&
+    !showingWriter &&
     !(isMarkdown && renderMarkdown) &&
     !renderMermaid &&
     !(tableDelimiter && renderTable) &&
@@ -2105,16 +2104,14 @@ function FilePreviewPanelContent({
     !isDocument;
   const mayOpenEditor =
     previewPath !== null &&
-    !isHostFile &&
-    canWriteFiles &&
+    !readOnly &&
     file.error === null &&
     !file.data?.truncated &&
-    !file.data?.readOnly &&
     !isMedia &&
     !isDocument &&
     !renderBrowserFile &&
     !renderMermaid &&
-    !editingDocument &&
+    !showingWriter &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
   const copyableContents =
@@ -2194,7 +2191,7 @@ function FilePreviewPanelContent({
   const rendered = isMermaid
     ? renderMermaid
     : isMarkdown
-      ? editingDocument || renderMarkdown
+      ? showingWriter || renderMarkdown
       : tableDelimiter
         ? renderTable
         : renderBrowserFile;
@@ -2424,7 +2421,7 @@ function FilePreviewPanelContent({
               <Columns2Icon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {canWriteDocument ? (
+          {canOpenWriter ? (
             <MarkdownEditorSelect
               compact
               value={writerSelected ? "sanu-writer" : "t3-viewer"}
@@ -2437,7 +2434,7 @@ function FilePreviewPanelContent({
               pressed={rendered}
               onPress={() => {
                 if (writerSelected) {
-                  selectEditor(editingDocument ? "sanu-writer-source" : "sanu-writer");
+                  selectEditor(showingWriter ? "sanu-writer-source" : "sanu-writer");
                   return;
                 }
                 const pressed = !rendered;
@@ -2584,7 +2581,9 @@ function FilePreviewPanelContent({
               <ReferenceSelection
                 key={referenceName}
                 path={referenceName}
-                onInsert={editingDocument ? (quote) => insertQuote.current?.(quote) : undefined}
+                onInsert={
+                  showingWriter && !readOnly ? (quote) => insertQuote.current?.(quote) : undefined
+                }
                 onQuote={quoteInChat}
                 onSaveEvidence={evidence.enabled ? evidence.save : undefined}
               >
@@ -2798,10 +2797,11 @@ function FilePreviewPanelContent({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
-            ) : editingDocument && DocumentEditor ? (
+            ) : showingWriter && DocumentEditor ? (
               <Suspense fallback={<FileSurfaceLoading />}>
                 <DocumentEditor
-                  key={positionKey}
+                  key={JSON.stringify([positionKey, readOnly])}
+                  readOnly={readOnly}
                   insertQuote={insertQuote}
                   threadRef={threadRef}
                   readSelection={readSelection}
@@ -2833,9 +2833,7 @@ function FilePreviewPanelContent({
                 contents={file.data.contents}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
-                readOnly={
-                  file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
-                }
+                readOnly={file.data.truncated || readOnly}
                 onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
@@ -2846,10 +2844,7 @@ function FilePreviewPanelContent({
                 truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
-            ) : file.data.truncated ||
-              file.data.readOnly === true ||
-              isHostFile ||
-              !canWriteFiles ? (
+            ) : file.data.truncated || readOnly ? (
               <WorkspaceSourcePreview
                 key={relativePath}
                 cwd={cwd}
@@ -2884,9 +2879,7 @@ function FilePreviewPanelContent({
               key={positionKey}
               evidence={evidence}
               draftText={file.data && !file.data.truncated ? file.data.contents : null}
-              readDraftSelection={
-                editingDocument ? () => readSelection.current?.() ?? "" : undefined
-              }
+              readDraftSelection={showingWriter ? () => readSelection.current?.() ?? "" : undefined}
               onOpenSource={onOpenSource}
               canSave={Boolean(side)}
             />

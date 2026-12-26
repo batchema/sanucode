@@ -55,6 +55,7 @@ const DocumentWidth = Schema.Literals(["comfortable", "wide", "full"]);
 
 type Props = FileSaveTarget & {
   contents: string;
+  readOnly: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   /** The thread whose replies can propose edits. A draft target can't name it. */
   threadRef?: ScopedThreadRef | undefined;
@@ -65,8 +66,15 @@ type Props = FileSaveTarget & {
 };
 
 export default function DocumentEditor(props: Props) {
-  const { environmentId, cwd, relativePath, contents, composerDraftTarget, onPendingChange } =
-    props;
+  const {
+    environmentId,
+    cwd,
+    relativePath,
+    contents,
+    readOnly,
+    composerDraftTarget,
+    onPendingChange,
+  } = props;
   const gt = useGT();
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<DocumentHandle | null>(null);
@@ -120,9 +128,17 @@ export default function DocumentEditor(props: Props) {
   const [rewriting, setRewriting] = useState<"chat" | "review" | null>(null);
   const selectionActions = useRef<WriterSelectionHandle>(null);
   const composerHandle = useComposerHandleContext();
-  useFileSaveSession({ environmentId, cwd, relativePath }, onPendingChange);
+  useFileSaveSession({ environmentId, cwd, relativePath }, readOnly ? undefined : onPendingChange);
   const onUnavailable = useStableCallback(props.onUnavailable);
+  const warnReadOnly = useStableCallback(() => {
+    toastManager.add({
+      id: "writer-read-only",
+      type: "warning",
+      title: gt`This file is read-only.`,
+    });
+  });
   const persist = useStableCallback((markdown: string) => {
+    if (readOnly) return warnReadOnly();
     setProjectFileQueryData(environmentId, cwd, relativePath, markdown, last.current);
     last.current = markdown;
     changeFileSaveSession({ environmentId, cwd, relativePath }, markdown);
@@ -164,12 +180,18 @@ export default function DocumentEditor(props: Props) {
     handle.current = mountEditor(element, {
       markdown: contents,
       vim,
+      readOnly,
+      onReadOnlyAttempt: warnReadOnly,
       onChange: persist,
       onSelection: setSelected,
       onQuote: (quote) => selectionActions.current?.quote(quote),
     });
+    if (readOnly && handle.current && !handle.current.readOnly) {
+      handle.current.destroy({ discard: true });
+      handle.current = null;
+    }
     if (!handle.current) onUnavailable();
-  }, [contents, persist, onUnavailable, recover, vim]);
+  }, [contents, persist, onUnavailable, readOnly, recover, vim, warnReadOnly]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flush the editor before the passive save lease releases on view or file changes
   useLayoutEffect(
     () => () => {
@@ -240,11 +262,19 @@ export default function DocumentEditor(props: Props) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border/60 px-2 py-1">
-        {actions.map(([name, label, Icon]) => (
-          <FileSurfaceAction key={name} label={label} onPress={() => handle.current?.command(name)}>
-            <Icon className="size-3.5" />
-          </FileSurfaceAction>
-        ))}
+        {readOnly ? (
+          <span className="px-1.5 text-xs text-muted-foreground">{gt`Read-only`}</span>
+        ) : (
+          actions.map(([name, label, Icon]) => (
+            <FileSurfaceAction
+              key={name}
+              label={label}
+              onPress={() => handle.current?.command(name)}
+            >
+              <Icon className="size-3.5" />
+            </FileSurfaceAction>
+          ))
+        )}
         <FileSurfaceAction
           label={VIM}
           pressed={vim}
@@ -281,7 +311,9 @@ export default function DocumentEditor(props: Props) {
               ))}
             </SelectPopup>
           </Select>
-          <TextFieldSpeechControls speech={{ ...speech, ownerKey, shortcutLabel: null }} />
+          {!readOnly ? (
+            <TextFieldSpeechControls speech={{ ...speech, ownerKey, shortcutLabel: null }} />
+          ) : null}
           <FileSurfaceAction
             label={gt`Document chat`}
             pressed={chat === "open"}
@@ -305,6 +337,7 @@ export default function DocumentEditor(props: Props) {
         editor={handle}
         container={container}
         disabled={rewriting !== null}
+        readOnly={readOnly}
         environmentId={environmentId}
         documentKey={ownerKey}
         onQuote={(passage, comment, action) => {
@@ -322,7 +355,7 @@ export default function DocumentEditor(props: Props) {
           return true;
         }}
       />
-      {requests.length > 0 ? (
+      {!readOnly && requests.length > 0 ? (
         <WriterReview
           key={`review-${version}-${reviewKey}`}
           requests={requests}
@@ -341,7 +374,7 @@ export default function DocumentEditor(props: Props) {
           ownerKey={ownerKey}
           environmentId={environmentId}
           editor={handle}
-          selected={selected}
+          selected={selected && !readOnly}
           rewriteBlocked={rewriting === "review"}
           onRewritingChange={(active) => setRewriting(active ? "chat" : null)}
         />
