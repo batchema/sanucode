@@ -48,6 +48,7 @@ export class AppControl extends Context.Service<
       client: AppControlClient,
     ) => Effect.Effect<Stream.Stream<AppControlRequest>, never, Scope.Scope>;
     readonly sent: (client: AppControlClient, origin: Origin) => Effect.Effect<void>;
+    readonly edited: (client: AppControlClient | undefined, origin: Origin) => Effect.Effect<void>;
     readonly respond: (
       client: AppControlClient,
       response: AppControlResponseInput,
@@ -65,13 +66,13 @@ interface Origin {
   readonly messageId: MessageId;
 }
 
-export function sentOrigin(
+export function messageOrigin(
   command: OrchestrationV2Command,
   events: readonly OrchestrationV2StoredEvent[],
 ): Origin | undefined {
   if (command.type === "message.dispatch" && !command.guestMessageId) return command;
-  if (command.type !== "runtime-request.respond") return;
-  // Both live and queued answers can create a new user message on the answering device.
+  if (command.type !== "runtime-request.respond" && command.type !== "queued-run.edit") return;
+  // Answers and queue edits carry the message ID in the committed events.
   for (const { event } of events) {
     if (
       event.type === "message.updated" &&
@@ -139,6 +140,16 @@ export const make = Effect.gen(function* () {
       messages.add(originKey(origin));
     });
 
+  const edited: AppControl["Service"]["edited"] = (client, origin) =>
+    Effect.sync(() => {
+      // An edit can revoke the original window's access, never grant it on another socket.
+      const editor = client && windows.get(windowKey(client));
+      const key = originKey(origin);
+      for (const window of windows.values()) {
+        if (window !== editor) window.messages.delete(key);
+      }
+    });
+
   const respond: AppControl["Service"]["respond"] = Effect.fn("AppControl.respond")(
     function* (client, response) {
       const entry = pending.get(response.requestId);
@@ -173,7 +184,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return AppControl.of({ connect, sent, respond, run });
+  return AppControl.of({ connect, sent, edited, respond, run });
 });
 
 export const layer = Layer.effect(AppControl, make);

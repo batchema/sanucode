@@ -18,6 +18,7 @@ import type {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -58,7 +59,7 @@ const keybindingsSnapshot = {
   issues: [],
 };
 
-type FollowUp = "agent" | "guest";
+type FollowUp = "agent" | "guest" | "notification";
 const seedState = (followUp?: FollowUp) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -155,35 +156,50 @@ const seedState = (followUp?: FollowUp) =>
         steer?.type === "turn-item.updated" &&
         steer.payload.type === "user_message"
       ) {
+        const next = {
+          ...steer.payload,
+          id: TurnItemId.make(followUp),
+          ordinal: 2,
+          messageId: MessageId.make(`msg:${followUp}`),
+        };
         yield* eventSink.write({
           events: [
             ...events,
             {
               ...steer,
               id: EventId.make(`seed:${followUp}`),
-              payload: {
-                ...steer.payload,
-                id: TurnItemId.make(followUp),
-                ordinal: 2,
-                messageId: MessageId.make(`msg:${followUp}`),
-                ...(followUp === "agent"
-                  ? {
-                      createdBy: "agent" as const,
-                      creationSource: "mcp" as const,
-                      senderThreadId: ThreadId.make("other"),
-                    }
-                  : {
-                      context: {
-                        version: 1 as const,
-                        records: [],
-                        guest: {
-                          guestMessageId: GuestMessageId.make("guest"),
-                          name: "Guest",
-                          text: steer.payload.text,
+              payload:
+                followUp === "notification"
+                  ? notificationTurnItem(
+                      next,
+                      {
+                        notification: {
+                          source: { kind: "subagent" },
+                          outcome: "completed",
+                          summary: "Done",
                         },
                       },
-                    }),
-              },
+                      [],
+                    )
+                  : followUp === "agent"
+                    ? {
+                        ...next,
+                        createdBy: "agent",
+                        creationSource: "mcp",
+                        senderThreadId: ThreadId.make("other"),
+                      }
+                    : {
+                        ...next,
+                        context: {
+                          version: 1,
+                          records: [],
+                          guest: {
+                            guestMessageId: GuestMessageId.make("guest"),
+                            name: "Guest",
+                            text: steer.payload.text,
+                          },
+                        },
+                      },
             },
           ],
         });
@@ -798,7 +814,7 @@ it.effect("reads and updates only client display preferences from the sending wi
   }),
 );
 
-it.effect.each(["agent", "guest"] as const)(
+it.effect.each(["agent", "guest", "notification"] as const)(
   "denies client and shortcut changes after %s messages",
   (followUp) =>
     Effect.gen(function* () {
@@ -811,7 +827,15 @@ it.effect.each(["agent", "guest"] as const)(
           yield* call("t3_keybinding_upsert", { key: "mod+alt+j", command: "sidebar.toggle" }),
         ).toMatchObject({ code: "invalid_request" });
         expect(yield* Ref.get(writes)).toBe(0);
-      }).pipe(Effect.provide(layerEnvironment({ writes, followUp })));
+      }).pipe(
+        Effect.provide(
+          layerEnvironment({
+            writes,
+            followUp,
+            appCommand: Effect.succeed({ values: { wordWrap: true } }),
+          }),
+        ),
+      );
     }),
 );
 

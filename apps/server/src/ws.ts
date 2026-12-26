@@ -3372,15 +3372,16 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                 .pipe(
                   Effect.tap((result) => {
                     if (result.replayed) return Effect.void;
-                    const origin =
-                      controlClient && AppControl.sentOrigin(command, result.storedEvents);
-                    return recordClientCommandAnalytics(command).pipe(
-                      Effect.andThen(
-                        controlClient && origin
-                          ? appControl.sent(controlClient(metadata), origin)
-                          : Effect.void,
-                      ),
-                    );
+                    const origin = AppControl.messageOrigin(command, result.storedEvents);
+                    if (!origin) return recordClientCommandAnalytics(command);
+                    const client = controlClient?.(metadata);
+                    const binding =
+                      command.type === "queued-run.edit"
+                        ? appControl.edited(client, origin)
+                        : client
+                          ? appControl.sent(client, origin)
+                          : Effect.void;
+                    return binding.pipe(Effect.andThen(recordClientCommandAnalytics(command)));
                   }),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {

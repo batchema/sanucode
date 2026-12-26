@@ -91,7 +91,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import { sentOrigin } from "../appControl/AppControl.ts";
+import { messageOrigin } from "../appControl/AppControl.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -1800,6 +1800,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         const runId = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.userMessageId === messageId,
         )!.id;
+        const edit = {
+          type: "queued-run.edit",
+          commandId: CommandId.make("client-edit"),
+          threadId,
+          runId,
+          text: "Edited request",
+        } as const;
+        const result = yield* orchestrator.dispatch(edit);
+        assert.deepEqual(messageOrigin(edit, result.storedEvents), { threadId, messageId });
         yield* orchestrator.dispatch({
           type: "queued-run.edit",
           commandId: CommandId.make("agent-edit"),
@@ -1808,6 +1817,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           editedByAgent: true,
           text: "Agent rewrite",
         });
+        const blocked = yield* orchestrator
+          .dispatch({
+            type: "thread.settle",
+            threadId,
+            commandId: CommandId.make("settle-rewritten"),
+          })
+          .pipe(Effect.flip);
+        assert.include(String(blocked.cause), "has a queued message");
         yield* orchestrator.dispatch({
           type: "queued-run.start",
           commandId: CommandId.make("start-rewritten"),
@@ -2751,7 +2768,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         (message) => message.id === `async-answer:${requestId}`,
       );
       assert.isDefined(answer);
-      assert.deepEqual(sentOrigin(response, result.storedEvents), {
+      assert.deepEqual(messageOrigin(response, result.storedEvents), {
         threadId,
         messageId: answer.id,
       });

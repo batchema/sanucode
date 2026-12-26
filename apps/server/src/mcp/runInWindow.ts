@@ -25,10 +25,10 @@ export const userOrigin = Effect.fn("ClientControl.userOrigin")(function* (check
   const { turnItems } = yield* threads
     .getProjectThreadRecords({ projectId: caller.projectId, threadId: caller.id }, ["turnItems"], {
       turnItemRunIds: [caller.activeRunId],
-      turnItemTypes: ["user_message"],
+      turnItemTypes: ["user_message", "notification"],
     })
     .pipe(Effect.mapError(unavailable));
-  // A native steer stays on the original run. Never fall back to the previous device.
+  // Steers and notifications can continue the same run. Never fall back to an earlier user input.
   const latest = turnItems.at(-1);
   if (
     latest?.type !== "user_message" ||

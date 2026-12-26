@@ -1810,6 +1810,8 @@ export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMedi
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
+  /** An agent rewrote a user's queued message. The user still owns its hold and cancellation. */
+  queuedByUser: Schema.optionalKey(Schema.Literal(true)),
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   /** A message that named no model; it runs on the thread's selection at start. */
   followsThreadSelection: Schema.optional(Schema.Literal(true)),

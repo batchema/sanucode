@@ -27,6 +27,7 @@ it.effect("routes by original send and accepts replies only on the same socket",
     const desktopRequests = yield* appControl.connect(desktop);
     const browserRequests = yield* appControl.connect(browser);
     yield* appControl.sent(browser, origin);
+    yield* appControl.edited(browser, origin);
     yield* appControl.connect(browserTab).pipe(Effect.asVoid);
     const toBrowser = yield* appControl
       .run(commandAction("sidebar.toggle"), origin)
@@ -55,6 +56,23 @@ it.effect("routes by original send and accepts replies only on the same socket",
     });
     expect(yield* Fiber.join(run)).toBe("not-handled");
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "an edit from another tab or a client without settings access revokes the original binding",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* makeAppControl;
+      yield* service.connect(browser).pipe(Effect.asVoid);
+      yield* service.connect(browserTab).pipe(Effect.asVoid);
+      for (const editor of [browserTab, undefined]) {
+        yield* service.sent(browser, origin);
+        yield* service.edited(editor, origin);
+        expect(
+          yield* service.run(commandAction("sidebar.toggle"), origin).pipe(Effect.flip),
+        ).toBeInstanceOf(AppControl.AppControlNoWindowError);
+      }
+    }).pipe(Effect.scoped),
 );
 
 it.effect("releases pending calls on disconnect and never restores old turns on reconnect", () =>
