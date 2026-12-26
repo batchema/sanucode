@@ -264,6 +264,7 @@ const Preferences = Schema.Struct({
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
   sidebarThreadGroupTint: Schema.Boolean,
+  clientControlEnvironments: Schema.Array(Schema.String),
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
@@ -338,6 +339,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestSavedViews: [],
   issueSavedViews: [],
   sidebarThreadGroupTint: false,
+  clientControlEnvironments: [],
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
   labsWarningAccepted: false,
@@ -518,6 +520,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.sidebarThreadGroupTint,
       DEFAULT_PREFERENCES.sidebarThreadGroupTint,
     ),
+    clientControlEnvironments: decodeUniqueKeys(record.clientControlEnvironments, []),
     workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,

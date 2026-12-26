@@ -2954,7 +2954,13 @@ export const layerServerConfigWsRpc = (options: {
     }),
   );
 
-export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
+type ControlClient = (metadata: {
+  readonly client: { readonly id: number };
+}) => AppControl.AppControlClient;
+export const layerServerLifecycleAndTelemetryWsRpc = (
+  currentSessionId: AuthSessionId,
+  controlClient?: ControlClient,
+) =>
   ServerLifecycleAndTelemetryWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const analytics = yield* AnalyticsService.AnalyticsService;
@@ -2962,9 +2968,6 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
       const appControl = yield* AppControl.AppControl;
-      const socketPrefix = yield* (yield* SecureRandom.SecureRandom).uuidV4();
-      const socketClientId = (metadata: { readonly client: { readonly id: number } }) =>
-        `${socketPrefix}:${metadata.client.id}`;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
       yield* Effect.addFinalizer(() =>
         Ref.get(rpcClientIds).pipe(
@@ -2987,12 +2990,12 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.subscribeAppControl]: (input, metadata) =>
           Stream.unwrap(
-            appControl.connect(
-              { sessionId: currentSessionId, windowId: socketClientId(metadata) },
-              input.focused,
-            ),
+            controlClient && input.clientControl
+              ? appControl.connect(controlClient(metadata))
+              : Effect.succeed(Stream.empty),
           ),
-        [WS_METHODS.appControlRespond]: (input) => appControl.respond(currentSessionId, input),
+        [WS_METHODS.appControlRespond]: (input, metadata) =>
+          controlClient ? appControl.respond(controlClient(metadata), input) : Effect.void,
         [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
           Ref.update(rpcClientIds, (clientIds) => {
             const next = new Set(clientIds);
@@ -3004,12 +3007,6 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
                 currentSessionId,
                 RpcClientId.make(metadata.client.id),
                 input,
-              ),
-            ),
-            Effect.andThen(
-              appControl.reportFocus(
-                { sessionId: currentSessionId, windowId: socketClientId(metadata) },
-                input.focused && input.visible,
               ),
             ),
           ),
@@ -3292,12 +3289,14 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
 );
 
 export const layerOrchestrationDispatchWsRpc = (options: {
+  readonly controlClient?: ControlClient | undefined;
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
 }) =>
   OrchestrationDispatchWsRpcGroup.toLayer(
     Effect.gen(function* () {
-      const { currentSession, clientAnalyticsProps: originProps } = options;
+      const { currentSession, clientAnalyticsProps: originProps, controlClient } = options;
+      const appControl = yield* AppControl.AppControl;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -3327,7 +3326,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         ).pipe(Effect.ignore);
       };
       return OrchestrationDispatchWsRpcGroup.of({
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command, metadata) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,
             "orchestration_v2.command_type": command.type,
@@ -3372,7 +3371,17 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                 )
                 .pipe(
                   Effect.tap((result) =>
-                    result.replayed ? Effect.void : recordClientCommandAnalytics(command),
+                    result.replayed
+                      ? Effect.void
+                      : recordClientCommandAnalytics(command).pipe(
+                          Effect.andThen(
+                            controlClient &&
+                              command.type === "message.dispatch" &&
+                              !command.guestMessageId
+                              ? appControl.sent(controlClient(metadata), command)
+                              : Effect.void,
+                          ),
+                        ),
                   ),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {
@@ -3472,6 +3481,7 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
 );
 
 const layerWsRpc = (
+  socketPrefix: string,
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
@@ -3479,17 +3489,26 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
-) =>
-  Layer.mergeAll(
+) => {
+  const controlClient: ControlClient | undefined = currentSession.scopes.includes(
+    AuthSettingsWriteScope,
+  )
+    ? (metadata) => ({
+        sessionId: currentSession.sessionId,
+        windowId: socketPrefix + ":" + metadata.client.id,
+      })
+    : undefined;
+  return Layer.mergeAll(
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
       directFileAttachments,
     }),
-    layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
+    layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId, controlClient),
     layerAuthAccessWsRpc(currentSession.sessionId),
     layerOrchestrationReadWsRpc,
     layerOrchestrationDispatchWsRpc({
+      controlClient,
       currentSession,
       clientAnalyticsProps,
     }),
@@ -3498,6 +3517,7 @@ const layerWsRpc = (
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
+        const appControl = yield* AppControl.AppControl;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const intakeContext = yield* Effect.context<
@@ -3914,7 +3934,7 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) =>
+          [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input, metadata) =>
             Effect.annotateCurrentSpan({
               "orchestration_v2.command_id": input.commandId,
               "orchestration_v2.project_id": input.projectId,
@@ -3972,6 +3992,19 @@ const layerWsRpc = (
                     }).pipe(Effect.provide(intakeContext)),
                   )
                   .pipe(
+                    Effect.tap((result) => {
+                      const run = result.projection.runs.findLast(
+                        (candidate) =>
+                          input.initialMessage?.messageId === undefined ||
+                          candidate.userMessageId === input.initialMessage.messageId,
+                      );
+                      return !result.resumed && controlClient && input.initialMessage && run
+                        ? appControl.sent(controlClient(metadata), {
+                            threadId: result.threadId,
+                            messageId: run.userMessageId,
+                          })
+                        : Effect.void;
+                    }),
                     // A resumed launch is a retry of one already counted.
                     Effect.tap((result) =>
                       result.resumed
@@ -5222,6 +5255,7 @@ const layerWsRpc = (
       }),
     ),
   );
+};
 
 // Default socket-level Defect frames end every pending client request.
 export const WS_RPC_SERVER_OPTIONS = {
@@ -5388,15 +5422,21 @@ export const layer = Layer.unwrap(
           Layer.merge(
             connection.middleware,
             Layer.unwrap(
-              Effect.map(serverBrowser.profileReporter, (reportProfiles) =>
-                layerWsRpc(
-                  connection.session,
-                  connection.clientAnalyticsProps,
-                  serverBrowser,
-                  reportProfiles,
-                  connection.settingsClient,
-                  connection.directFileAttachments,
-                ),
+              Effect.map(
+                Effect.all([
+                  serverBrowser.profileReporter,
+                  Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV4()),
+                ]),
+                ([reportProfiles, socketPrefix]) =>
+                  layerWsRpc(
+                    socketPrefix,
+                    connection.session,
+                    connection.clientAnalyticsProps,
+                    serverBrowser,
+                    reportProfiles,
+                    connection.settingsClient,
+                    connection.directFileAttachments,
+                  ),
               ),
             ).pipe(
               // Handler-context reporters see only request defects, not server-wide defects.

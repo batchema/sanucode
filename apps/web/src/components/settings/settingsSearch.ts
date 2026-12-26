@@ -1350,6 +1350,13 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "client-control",
+    title: msg("Client control"),
+    to: "/settings/tools",
+    scope: "environment",
+    searchTerms: [msg("Allow agents to control this client")],
+  },
+  {
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/tools",

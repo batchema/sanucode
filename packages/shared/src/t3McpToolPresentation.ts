@@ -468,6 +468,14 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Remove", "Removing", "Removed", "a keyboard shortcut"],
     "environment-update",
   ),
+  t3_client_settings_read: tool(
+    ["Read", "Reading", "Read", "client display settings"],
+    "environment-read",
+  ),
+  t3_client_settings_update: tool(
+    ["Update", "Updating", "Updated", "client display settings"],
+    "environment-update",
+  ),
   t3_app_command: tool(["Run", "Running", "Ran", "an app command"], "app-command"),
   t3_app_navigate: tool(["Open", "Opening", "Opened", "a page in the app"], "app-navigate"),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),

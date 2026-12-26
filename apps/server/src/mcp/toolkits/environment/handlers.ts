@@ -5,12 +5,8 @@ import type {
   McpServerProjectOverride,
   McpServerVariable,
 } from "@t3tools/contracts/agentTools";
-import { AppCommand, type AppAction } from "@t3tools/contracts/appControl";
-import {
-  KeybindingRule,
-  STATIC_KEYBINDING_COMMANDS,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts/keybindings";
+import { AppCommand, ClientPreferencePatch, type AppAction } from "@t3tools/contracts/appControl";
+import { KeybindingRule, type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ProjectId, type SecretRef } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -20,13 +16,17 @@ import {
   ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
-import { compileResolvedKeybindingRule } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingRule,
+  matchesKeybindingShortcutModifiers,
+} from "@t3tools/shared/keybindings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as AppControl from "../../../appControl/AppControl.ts";
+import { type ClientCheck, runInWindow, userOrigin } from "../../runInWindow.ts";
+import { sidebarRowLayoutProblem } from "@t3tools/shared/sidebarRowLayout";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as Keybindings from "../../../keybindings.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
@@ -333,8 +333,10 @@ const THEME_KEYS = new Set(
   ),
 );
 
+const decodeClientPatch = Schema.decodeUnknownEffect(ClientPreferencePatch);
 const decodePatch = Schema.decodeUnknownEffect(ClientServerSettingsPatch);
 const encodeSettings = Schema.encodeEffect(ServerSettings);
+const isAppCommand = Schema.is(AppCommand);
 const decodeKeybinding = Schema.decodeUnknownEffect(KeybindingRule);
 const decodeAppCommand = Schema.decodeUnknownEffect(AppCommand);
 
@@ -430,30 +432,7 @@ const access = Effect.gen(function* () {
     descriptor,
     settings: yield* Settings.ServerSettingsService,
     keybindings: yield* Keybindings.Keybindings,
-    appControl: yield* AppControl.AppControl,
   };
-});
-
-/** Runs an action in the user's window, failing with `refusals` when the window declines it. */
-const runInWindow = Effect.fn("EnvironmentTools.runInWindow")(function* (
-  appControl: AppControl.AppControl["Service"],
-  action: AppAction,
-  refusals: Record<"other-environment" | "not-handled", string>,
-) {
-  const failed = (message: string) =>
-    Effect.fail(new OrchestratorMcpFailure({ code: "orchestration_error", message }));
-  const result = yield* appControl.run(action).pipe(
-    Effect.catchTags({
-      AppControlNoWindowError: () =>
-        failed("No Sanu Code window is open on this environment. Mobile apps don't take commands."),
-      AppControlTimeoutError: () =>
-        failed(
-          "The user's window didn't answer. It may still act when it wakes, so check before retrying.",
-        ),
-    }),
-  );
-  if (result !== "ran") return yield* invalid(refusals[result]);
-  return { ran: true };
 });
 
 /** Runs a write under the caller thread's lock, rechecking access once the lock is held. */
@@ -470,7 +449,41 @@ const writeLocked = Effect.fn("EnvironmentTools.writeLocked")(function* <A, R>(
     : executor.withLock(scope.thread.threadId, update);
 });
 
+const clientPreferences = Effect.fn("EnvironmentTools.clientPreferences")(function* (
+  check: ClientCheck,
+  action: Extract<AppAction, { _tag: "preferences.read" | "preferences.update" }>,
+) {
+  if (action._tag === "preferences.update" && Object.keys(action.patch).length === 0)
+    return yield* invalid("Empty preferences patch.");
+  if (action._tag === "preferences.update" && action.patch.sidebarRowLayout) {
+    const problem = sidebarRowLayoutProblem(action.patch.sidebarRowLayout);
+    if (problem) return yield* invalid(problem);
+  }
+  yield* access;
+  const result = yield* runInWindow(check, action, {
+    "not-handled": "Unsupported client.",
+    "other-environment": "Wrong environment.",
+  });
+  if (!("values" in result)) return yield* invalid("Missing client preferences.");
+  return result;
+});
+
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
+  t3_client_settings_read: McpToolAccess.writesEnvironment(({ keys }, check) =>
+    clientPreferences(check, { _tag: "preferences.read", keys }),
+  ),
+  t3_client_settings_update: McpToolAccess.writesEnvironment(({ patch }, check) =>
+    decodeClientPatch(patch, { onExcessProperty: "error" }).pipe(
+      Effect.mapError(() =>
+        invalid(
+          "Unknown or invalid display preference. Check the keys in `t3_client_settings_read`.",
+        ),
+      ),
+      Effect.flatMap((validated) =>
+        clientPreferences(check, { _tag: "preferences.update", patch: validated }),
+      ),
+    ),
+  ),
   t3_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
@@ -562,7 +575,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const snapshot = yield* keybindings.getSnapshot.pipe(Effect.mapError(unavailable));
       return {
         keybindings: keybindingsView(snapshot.keybindings),
-        commands: [...STATIC_KEYBINDING_COMMANDS],
+        commands: [...AppCommand.literals],
         issues: snapshot.issues.map((issue) => issue.message),
       };
     }),
@@ -570,15 +583,42 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   t3_keybinding_upsert: McpToolAccess.writesEnvironment(({ replace, ...input }, check) =>
     Effect.gen(function* () {
       const rule = yield* validRule(input);
+      if (!isAppCommand(rule.command) || (replace && !isAppCommand(replace.command)))
+        return yield* invalid("Only display shortcuts can be changed by an agent.");
       return yield* writeLocked(
-        check,
+        userOrigin(check),
         Effect.gen(function* () {
           const { keybindings } = yield* access;
           const current = yield* keybindings.getSnapshot.pipe(Effect.mapError(unavailable));
+          const shortcut = compileResolvedKeybindingRule(rule)?.shortcut;
+          if (
+            !shortcut ||
+            (!shortcut.modKey && !shortcut.ctrlKey && !shortcut.metaKey && !shortcut.altKey)
+          )
+            return yield* invalid("Reserved shortcut.");
+          const shadows = current.keybindings.some(
+            (binding) =>
+              !isAppCommand(binding.command) &&
+              binding.shortcut.key === shortcut.key &&
+              ["mac", "linux"].some((platform) =>
+                matchesKeybindingShortcutModifiers(
+                  {
+                    ...shortcut,
+                    metaKey: shortcut.metaKey || (shortcut.modKey && platform === "mac"),
+                    ctrlKey: shortcut.ctrlKey || (shortcut.modKey && platform !== "mac"),
+                  },
+                  binding.shortcut,
+                  platform,
+                ),
+              ),
+          );
+          if (shadows) return yield* invalid("That shortcut belongs to a user-only command.");
           const target =
             replace === undefined ? undefined : yield* listedRule(current.keybindings, replace);
           const next = yield* keybindings
-            .upsertKeybindingRule(target ? { ...rule, replace: target } : rule)
+            .upsertKeybindingRule(target ? { ...rule, replace: target } : rule, {
+              preserveExisting: true,
+            })
             .pipe(Effect.mapError(unavailable));
           const commands = new Set([rule.command, target?.command]);
           return {
@@ -591,24 +631,26 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     }),
   ),
   t3_keybinding_remove: McpToolAccess.writesEnvironment((input, check) =>
-    writeLocked(
-      check,
-      Effect.gen(function* () {
-        const { keybindings } = yield* access;
-        const current = yield* keybindings.getSnapshot.pipe(Effect.mapError(unavailable));
-        const target = yield* listedRule(current.keybindings, input);
-        const next = yield* keybindings
-          .removeKeybindingRule(target)
-          .pipe(Effect.mapError(unavailable));
-        return {
-          keybindings: keybindingsView(
-            next.keybindings.filter((binding) => binding.command === target.command),
-          ),
-        };
-      }),
-    ),
+    !isAppCommand(input.command)
+      ? Effect.fail(invalid("Only display shortcuts can be changed by an agent."))
+      : writeLocked(
+          userOrigin(check),
+          Effect.gen(function* () {
+            const { keybindings } = yield* access;
+            const current = yield* keybindings.getSnapshot.pipe(Effect.mapError(unavailable));
+            const target = yield* listedRule(current.keybindings, input);
+            const next = yield* keybindings
+              .removeKeybindingRule(target)
+              .pipe(Effect.mapError(unavailable));
+            return {
+              keybindings: keybindingsView(
+                next.keybindings.filter((binding) => binding.command === target.command),
+              ),
+            };
+          }),
+        ),
   ),
-  t3_app_command: McpToolAccess.writesEnvironment(({ command }) =>
+  t3_app_command: McpToolAccess.writesEnvironment(({ command }, check) =>
     Effect.gen(function* () {
       const appCommand = yield* decodeAppCommand(command).pipe(
         Effect.mapError(() =>
@@ -617,20 +659,22 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           ),
         ),
       );
-      const { appControl } = yield* access;
-      return yield* runInWindow(
-        appControl,
+      yield* access;
+      const result = yield* runInWindow(
+        check,
         { _tag: "command", command: appCommand },
         {
           "other-environment": `\`${command}\` runs only while the user's window shows a thread or draft from this environment.`,
           "not-handled": `Nothing in the user's window handles \`${command}\` right now, such as a thread command outside a thread.`,
         },
       );
+      if (!("ran" in result)) return yield* invalid("Unexpected result.");
+      return result;
     }),
   ),
-  t3_app_navigate: McpToolAccess.writesEnvironment(({ to }) =>
+  t3_app_navigate: McpToolAccess.writesEnvironment(({ to }, check) =>
     Effect.gen(function* () {
-      const { appControl, scope } = yield* access;
+      const { scope } = yield* access;
       if (to.page === "thread") {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const shell = yield* threads.getThreadShell(to.threadId).pipe(Effect.mapError(unavailable));
@@ -642,14 +686,16 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
             `Thread ${to.threadId} was not found.`,
           );
       }
-      return yield* runInWindow(
-        appControl,
+      const result = yield* runInWindow(
+        check,
         { _tag: "navigate", to },
         {
           "other-environment": "The user's window can't show that page.",
           "not-handled": "The user's window can't show that page.",
         },
       );
+      if (!("ran" in result)) return yield* invalid("Unexpected result.");
+      return result;
     }),
   ),
   t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>

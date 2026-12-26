@@ -1,6 +1,12 @@
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { listenForClientControl, manageClientControl } from "@t3tools/client-runtime/rpc";
+import { getMessages, msg } from "gt-react";
+import {
+  getClientSettings,
+  subscribeClientSettings,
+  persistClientSettingsUpdate,
+} from "../hooks/useSettings";
+import { toastManager } from "../components/ui/toast";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { request, subscribeDynamic } from "@t3tools/client-runtime/rpc";
 import {
   type AppAction,
   type AppCommand,
@@ -9,11 +15,8 @@ import {
   VIEW_ONLY_APP_COMMANDS,
 } from "@t3tools/contracts/appControl";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+
 import type { AnyRouter, NavigateOptions } from "@tanstack/react-router";
-import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { readPullRequestListPreferences } from "../components/pullRequest/pullRequestListPreferences";
@@ -25,10 +28,6 @@ import { waitForThreadShell } from "../state/entities";
 import { navigateSettled } from "./navigateSettled";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 
-// The server stops waiting for an answer after this long.
-const RESPONSE_DEADLINE = "5 seconds";
-
-/** Runs the commands agents send this window, from every environment it is connected to. */
 export function startAppControl(router: AnyRouter): () => void {
   // Outside view-only commands, a command runs only on its own environment's thread or draft,
   // so an agent can't act through this window on an environment it has no access to.
@@ -67,7 +66,10 @@ export function startAppControl(router: AnyRouter): () => void {
         return { to: "/pull-requests", search: readPullRequestListPreferences() } as const;
     }
   };
-  const act = async (environmentId: string, action: AppAction): Promise<AppControlResult> => {
+  const act = async (
+    environmentId: string,
+    action: Extract<AppAction, { _tag: "navigate" | "command" }>,
+  ): Promise<AppControlResult> => {
     if (action._tag === "command") return run(environmentId, action.command);
     const { to } = action;
     if (!(await navigateSettled(router, destination(environmentId, to)))) return "not-handled";
@@ -79,44 +81,37 @@ export function startAppControl(router: AnyRouter): () => void {
       return "not-handled";
     return "ran";
   };
-  const focused = Effect.sync(() => ({
-    focused: document.hasFocus() && document.visibilityState === "visible",
-  }));
-  const atom = connectionAtomRuntime.atom(
-    Effect.gen(function* () {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      yield* Stream.concat(
-        Stream.fromEffect(SubscriptionRef.get(registry.entries)),
-        SubscriptionRef.changes(registry.entries),
-      ).pipe(
-        Stream.map((entries) => [...entries.keys()]),
-        Stream.changesWith((previous, current) => previous.join() === current.join()),
-        Stream.switchMap((environmentIds) =>
-          Stream.mergeAll(
-            environmentIds.map((environmentId) =>
-              registry.followStream(
-                environmentId,
-                subscribeDynamic(WS_METHODS.subscribeAppControl, () => focused).pipe(
-                  Stream.mapEffect(({ requestId, action }) =>
-                    // Requests run in order, so one that never settles must not hold the rest.
-                    Effect.promise(() => act(environmentId, action)).pipe(
-                      Effect.timeout(RESPONSE_DEADLINE),
-                      Effect.flatMap((result) =>
-                        request(WS_METHODS.appControlRespond, { requestId, result }),
-                      ),
-                      Effect.ignoreCause,
-                    ),
-                  ),
-                  Stream.ignoreCause,
-                ),
-              ),
-            ),
-            { concurrency: "unbounded" },
-          ),
-        ),
-        Stream.runDrain,
-      );
-    }),
+  const enabled = () => getClientSettings().clientControlEnvironments;
+  return manageClientControl(enabled, subscribeClientSettings, (id) =>
+    appAtomRegistry.mount(
+      connectionAtomRuntime.atom(
+        listenForClientControl(id, {
+          allowed: (environmentId) => enabled().includes(environmentId),
+          read: getClientSettings,
+          save: async (patch, current) => {
+            await persistClientSettingsUpdate((settings) =>
+              current() ? { ...settings, ...patch } : settings,
+            );
+          },
+          changed: (undo) =>
+            void getMessages().then((m) => {
+              const toast = toastManager.add({
+                title: m(msg("Agent changed display settings")),
+                timeout: 30000,
+                actionProps: {
+                  children: m(msg("Undo")),
+                  onClick: () => {
+                    toastManager.close(toast);
+                    void undo().catch(() =>
+                      toastManager.add({ type: "error", title: m(msg("Could not save settings")) }),
+                    );
+                  },
+                },
+              });
+            }),
+          act,
+        }),
+      ),
+    ),
   );
-  return appAtomRegistry.mount(atom);
 }

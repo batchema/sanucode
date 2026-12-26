@@ -125,7 +125,12 @@ import {
 } from "~/state/environments";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
-import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
+import { setClientControl } from "@t3tools/client-runtime/rpc";
+import {
+  useUpdateEnvironmentSettings,
+  getClientSettings,
+  persistClientSettingsUpdate,
+} from "~/hooks/useSettings";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
@@ -665,6 +670,22 @@ function ConnectionsSettingsContent({
     const environmentId = environment.environmentId;
     setRemovingSavedEnvironmentId(environmentId);
     setSavedBackendError(null);
+    if (getClientSettings().clientControlEnvironments.includes(environmentId)) {
+      try {
+        await persistClientSettingsUpdate((settings) => ({
+          ...settings,
+          clientControlEnvironments: setClientControl(
+            settings.clientControlEnvironments,
+            environmentId,
+            false,
+          ),
+        }));
+      } catch {
+        setRemovingSavedEnvironmentId(null);
+        setSavedBackendError(gt`Could not save settings`);
+        return;
+      }
+    }
     const result = await removeEnvironment(environmentId);
     setRemovingSavedEnvironmentId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

@@ -7,6 +7,7 @@ import {
   RunId,
   SecretRef,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { AppControlResult } from "@t3tools/contracts/appControl";
 import type {
@@ -56,68 +57,123 @@ const keybindingsSnapshot = {
   issues: [],
 };
 
-const seedState = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const projectStore = yield* ProjectStore.ProjectStoreV2;
-    yield* projectStore.apply({
-      sequence: 1,
-      eventId: EventId.make("seed:project:preferences"),
-      aggregateKind: "project",
-      aggregateId: projectId,
-      occurredAt: "2026-10-18T00:00:00.000Z",
-      commandId: null,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      type: "project.created",
-      payload: {
-        projectId,
-        title: "Preferences",
-        workspaceRoot: "/workspace/preferences",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: "2026-10-18T00:00:00.000Z",
-        updatedAt: "2026-10-18T00:00:00.000Z",
-      },
-    });
-    const eventSink = yield* EventSink.EventSinkV2;
-    const shell = { ...liveThreadShell(threadId), projectId };
-    const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-      {
-        id: EventId.make("seed:thread:preferences"),
-        type: "thread.created",
-        threadId,
-        occurredAt: DateTime.makeUnsafe(0),
-        payload: idleThreadProjection(shell).thread,
-      },
-      {
-        id: EventId.make("seed:run:preferences"),
-        type: "run.created",
-        threadId,
-        runId,
-        occurredAt: DateTime.makeUnsafe(0),
+const seedState = (agentSteer = false) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      yield* projectStore.apply({
+        sequence: 1,
+        eventId: EventId.make("seed:project:preferences"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: "2026-10-18T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
         payload: {
-          id: runId,
-          threadId,
-          ordinal: 1,
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-          providerThreadId: null,
-          userMessageId: MessageId.make("msg:preferences:1"),
-          rootNodeId: null,
-          activeAttemptId: null,
-          status: "running",
-          requestedAt: DateTime.makeUnsafe(0),
-          startedAt: null,
-          completedAt: null,
-          checkpointId: null,
-          contextHandoffId: null,
+          projectId,
+          title: "Preferences",
+          workspaceRoot: "/workspace/preferences",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-10-18T00:00:00.000Z",
+          updatedAt: "2026-10-18T00:00:00.000Z",
         },
-      },
-    ];
-    yield* eventSink.write({ events });
-  }),
-);
+      });
+      const eventSink = yield* EventSink.EventSinkV2;
+      const shell = { ...liveThreadShell(threadId), projectId };
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("seed:thread:preferences"),
+          type: "thread.created",
+          threadId,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: idleThreadProjection(shell).thread,
+        },
+        {
+          id: EventId.make("seed:run:preferences"),
+          type: "run.created",
+          threadId,
+          runId,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:preferences:1"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: DateTime.makeUnsafe(0),
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("seed:steer:preferences"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: DateTime.makeUnsafe(1),
+          payload: {
+            type: "user_message",
+            id: TurnItemId.make("item:steer"),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: DateTime.makeUnsafe(1),
+            completedAt: DateTime.makeUnsafe(1),
+            updatedAt: DateTime.makeUnsafe(1),
+            messageId: MessageId.make("msg:steer"),
+            text: "Update Working",
+            attachments: [],
+            inputIntent: "steer",
+            createdBy: "user",
+            creationSource: "web",
+          },
+        },
+      ];
+      const steer = events.at(-1);
+      if (
+        agentSteer &&
+        steer?.type === "turn-item.updated" &&
+        steer.payload.type === "user_message"
+      ) {
+        yield* eventSink.write({
+          events: [
+            ...events,
+            {
+              ...steer,
+              id: EventId.make("seed:agent"),
+              payload: {
+                ...steer.payload,
+                id: TurnItemId.make("agent"),
+                ordinal: 2,
+                messageId: MessageId.make("msg:agent"),
+                createdBy: "agent",
+                creationSource: "mcp",
+                senderThreadId: ThreadId.make("other"),
+              },
+            },
+          ],
+        });
+      } else yield* eventSink.write({ events });
+    }),
+  );
 
 const layerEnvironment = (
   overrides: {
@@ -125,6 +181,7 @@ const layerEnvironment = (
     readonly settings?: Partial<ServerSettings>;
     /** Counts keybinding writes and app commands that ran. */
     readonly writes?: Ref.Ref<number>;
+    readonly agentSteer?: boolean;
     readonly appCommand?: Effect.Effect<AppControlResult, AppControl.AppControlNoWindowError>;
     /** Wraps each read of the caller thread's shell. */
     readonly callerShell?: (
@@ -149,7 +206,7 @@ const layerEnvironment = (
     },
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
   });
-  const layerSupport = seedState.pipe(Layer.provideMerge(layerBase));
+  const layerSupport = seedState(overrides.agentSteer).pipe(Layer.provideMerge(layerBase));
   const layerSecrets =
     overrides.consumeSecret === undefined
       ? layerSupport
@@ -206,7 +263,10 @@ const layerEnvironment = (
           Effect.map(AppControl.AppControl, (real) =>
             AppControl.AppControl.of({
               ...real,
-              run: () => appCommand.pipe(Effect.tap(() => write(undefined))),
+              run: (_, origin) => {
+                expect(origin.messageId).toBe("msg:steer");
+                return appCommand.pipe(Effect.tap(() => write(undefined)));
+              },
             }),
           ),
         ).pipe(Layer.provide(AppControl.layer), Layer.provide(layerSignIn)),
@@ -537,6 +597,18 @@ it.effect("refuses settings and shortcuts agents may not or cannot write", () =>
       ],
       [call("t3_app_command", { command: "not.a.command" }), "invalid_request"],
       [call("t3_app_command", { command: "composer.sendAlternate" }), "invalid_request"],
+      [
+        call("t3_keybinding_upsert", { key: "mod+alt+s", command: "composer.sendAlternate" }),
+        "invalid_request",
+      ],
+      [
+        call("t3_keybinding_upsert", { key: "mod+enter", command: "sidebar.toggle" }),
+        "invalid_request",
+      ],
+      [
+        call("t3_keybinding_upsert", { key: "enter", command: "sidebar.toggle" }),
+        "invalid_request",
+      ],
       [call("t3_app_command", { command: "thread.undo" }), "invalid_request"],
     ] as const;
     yield* Effect.gen(function* () {
@@ -681,6 +753,43 @@ it.effect("lists every loaded shortcut in a form that writes back", () =>
       ).toHaveProperty("keybindings");
       expect(yield* Ref.get(writes)).toBe(2);
     }).pipe(Effect.provide(layerEnvironment({ writes })));
+  }),
+);
+
+it.effect("reads and updates only client display preferences from the sending window", () =>
+  Effect.gen(function* () {
+    const values = { sidebarWorkingShelfEnabled: true };
+    const writes = yield* Ref.make(0);
+    yield* Effect.gen(function* () {
+      expect(
+        yield* call("t3_client_settings_read", { keys: ["sidebarWorkingShelfEnabled"] }),
+      ).toEqual({ values });
+      expect(yield* call("t3_client_settings_update", { patch: values })).toEqual({ values });
+      expect(yield* call("t3_client_settings_update", { patch: {} })).toMatchObject({
+        code: "invalid_request",
+      });
+      expect(
+        yield* call("t3_client_settings_update", {
+          patch: { wordWrap: false, clientControlEnvironments: ["bad"] },
+        }),
+      ).toMatchObject({ code: "invalid_request" });
+      expect(yield* Ref.get(writes)).toBe(2);
+    }).pipe(Effect.provide(layerEnvironment({ appCommand: Effect.succeed({ values }), writes })));
+  }),
+);
+
+it.effect("does not let an agent steer inherit the preceding user message’s client", () =>
+  Effect.gen(function* () {
+    const writes = yield* Ref.make(0);
+    yield* Effect.gen(function* () {
+      expect(yield* call("t3_client_settings_update", { patch: { wordWrap: true } })).toMatchObject(
+        { code: "invalid_request" },
+      );
+      expect(
+        yield* call("t3_keybinding_upsert", { key: "mod+alt+j", command: "sidebar.toggle" }),
+      ).toMatchObject({ code: "invalid_request" });
+      expect(yield* Ref.get(writes)).toBe(0);
+    }).pipe(Effect.provide(layerEnvironment({ writes, agentSteer: true })));
   }),
 );
 

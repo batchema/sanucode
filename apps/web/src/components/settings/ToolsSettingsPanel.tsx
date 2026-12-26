@@ -1,3 +1,6 @@
+import { setClientControl } from "@t3tools/client-runtime/rpc";
+import { useClientSettings, persistClientSettingsUpdate } from "../../hooks/useSettings";
+import { Switch } from "../ui/switch";
 import {
   mcpServerTransportSummary,
   suggestMcpServerName,
@@ -156,6 +159,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       if (config.transport.type === "http") setSignInNext(name);
     },
   });
+  const allowClientControl = useClientSettings((s) =>
+    s.clientControlEnvironments.includes(environmentId),
+  );
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const canChange = canManage && canWriteSettings && settings !== null;
@@ -182,6 +188,32 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 
   return (
     <SettingsPageContainer>
+      {!projectScoped && (canWriteSettings || allowClientControl) ? (
+        <SettingsSection id="client-control" title={gt`Client control`}>
+          <SettingsRow
+            title={gt`Allow agents to control this client`}
+            description={gt`Agents on this environment can read and change display preferences and navigate this device during turns you start here.`}
+            control={
+              <Switch
+                aria-label={gt`Allow agents to control this client`}
+                checked={allowClientControl}
+                onCheckedChange={(value) =>
+                  void persistClientSettingsUpdate((s) => ({
+                    ...s,
+                    clientControlEnvironments: setClientControl(
+                      s.clientControlEnvironments,
+                      environmentId,
+                      Boolean(value),
+                    ),
+                  })).catch(() =>
+                    toastManager.add({ type: "error", title: gt`Could not save settings` }),
+                  )
+                }
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map((failure) => {

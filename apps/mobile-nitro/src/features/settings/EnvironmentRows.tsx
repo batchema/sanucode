@@ -40,6 +40,8 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { setClientControl } from "@t3tools/client-runtime/rpc";
+import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import {
   connectionDiagnosis,
@@ -130,6 +132,17 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     );
   }
   if (choice !== removeIndex) return false;
+  const allowed = readPreferences().clientControlEnvironments;
+  if (allowed.includes(environmentId)) {
+    try {
+      await savePreferences({
+        clientControlEnvironments: setClientControl(allowed, environmentId, false),
+      });
+    } catch {
+      await showAlert(mNow(msg("Could not save settings")), "");
+      return false;
+    }
+  }
   const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
   return result._tag === "Success";
 }

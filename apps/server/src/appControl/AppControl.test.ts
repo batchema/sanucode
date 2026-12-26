@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import { AppCommand } from "@t3tools/contracts/appControl";
-import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { AuthSessionId, ThreadId, MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -19,27 +19,37 @@ const browser = { sessionId: AuthSessionId.make("browser"), windowId: "socket-b:
 // Another tab of the same browser: same session and RPC client id, its own socket.
 const browserTab = { ...browser, windowId: "socket-c:0" };
 
-it.effect("runs a command in the window used most recently and returns its answer", () =>
+const origin = { threadId: ThreadId.make("t"), messageId: MessageId.make("msg") };
+const other = { ...origin, messageId: MessageId.make("second") };
+it.effect("routes by original send and accepts replies only on the same socket", () =>
   Effect.gen(function* () {
     const appControl = yield* makeAppControl;
-    const desktopRequests = yield* appControl.connect(desktop, false);
-    const browserRequests = yield* appControl.connect(browser, true);
-    // A tab connecting in the background doesn't take over from the one in use.
-    yield* appControl.connect(browserTab, false).pipe(Effect.asVoid);
-    const toBrowser = yield* appControl.run(commandAction("sidebar.toggle")).pipe(Effect.forkChild);
+    const desktopRequests = yield* appControl.connect(desktop);
+    const browserRequests = yield* appControl.connect(browser);
+    yield* appControl.sent(browser, origin);
+    yield* appControl.connect(browserTab).pipe(Effect.asVoid);
+    const toBrowser = yield* appControl
+      .run(commandAction("sidebar.toggle"), origin)
+      .pipe(Effect.forkChild);
     const browserRequest = Option.getOrThrow(yield* Stream.runHead(browserRequests));
-    yield* appControl.respond(browser.sessionId, {
+    yield* appControl.respond(browserTab, {
+      requestId: browserRequest.requestId,
+      result: "unsupported",
+    });
+    yield* appControl.respond(browser, {
       requestId: browserRequest.requestId,
       result: "ran",
     });
     expect(yield* Fiber.join(toBrowser)).toBe("ran");
-    yield* appControl.reportFocus(desktop, true);
-    const run = yield* appControl.run(commandAction("terminal.toggle")).pipe(Effect.forkChild);
+    yield* appControl.sent(desktop, other);
+    const run = yield* appControl
+      .run(commandAction("terminal.toggle"), other)
+      .pipe(Effect.forkChild);
     const request = Option.getOrThrow(yield* Stream.runHead(desktopRequests));
     expect(request.action).toEqual(commandAction("terminal.toggle"));
     // Another session cannot answer for this window.
-    yield* appControl.respond(browser.sessionId, { requestId: request.requestId, result: "ran" });
-    yield* appControl.respond(desktop.sessionId, {
+    yield* appControl.respond(browser, { requestId: request.requestId, result: "ran" });
+    yield* appControl.respond(desktop, {
       requestId: request.requestId,
       result: "not-handled",
     });
@@ -47,15 +57,42 @@ it.effect("runs a command in the window used most recently and returns its answe
   }).pipe(Effect.scoped),
 );
 
+it.effect("releases pending calls on disconnect and never restores old turns on reconnect", () =>
+  Effect.gen(function* () {
+    const service = yield* makeAppControl;
+    const run = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const stream = yield* service.connect(browser);
+        yield* service.sent(browser, origin);
+        const fiber = yield* service
+          .run(commandAction("sidebar.toggle"), origin)
+          .pipe(Effect.forkChild);
+        yield* Stream.runHead(stream);
+        return fiber;
+      }),
+    );
+    expect(yield* Fiber.join(run).pipe(Effect.flip)).toBeInstanceOf(
+      AppControl.AppControlNoWindowError,
+    );
+    yield* service.connect(browser).pipe(Effect.asVoid);
+    expect(
+      yield* service.run(commandAction("sidebar.toggle"), origin).pipe(Effect.flip),
+    ).toBeInstanceOf(AppControl.AppControlNoWindowError);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("fails when no window is open or the window does not answer", () =>
   Effect.gen(function* () {
     const appControl = yield* makeAppControl;
-    yield* Effect.scoped(appControl.connect(desktop, true).pipe(Effect.asVoid));
+    yield* Effect.scoped(appControl.connect(desktop).pipe(Effect.asVoid));
     expect(
-      yield* appControl.run(commandAction("terminal.toggle")).pipe(Effect.flip),
+      yield* appControl.run(commandAction("terminal.toggle"), other).pipe(Effect.flip),
     ).toBeInstanceOf(AppControl.AppControlNoWindowError);
-    const requests = yield* appControl.connect(desktop, true);
-    const run = yield* appControl.run(commandAction("terminal.toggle")).pipe(Effect.forkChild);
+    const requests = yield* appControl.connect(desktop);
+    yield* appControl.sent(desktop, other);
+    const run = yield* appControl
+      .run(commandAction("terminal.toggle"), other)
+      .pipe(Effect.forkChild);
     yield* Stream.runHead(requests);
     yield* TestClock.adjust("5 seconds");
     expect(yield* Fiber.join(run).pipe(Effect.flip)).toBeInstanceOf(

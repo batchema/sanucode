@@ -43,7 +43,11 @@ Open **Custom CSS** in the theme editor for styling beyond palette colors. Custo
 
 ### Ask an agent
 
-An agent running on the same machine as the server in **Full access** mode can restyle T3 Code for you (for example, "give T3 Code a solarized theme"). It publishes an [environment theme](#environment-themes) and switches connected web and desktop clients to it. Ask the agent to switch back to a built-in theme to undo. It can also arrange thread rows in the sidebar and the mobile thread list (for example, "put the branch on the top line and hide the project name"). Each device applies the layout once; your own later edits in **Settings → Appearance** (mobile: **Settings → Thread rows**) win.
+To let an agent change display preferences, open **Settings → Tools → Client control** and enable it for the environment you trust. Select **All projects** if you don't see the option. Access starts off for each environment on each device. You can turn it off in the same place.
+
+Send a new message from that device, such as “Enable the [Working section](./thread-sidebar.md#working-section-beta)” or “Put the branch on the top line and hide the project name.” Use **Undo** on the notification to restore the previous settings. If the device reconnects, send a new message to reestablish access. Web and desktop also support navigation and opening panels. On mobile, agents can change the thread rows, Working section, project grouping and group tint.
+
+Environment themes are separate. A local agent with **Full access** can publish an [environment theme](#environment-themes) and switch the server's web app and local desktop app to it. Ask the agent to switch back to a built-in theme to undo.
 
 ## Environment themes
 

@@ -463,6 +463,9 @@ const SavedTelemetryTier = Schema.Unknown.pipe(
 );
 
 export const ClientSettingsSchema = Schema.Struct({
+  clientControlEnvironments: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
