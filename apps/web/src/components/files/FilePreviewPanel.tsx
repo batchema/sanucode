@@ -2277,18 +2277,20 @@ function FilePreviewPanelContent({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
   }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
 
-  const toggleExplorer = () => {
-    setExplorerOpen((current) => {
-      const next = !current;
-      if (dialog) return next;
-      try {
-        setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, next, Schema.Boolean);
-      } catch (error) {
-        console.error(error);
-      }
-      return next;
-    });
+  const persistExplorerOpen = (next: boolean) => {
+    setExplorerOpen(next);
+    if (dialog) return;
+    try {
+      setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, next, Schema.Boolean);
+    } catch (error) {
+      console.error(error);
+    }
   };
+  // A file opened from the explorer opens beside it, even after the explorer was hidden.
+  const openFromExplorer = useStableCallback((path: string, tabMode?: FileTabMode) => {
+    if (!explorerOpen && !isHostPath(path)) persistExplorerOpen(true);
+    onOpenFile(path, tabMode);
+  });
 
   const handleOpenInBrowser = () => {
     if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
@@ -2500,7 +2502,7 @@ function FilePreviewPanelContent({
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}
-              onPress={toggleExplorer}
+              onPress={() => persistExplorerOpen(!explorerOpen)}
             >
               <FolderTree className="size-3.5" />
             </FileSurfaceAction>
@@ -2911,14 +2913,14 @@ function FilePreviewPanelContent({
                     : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
                 }
                 selectedPathRevealId={revealRequestId}
-                onOpenFile={onOpenFile}
+                onOpenFile={openFromExplorer}
                 onOpenFilePreview={(path) => {
                   // Commit the preview choice with the synchronous panel navigation.
                   flushSync(() => {
                     const key = previewPositionKey(environmentId, FILE_TAB_SCOPE, cwd, path);
                     selectEditor("t3-viewer", key, null);
                     setRenderMarkdownPreferred(true);
-                    onOpenFile(path);
+                    openFromExplorer(path);
                   });
                 }}
                 answersPanelFind={!previewPath}

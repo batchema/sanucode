@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ArrowLeftRightIcon, ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, MessagesSquareIcon, PanelsLeftRightIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -53,8 +53,8 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { LowEnergyIndicator } from "./LowEnergyIndicator";
-import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -474,24 +474,43 @@ export const ChatHeader = memo(function ChatHeader({
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
       {onSwapPanels ? (
-        <SharedTooltipTrigger
-          render={
-            <Button
-              size="compact"
-              variant="outline"
-              className="shrink-0 [-webkit-app-region:no-drag]"
-              onClick={onSwapPanels}
-            />
-          }
-          label={panelPrimary ? gt`Make chat primary` : gt`Make panel primary`}
-          side="bottom"
+        <ToggleGroup
+          aria-label={gt`Layout mode`}
+          className="shrink-0 [-webkit-app-region:no-drag]"
+          variant="segmented"
+          value={[panelPrimary ? "workspace" : "threads"]}
+          onValueChange={(value) => {
+            const next = value[0];
+            if (next && (next === "workspace") !== panelPrimary) onSwapPanels();
+          }}
         >
-          <ArrowLeftRightIcon />
-          <span className="@max-sm/chat-header:sr-only">
-            <T>Swap</T>
-          </span>
-        </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            render={<Toggle value="threads" />}
+            label={gt`Threads mode: the chat is the wide side`}
+            side="bottom"
+          >
+            <MessagesSquareIcon className="size-3.5" />
+            <span className={modeLabelClass(!panelPrimary)}>
+              <T>Threads</T>
+            </span>
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            render={<Toggle value="workspace" />}
+            label={gt`Workspace mode: the panel is the wide side`}
+            side="bottom"
+          >
+            <PanelsLeftRightIcon className="size-3.5" />
+            <span className={modeLabelClass(panelPrimary)}>
+              <T>Workspace</T>
+            </span>
+          </SharedTooltipTrigger>
+        </ToggleGroup>
       ) : null}
     </div>
   );
 });
+
+// A narrow header keeps the active mode's name and shows the other as its icon.
+function modeLabelClass(active: boolean) {
+  return active ? "@max-sm/chat-header:sr-only" : "@max-lg/chat-header:sr-only";
+}
