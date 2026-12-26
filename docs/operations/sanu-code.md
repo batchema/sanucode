@@ -161,16 +161,16 @@ families. Keep the original data if you need full history.
 
 ## Work beside the chat
 
-Files, diffs, terminals and browser pages open as tabs in a panel beside the chat. Choose **Swap** in
-the title bar, or **Swap chat and panel** in the command palette, to make the panel primary: it takes
-the wide side and the chat becomes the narrow column. Choose **Swap** again to go back. Drag the line
-between them to resize. Each thread remembers its arrangement and width. On a narrow window the panel
-opens over the chat, so there is nothing to swap.
+Files, diffs, terminals and browser pages open as tabs in a panel beside the chat. The title bar
+switches between two modes: in **Threads** mode the chat is the wide side, and in **Workspace** mode
+the panel is the wide side and the chat becomes the narrow column. The command palette has the same
+switch. Drag the line between them to resize. Each thread remembers its mode and width. On a narrow
+window the panel opens over the chat, so there is only one mode.
 
 Open files belong to the project folder or worktree, so every thread working there shows the same
 file tabs. Other tabs stay with their thread.
 
-While the panel is primary, the composer shows the open file and adds a link to it to your messages.
+In **Workspace** mode, the composer shows the open file and adds a link to it to your messages.
 Turn the chip off to leave the link out for that thread. The agent keeps the thread's usual
 permissions.
 

@@ -76,7 +76,8 @@ import {
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
-  ArrowLeftRightIcon,
+  MessagesSquareIcon,
+  PanelsLeftRightIcon,
   FolderInputIcon,
   ServerIcon,
   FolderPlusIcon,
@@ -212,6 +213,7 @@ import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
+  selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
@@ -982,6 +984,10 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
+  const workspaceMode = useRightPanelStore((state) => {
+    const panel = selectThreadRightPanelState(state.byThreadKey, previewPanelThreadRef);
+    return panel.isOpen && panel.panelPrimary === true;
+  });
   const activeThreadPreviewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
@@ -2040,9 +2046,13 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:swap-panels",
-      searchTerms: ["swap", "primary", "secondary", "workspace", "chat", "files", "editor"],
-      title: gt`Swap chat and panel`,
-      icon: <ArrowLeftRightIcon className={ITEM_ICON_CLASS} />,
+      searchTerms: ["swap", "mode", "layout", "workspace", "threads", "chat", "files", "editor"],
+      title: workspaceMode ? gt`Switch to threads mode` : gt`Switch to workspace mode`,
+      icon: workspaceMode ? (
+        <MessagesSquareIcon className={ITEM_ICON_CLASS} />
+      ) : (
+        <PanelsLeftRightIcon className={ITEM_ICON_CLASS} />
+      ),
       run: async () => {
         useRightPanelStore.getState().swapPanels(previewPanelThreadRef);
         dockFloatingPreviewInPanel(previewPanelThreadRef);

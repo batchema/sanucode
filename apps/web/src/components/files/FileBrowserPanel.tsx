@@ -355,6 +355,20 @@ export default function FileBrowserPanel({
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
   const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
+  // The tree keeps its first options, so this reads the latest props through a stable callback.
+  const handleSelectionChange = useStableCallback((selectedPaths: readonly string[]) => {
+    // Update drag selection even for reveals so subsequent drags cannot use stale paths.
+    dragMention.handleSelectionChange(selectedPaths);
+    if (syncingSelectionRef.current) return;
+    if (dragMention.isDragInProgress()) {
+      return;
+    }
+    const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
+    if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
+      treeSelectionPathRef.current = selectedPath;
+      onOpenFile(panelPath(selectedPath), "preview");
+    }
+  });
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -370,19 +384,7 @@ export default function FileBrowserPanel({
     flattenEmptyDirectories: true,
     initialExpansion: "closed",
     icons: T3_PIERRE_ICONS,
-    onSelectionChange: (selectedPaths) => {
-      // Update drag selection even for reveals so subsequent drags cannot use stale paths.
-      dragMention.handleSelectionChange(selectedPaths);
-      if (syncingSelectionRef.current) return;
-      if (dragMention.isDragInProgress()) {
-        return;
-      }
-      const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
-      if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
-        treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath), "preview");
-      }
-    },
+    onSelectionChange: (selectedPaths) => handleSelectionChange(selectedPaths),
     paths: [],
     renderRowDecoration: ({ item, row }) => {
       const path = item.path.replace(/\/$/, "");
