@@ -52,16 +52,20 @@ export function AssistantCitationCommentEditor({
   speechTarget,
   onSubmit,
   onSubmitAndSend,
+  onRequestEdit,
   onCancel,
   onDraftChange,
   onVoiceSetupOpenChange,
   editorRef,
 }: {
-  citation: AssistantCitation;
+  citation:
+    | AssistantCitation
+    | { environmentId: AssistantCitation["environmentId"]; documentKey: string; comment?: never };
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
+  onRequestEdit?: (comment: string) => void;
   onCancel: () => void;
   onDraftChange?: (comment: string) => void;
   onVoiceSetupOpenChange?: (open: boolean) => void;
@@ -92,14 +96,16 @@ export function AssistantCitationCommentEditor({
     projectId,
     ownerKey:
       speechTarget?.ownerKey ??
-      JSON.stringify([
-        "citation",
-        environmentId,
-        citation.threadId,
-        citation.messageId,
-        citation.start,
-        citation.end,
-      ]),
+      ("documentKey" in citation
+        ? citation.documentKey
+        : JSON.stringify([
+            "citation",
+            environmentId,
+            citation.threadId,
+            citation.messageId,
+            citation.start,
+            citation.end,
+          ])),
     label: speechTarget?.label,
     persistentDraft: speechTarget?.persistentDraft,
     text: comment,
@@ -146,20 +152,15 @@ export function AssistantCitationCommentEditor({
   const saveShortcut = "↵";
   const sendShortcut = isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+↵";
   const canSend = onSubmitAndSend !== undefined && !commentTooLong;
-  const submit = () => {
+  const submitWith = (action: (text: string) => void) => {
     speech.submitAfterDictation((text) => {
       if (mountedRef.current && text.length <= ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
-        onSubmit(text);
+        action(text);
       }
     });
   };
-  const submitAndSend = () => {
-    speech.submitAfterDictation((text) => {
-      if (mountedRef.current && text.length <= ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
-        (onSubmitAndSend ?? onSubmit)(text);
-      }
-    });
-  };
+  const submit = () => submitWith(onSubmit);
+  const submitAndSend = () => submitWith(onSubmitAndSend ?? onSubmit);
 
   return (
     <div
@@ -178,6 +179,7 @@ export function AssistantCitationCommentEditor({
       <TextFieldDictationCover speech={speech} inset="flush">
         <textarea
           ref={textareaRef}
+          autoFocus={"documentKey" in citation}
           readOnly={speech.freezesEditor}
           aria-label={gt`Comment on selected text`}
           aria-description={gt`Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.`}
@@ -249,7 +251,7 @@ export function AssistantCitationCommentEditor({
             </Button>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
             <Button
               variant="ghost-muted"
               size="xs"
@@ -260,6 +262,21 @@ export function AssistantCitationCommentEditor({
             >
               <T>Cancel</T>
             </Button>
+            {onRequestEdit ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={submitDisabled || (!speech.blocksSubmission && !comment.trim())}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() =>
+                  submitWith((text) => {
+                    if (text.trim()) onRequestEdit(text);
+                  })
+                }
+              >
+                {gt`Request an edit`}
+              </Button>
+            ) : null}
             <SharedTooltipTrigger
               disabled={commentTooLong}
               label={gt`Save to composer (${{ shortcut: saveShortcut }})`}

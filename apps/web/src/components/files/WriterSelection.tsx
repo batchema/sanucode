@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
-import { MessageCircleIcon, QuoteIcon } from "lucide-react";
+import { QuoteIcon } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -14,16 +14,16 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { DocumentHandle } from "virtual:document-editor";
+import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
-import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import { AssistantCitationCommentEditor } from "../chat/AssistantCitationCommentEditor";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
-import { Textarea } from "../ui/textarea";
 import {
   resolveVisibleSelectionPlacement,
   type FileSelectionPlacement,
@@ -47,17 +47,21 @@ function FloatingSurface({
   useLayoutEffect(() => {
     const surface = ref.current;
     if (!surface) return;
-    const viewport = { width: view.innerWidth, height: view.innerHeight };
-    surface.style.left = "0px";
-    surface.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: placement.bounds, viewport })}px`;
-    const position = resolveSelectionToolbarPosition({
-      ...placement,
-      size: { width: surface.offsetWidth, height: surface.offsetHeight },
-      viewport,
-    });
-    surface.style.left = `${position.x}px`;
-    surface.style.top = `${position.y}px`;
-  });
+    const measure = () => {
+      const viewport = { width: view.innerWidth, height: view.innerHeight };
+      surface.style.left = "0px";
+      surface.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: placement.bounds, viewport })}px`;
+      const position = resolveSelectionToolbarPosition({
+        ...placement,
+        size: { width: surface.offsetWidth, height: surface.offsetHeight },
+        viewport,
+      });
+      surface.style.left = `${position.x}px`;
+      surface.style.top = `${position.y}px`;
+    };
+    measure();
+    return observeResize(surface, measure);
+  }, [placement, ref, view]);
   return createPortal(
     <div
       ref={ref}
@@ -69,93 +73,8 @@ function FloatingSurface({
   );
 }
 
-function CommentForm({
-  passage,
-  environmentId,
-  speechKey,
-  onSubmit,
-  onCancel,
-}: {
-  passage: WriterPassage;
-  environmentId: EnvironmentId;
-  speechKey: string;
-  onSubmit: (comment: string, suggest: boolean) => void;
-  onCancel: () => void;
-}) {
-  const gt = useGT();
-  const [comment, setComment] = useState("");
-  const field = useRef<HTMLTextAreaElement>(null);
-  const speech = useTextFieldSpeech({
-    environmentId,
-    ownerKey: speechKey,
-    text: comment,
-    disabled: false,
-    textareaRef: field,
-    onTextChange: setComment,
-  });
-  const ready = comment.trim() !== "" && !speech.blocksSubmission;
-  const submit = (suggest: boolean) => {
-    if (ready) onSubmit(comment.trim(), suggest);
-  };
-  return (
-    <form
-      aria-label={gt`Comment on selection`}
-      className="flex w-96 max-w-full flex-col gap-2 p-1.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit(false);
-      }}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
-    >
-      <p className="line-clamp-2 border-l-2 border-border pl-2 text-xs text-muted-foreground wrap-anywhere">
-        {passage.text || passage.markdown}
-      </p>
-      <Textarea
-        ref={field}
-        size="sm"
-        rows={2}
-        autoFocus
-        aria-label={gt`Comment on selection`}
-        placeholder={gt`Ask a question or say what to change`}
-        value={comment}
-        onChange={(event) => setComment(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            submit(false);
-          }
-        }}
-      />
-      <div className="flex flex-wrap items-center justify-end gap-1">
-        <TextFieldSpeechControls speech={speech} />
-        <Button type="button" size="xs" variant="ghost" onClick={onCancel}>
-          {gt`Cancel`}
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={!ready}
-          onClick={() => submit(true)}
-        >
-          {gt`Request an edit`}
-        </Button>
-        <Button type="submit" size="xs" disabled={!ready}>
-          {gt`Add to chat`}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
 export interface WriterSelectionHandle {
-  comment(): void;
+  quote(): void;
 }
 
 /** Quote and comment actions beside the selected prose. */
@@ -167,7 +86,6 @@ export function WriterSelection({
   environmentId,
   documentKey,
   onQuote,
-  onComment,
 }: {
   ref: Ref<WriterSelectionHandle>;
   editor: RefObject<DocumentHandle | null>;
@@ -175,8 +93,7 @@ export function WriterSelection({
   disabled: boolean;
   environmentId: EnvironmentId;
   documentKey: string;
-  onQuote: () => void;
-  onComment: (passage: WriterPassage, comment: string, suggest: boolean) => void;
+  onQuote: (passage: WriterPassage, comment: string, action: "save" | "send" | "edit") => void;
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
@@ -227,7 +144,8 @@ export function WriterSelection({
     actionsRef.current?.cancel();
     setToolbar(null);
   };
-  const comment = () => {
+  const quote = () => {
+    if (draft || disabled) return;
     const root = container.current;
     const markdown = editor.current?.selection();
     if (!root || !markdown) return;
@@ -241,7 +159,7 @@ export function WriterSelection({
     setDraft({ passage: { markdown, text: selectedUniqueText(root) }, placement });
     dismiss();
   };
-  useImperativeHandle(ref, () => ({ comment }));
+  useImperativeHandle(ref, () => ({ quote }));
   const close = () => {
     setDraft(null);
     // Inserting nothing only returns focus and the selection to the editor.
@@ -249,18 +167,28 @@ export function WriterSelection({
   };
 
   if (draft) {
+    const submit = (comment: string, action: "save" | "send" | "edit") => {
+      onQuote(draft.passage, comment.trim(), action);
+      close();
+      return true;
+    };
     return (
       <FloatingSurface placement={draft.placement}>
-        <CommentForm
-          passage={draft.passage}
-          environmentId={environmentId}
-          speechKey={`${documentKey}-comment`}
-          onCancel={close}
-          onSubmit={(text, suggest) => {
-            onComment(draft.passage, text, suggest);
-            close();
-          }}
-        />
+        <div className="w-96 max-w-full p-1.5">
+          <p
+            dir="auto"
+            className="mb-1 line-clamp-2 border-s-2 border-border ps-2 text-xs text-muted-foreground wrap-anywhere"
+          >
+            {draft.passage.text || draft.passage.markdown}
+          </p>
+          <AssistantCitationCommentEditor
+            citation={{ environmentId, documentKey: `${documentKey}-comment` }}
+            onCancel={close}
+            onSubmit={(text) => submit(text, "save")}
+            onSubmitAndSend={(text) => submit(text, "send")}
+            onRequestEdit={(text) => submit(text, "edit")}
+          />
+        </div>
       </FloatingSurface>
     );
   }
@@ -281,23 +209,10 @@ export function WriterSelection({
           size="sm"
           variant="ghost"
           aria-label={gt`Quote selection in composer`}
-          onClick={() => {
-            dismiss();
-            onQuote();
-          }}
+          onClick={quote}
         >
           <QuoteIcon aria-hidden="true" />
           {gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          aria-label={gt`Comment on selection`}
-          onClick={comment}
-        >
-          <MessageCircleIcon aria-hidden="true" />
-          {gt({ context: "verb, adds a comment on selected code" })`Comment`}
         </Button>
       </div>
     </FloatingSurface>

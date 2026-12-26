@@ -273,9 +273,15 @@ current file. Line links, explicit previews and unsupported documents open in T3
 Formatting can normalize edited Markdown. Saving uses the file’s existing environment and
 permissions.
 
-Select prose in Writer and choose **Quote** or **Comment** to add it to your thread’s unsent
-message. To ask for an edit, keep the generated code fence instructions in the message.
-A matching reply opens a change for review in Writer. If the original passage moved or changed,
+Select prose in Writer and choose **Quote**. Add an optional comment or dictate one. **Save**
+(Enter) adds the passage and comment to your draft and keeps you in Writer so you can quote
+more passages. Shift+Enter adds a line. **Send** (⌘+Enter or Ctrl+Enter) submits the entire
+chat draft, including earlier quotes and attachments. When Writer fills the window, choose
+**Show chat** on the confirmation to see the conversation.
+
+To propose a revision, type a comment and choose **Request an edit**. Review the prompt and
+send it with the generated code fence instructions. A matching reply opens a change for review
+in Writer. If the original passage moved or changed,
 check the selection before accepting. Reloading the app clears pending review requests.
 
 **Document chat** sends the current document, selection, optional additional context,

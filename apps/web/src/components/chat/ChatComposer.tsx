@@ -474,6 +474,7 @@ export interface ChatComposerHandle {
     clipboardData: DataTransfer,
     options: { bypassAutoAttachment: boolean; trusted: boolean },
   ) => boolean;
+  submitSavedPrompt: (targetKey: string, expectedPrompt: string) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
     sourceAnchor?: AssistantCitationSourceAnchor,
@@ -4690,6 +4691,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
       },
+      // A question, a different draft or an in-flight dictation must never be sent by a file action.
+      submitSavedPrompt: (targetKey, expectedPrompt) =>
+        targetKey === composerTargetKey(composerDraftTarget) &&
+        promptRef.current === expectedPrompt &&
+        !pendingUserInputs.length &&
+        !isEditingQueuedMessage &&
+        !voiceInputActive &&
+        submitCitationAndSendStable(),
       citeAssistantText: (citation, sourceAnchor) =>
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
@@ -4932,6 +4941,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftReplyTo,
       insertComposerTextStable,
       insertComposerTextAtEndStable,
+      submitCitationAndSendStable,
       promptRef,
       composerImagesRef,
       composerFilesRef,

@@ -11,13 +11,13 @@ import {
   Redo2Icon,
   Undo2Icon,
   MessageCircleIcon,
-  MessageSquarePlusIcon,
 } from "lucide-react";
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { mountEditor, type DocumentHandle } from "virtual:document-editor";
-import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
+import { flushSync } from "react-dom";
+import { composerTargetKey, useComposerDraftStore, type DraftId } from "~/composerDraftStore";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -192,17 +192,25 @@ export default function DocumentEditor(props: Props) {
   const requests = useWriterRequests(ownerKey);
   const threadRef =
     props.threadRef ?? (typeof composerDraftTarget === "string" ? null : composerDraftTarget);
-  const addToPrompt = (text: string) => {
+  const addToPrompt = (text: string, send: boolean) => {
     const store = useComposerDraftStore.getState();
     const prompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    store.setPrompt(composerDraftTarget, [prompt, text].filter(Boolean).join("\n\n"));
+    const next = [prompt, text].filter(Boolean).join("\n\n");
+    const save = () => store.setPrompt(composerDraftTarget, next);
+    // The composer submits its committed prompt, including any quotes already saved.
+    if (send) flushSync(save);
+    else save();
+    const sent =
+      send &&
+      composerHandle?.current?.submitSavedPrompt(composerTargetKey(composerDraftTarget), next);
     const chatHidden =
       threadRef !== null &&
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
         .maximized === true;
     toastManager.add({
-      type: "success",
-      title: gt`Added to chat draft`,
+      type: send && !sent ? "warning" : "success",
+      title: sent ? gt`Message sent` : gt`Added to chat draft`,
+      ...(send && !sent ? { description: gt`Not sent` } : {}),
       ...(chatHidden
         ? {
             actionProps: {
@@ -215,10 +223,6 @@ export default function DocumentEditor(props: Props) {
           }
         : {}),
     });
-  };
-  const quote = () => {
-    const selection = handle.current?.selection();
-    if (selection) addToPrompt(quotePassage(relativePath, selection));
   };
   const actions = [
     ["undo", gt`Undo`, Undo2Icon],
@@ -249,17 +253,12 @@ export default function DocumentEditor(props: Props) {
         </FileSurfaceAction>
         <div className="flex flex-1 items-center justify-end">
           {selected ? (
-            <>
-              <FileSurfaceAction label={gt`Quote selection in composer`} onPress={quote}>
-                <QuoteIcon className="size-3.5" />
-              </FileSurfaceAction>
-              <FileSurfaceAction
-                label={gt`Comment on selection`}
-                onPress={() => selectionActions.current?.comment()}
-              >
-                <MessageSquarePlusIcon className="size-3.5" />
-              </FileSurfaceAction>
-            </>
+            <FileSurfaceAction
+              label={gt`Quote selection in composer`}
+              onPress={() => selectionActions.current?.quote()}
+            >
+              <QuoteIcon className="size-3.5" />
+            </FileSurfaceAction>
           ) : null}
           <Select
             value={width}
@@ -298,23 +297,23 @@ export default function DocumentEditor(props: Props) {
         )}
       />
       <WriterSelection
-        key={`selection-${version}`}
+        key={`selection-${version}-${composerTargetKey(composerDraftTarget)}`}
         ref={selectionActions}
         editor={handle}
         container={container}
         disabled={rewriting !== null}
         environmentId={environmentId}
         documentKey={ownerKey}
-        onQuote={quote}
-        onComment={(passage, comment, suggest) => {
-          const parts = [quotePassage(relativePath, passage.markdown), comment];
-          if (suggest) {
+        onQuote={(passage, comment, action) => {
+          const parts = [quotePassage(relativePath, passage.markdown)];
+          if (comment) parts.push(comment);
+          if (action === "edit") {
             const { opening, closing } = replacementFence(addWriterRequest(ownerKey, passage));
             parts.push(
               `Reply with replacement Markdown for only the quoted passage, in a code block that opens with ${opening} and closes with ${closing}. I will review it in Sanu Writer, so do not edit the file.`,
             );
           }
-          addToPrompt(parts.join("\n\n"));
+          addToPrompt(parts.join("\n\n"), action === "send");
         }}
       />
       {requests.length > 0 ? (
