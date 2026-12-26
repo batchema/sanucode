@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
 import {
+  use,
   useEffect,
   useEffectEvent,
   useImperativeHandle,
@@ -23,6 +24,7 @@ import {
 } from "~/lib/selectionActions";
 import { AssistantCitationCommentEditor } from "../chat/AssistantCitationCommentEditor";
 import { Button } from "../ui/button";
+import { HiddenThreadContext } from "../chat/backgroundThread";
 import { usePortalContainer } from "../ui/portal-container";
 import {
   resolveVisibleSelectionPlacement,
@@ -41,6 +43,7 @@ function FloatingSurface({
 }) {
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
+  const hidden = use(HiddenThreadContext);
   const localRef = useRef<HTMLDivElement>(null);
   const ref = surfaceRef ?? localRef;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the surface's DOM node and places it beside the selection before paint
@@ -65,6 +68,7 @@ function FloatingSurface({
   return createPortal(
     <div
       ref={ref}
+      hidden={hidden}
       className="fixed z-50 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
     >
       {children}
@@ -93,7 +97,7 @@ export function WriterSelection({
   disabled: boolean;
   environmentId: EnvironmentId;
   documentKey: string;
-  onQuote: (passage: WriterPassage, comment: string, action: "save" | "send" | "edit") => void;
+  onQuote: (passage: WriterPassage, comment: string, action: "save" | "send" | "edit") => boolean;
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
@@ -168,7 +172,7 @@ export function WriterSelection({
 
   if (draft) {
     const submit = (comment: string, action: "save" | "send" | "edit") => {
-      onQuote(draft.passage, comment.trim(), action);
+      if (!onQuote(draft.passage, comment.trim(), action)) return false;
       close();
       return true;
     };

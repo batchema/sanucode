@@ -24,12 +24,10 @@ const useRequests = create<Readonly<Record<string, readonly WriterRequest[]>>>((
 export const useWriterRequests = (documentKey: string) =>
   useRequests((state) => state[documentKey] ?? NONE);
 
-export function addWriterRequest(documentKey: string, passage: WriterPassage): WriterRequest {
-  const request = { ...passage, id: Math.random().toString(36).slice(2, 10) };
+export function addWriterRequest(documentKey: string, request: WriterRequest) {
   useRequests.setState((state) => ({
     [documentKey]: [...(state[documentKey] ?? NONE), request],
   }));
-  return request;
 }
 
 export function removeWriterRequest(documentKey: string, id: string) {

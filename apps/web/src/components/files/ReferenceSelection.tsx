@@ -1,6 +1,7 @@
 import { useGT, useMessages } from "gt-react";
 import { BookmarkPlusIcon, CheckIcon, CopyIcon, PencilLineIcon, QuoteIcon } from "lucide-react";
 import {
+  use,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -30,6 +31,7 @@ import {
 
 import { showAnchoredCopyErrorToast } from "../ui/anchoredCopyToast";
 import { Button } from "../ui/button";
+import { HiddenThreadContext } from "../chat/backgroundThread";
 import { usePortalContainer } from "../ui/portal-container";
 import {
   resolveVisibleSelectionPlacement,
@@ -286,6 +288,7 @@ export function ReferenceSelection({
 }) {
   const view = useOwnerWindow();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const hidden = use(HiddenThreadContext);
   const [active, setActive] = useState<{ path: string; placement: FileSelectionPlacement } | null>(
     null,
   );
@@ -340,7 +343,7 @@ export function ReferenceSelection({
   return (
     <div ref={setRoot} className="flex min-h-0 min-w-0 flex-1 flex-col">
       {children}
-      {active?.path === path ? (
+      {!hidden && active?.path === path ? (
         <ReferenceSelectionToolbar
           toolbarRef={toolbarRef}
           placement={active.placement}

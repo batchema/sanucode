@@ -16,8 +16,7 @@ import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { mountEditor, type DocumentHandle } from "virtual:document-editor";
-import { flushSync } from "react-dom";
-import { composerTargetKey, useComposerDraftStore, type DraftId } from "~/composerDraftStore";
+import { composerTargetKey, type DraftId } from "~/composerDraftStore";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -32,7 +31,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { toastManager } from "~/components/ui/toast";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
 import {
   changeFileSaveSession,
@@ -189,20 +188,22 @@ export default function DocumentEditor(props: Props) {
     readDraft: () => ({ text: "", selection: { start: 0, end: 0 } }),
     commitDraft: (text) => handle.current?.insert(text),
   });
-  const requests = useWriterRequests(ownerKey);
   const threadRef =
     props.threadRef ?? (typeof composerDraftTarget === "string" ? null : composerDraftTarget);
+  const targetKey = composerTargetKey(composerDraftTarget);
+  const reviewKey = JSON.stringify([ownerKey, threadRef?.threadId ?? targetKey]);
+  const requests = useWriterRequests(reviewKey);
   const addToPrompt = (text: string, send: boolean) => {
-    const store = useComposerDraftStore.getState();
-    const prompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    const next = [prompt, text].filter(Boolean).join("\n\n");
-    const save = () => store.setPrompt(composerDraftTarget, next);
-    // The composer submits its committed prompt, including any quotes already saved.
-    if (send) flushSync(save);
-    else save();
-    const sent =
-      send &&
-      composerHandle?.current?.submitSavedPrompt(composerTargetKey(composerDraftTarget), next);
+    const result = composerHandle?.current?.appendFileQuote(targetKey, text, send);
+    if (!result) {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to add to chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
+      });
+      return false;
+    }
+    const sent = result === "submitted";
     const chatHidden =
       threadRef !== null &&
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
@@ -223,6 +224,7 @@ export default function DocumentEditor(props: Props) {
           }
         : {}),
     });
+    return true;
   };
   const actions = [
     ["undo", gt`Undo`, Undo2Icon],
@@ -297,7 +299,7 @@ export default function DocumentEditor(props: Props) {
         )}
       />
       <WriterSelection
-        key={`selection-${version}-${composerTargetKey(composerDraftTarget)}`}
+        key={`selection-${version}-${targetKey}`}
         ref={selectionActions}
         editor={handle}
         container={container}
@@ -307,21 +309,24 @@ export default function DocumentEditor(props: Props) {
         onQuote={(passage, comment, action) => {
           const parts = [quotePassage(relativePath, passage.markdown)];
           if (comment) parts.push(comment);
-          if (action === "edit") {
-            const { opening, closing } = replacementFence(addWriterRequest(ownerKey, passage));
+          const request = action === "edit" ? { ...passage, id: randomUUID().slice(0, 8) } : null;
+          if (request) {
+            const { opening, closing } = replacementFence(request);
             parts.push(
               `Reply with replacement Markdown for only the quoted passage, in a code block that opens with ${opening} and closes with ${closing}. I will review it in Sanu Writer, so do not edit the file.`,
             );
           }
-          addToPrompt(parts.join("\n\n"), action === "send");
+          if (!addToPrompt(parts.join("\n\n"), action === "send")) return false;
+          if (request) addWriterRequest(reviewKey, request);
+          return true;
         }}
       />
       {requests.length > 0 ? (
         <WriterReview
-          key={`review-${version}`}
+          key={`review-${version}-${reviewKey}`}
           requests={requests}
           threadRef={threadRef}
-          documentKey={ownerKey}
+          documentKey={reviewKey}
           editor={handle}
           container={container}
           blocked={rewriting === "chat"}

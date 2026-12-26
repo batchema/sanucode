@@ -474,7 +474,11 @@ export interface ChatComposerHandle {
     clipboardData: DataTransfer,
     options: { bypassAutoAttachment: boolean; trusted: boolean },
   ) => boolean;
-  submitSavedPrompt: (targetKey: string, expectedPrompt: string) => boolean;
+  appendFileQuote: (
+    targetKey: string,
+    text: string,
+    send: boolean,
+  ) => "saved" | "submitted" | false;
   citeAssistantText: (
     citation: AssistantCitation,
     sourceAnchor?: AssistantCitationSourceAnchor,
@@ -4691,14 +4695,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
       },
-      // A question, a different draft or an in-flight dictation must never be sent by a file action.
-      submitSavedPrompt: (targetKey, expectedPrompt) =>
-        targetKey === composerTargetKey(composerDraftTarget) &&
-        promptRef.current === expectedPrompt &&
-        !pendingUserInputs.length &&
-        !isEditingQueuedMessage &&
-        !voiceInputActive &&
-        submitCitationAndSendStable(),
+      appendFileQuote: (targetKey, text, send) => {
+        if (
+          targetKey !== composerTargetKey(composerDraftTarget) ||
+          pendingUserInputs.length > 0 ||
+          isEditingQueuedMessage ||
+          voiceInputActive ||
+          readComposerDraftPrompt(composerDraftTarget) !== promptRef.current
+        )
+          return false;
+        // Use the same synchronous edit as typing so submission reads the new prompt even before React commits.
+        const appended = insertComposerTextStable(promptRef.current ? "\n\n" + text : text, "end", {
+          focus: false,
+        });
+        if (!appended) return false;
+        return send && submitCitationAndSendStable() ? "submitted" : "saved";
+      },
       citeAssistantText: (citation, sourceAnchor) =>
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
