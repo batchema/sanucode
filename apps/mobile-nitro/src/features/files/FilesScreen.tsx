@@ -2,7 +2,12 @@ import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/proj
 import { msg } from "gt-i18n";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type {
+  ProjectEntry,
+  ProjectEntryChange,
+  ProjectListEntriesResult,
+} from "@t3tools/contracts/project";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -26,7 +31,9 @@ import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -41,7 +48,15 @@ import {
   removedDirectoryBranches,
   type FileTreeNode,
 } from "./fileTree.logic.ts";
+import {
+  createProjectEntry,
+  deleteProjectEntry,
+  renameProjectEntry,
+  type ProjectEntryTarget,
+} from "./projectEntryActions.ts";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
+
+type EntryAction = "new-file" | "new-folder" | "rename" | "delete";
 
 const SEARCH_LIMIT = 200;
 
@@ -52,6 +67,7 @@ type Rows = {
     readonly expanded: boolean;
     readonly loading: boolean;
     readonly selected: boolean;
+    readonly canChangeEntries: boolean;
   };
   note: { readonly text: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
@@ -60,70 +76,111 @@ type Rows = {
 interface FileTreeHandlers {
   readonly onToggleDirectory: (path: string, expand: boolean) => void;
   readonly onOpenFile: (path: string) => void;
+  readonly onEntryAction: (action: EntryAction, path: string, kind: FileTreeNode["kind"]) => void;
 }
 
 const FileTreeHandlersContext = createContext<FileTreeHandlers>({
   onToggleDirectory: () => {},
   onOpenFile: () => {},
+  onEntryAction: () => {},
 });
 
 function EntryRow(props: Rows["entry"]) {
   const theme = useTheme();
+  const m = useMessages();
   const handlers = useContext(FileTreeHandlersContext);
   const { node, depth, expanded, loading, selected } = props;
   const directory = node.kind === "directory";
+  const entryActions = (): ReadonlyArray<MenuEntry & { readonly id: EntryAction }> => [
+    ...(directory
+      ? [
+          {
+            id: "new-file" as const,
+            title: m(msg("New file…")),
+            systemImage: "plus",
+          },
+          {
+            id: "new-folder" as const,
+            title: m(msg("New folder…")),
+            systemImage: "folder.badge.plus",
+          },
+        ]
+      : []),
+    {
+      id: "rename",
+      title: m(msg({ context: "menu item, renames a file or folder" })`Rename…`),
+      systemImage: "pencil",
+    },
+    { id: "delete", title: m(msg("Delete…")), systemImage: "trash", destructive: true },
+  ];
+  const row = (
+    <Pressable
+      onPress={() => {
+        if (directory) {
+          handlers.onToggleDirectory(node.path, !expanded);
+        } else {
+          handlers.onOpenFile(node.path);
+        }
+      }}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: Platform.OS === "android" ? 48 : 46,
+        paddingLeft: 8 + depth * 18,
+        paddingRight: 8,
+      }}
+      style={{
+        background: selected ? theme.splitSelection : theme.screenClear,
+        cornerRadius: 12,
+        cornerCurve: "continuous",
+      }}
+    >
+      {directory ? (
+        <Icon
+          name={expanded ? "chevron.down" : "chevron.right"}
+          size={12}
+          color={theme.iconMuted}
+        />
+      ) : (
+        <View layout={{ width: 12 }} />
+      )}
+      <Icon
+        name={directory ? "folder" : fileIconName(node.path)}
+        size={17}
+        color={theme.iconSubtle}
+      />
+      <Text
+        fontSize={14}
+        fontWeight={selected ? "bold" : "medium"}
+        color={selected ? theme.foreground : node.ignored ? theme.tertiary : theme.secondary}
+        numberOfLines={1}
+        iosRenderer="core-text"
+        layout={{ flex: 1 }}
+      >
+        {node.name}
+      </Text>
+      {directory && expanded && loading ? (
+        <ActivityIndicator layout={{ width: 16, height: 16 }} />
+      ) : null}
+    </Pressable>
+  );
   return (
     <View layout={{ paddingHorizontal: 8 }}>
-      <Pressable
-        onPress={() => {
-          if (directory) {
-            handlers.onToggleDirectory(node.path, !expanded);
-          } else {
-            handlers.onOpenFile(node.path);
-          }
-        }}
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          minHeight: Platform.OS === "android" ? 48 : 46,
-          paddingLeft: 8 + depth * 18,
-          paddingRight: 8,
-        }}
-        style={{
-          background: selected ? theme.splitSelection : theme.screenClear,
-          cornerRadius: 12,
-          cornerCurve: "continuous",
-        }}
-      >
-        {directory ? (
-          <Icon
-            name={expanded ? "chevron.down" : "chevron.right"}
-            size={12}
-            color={theme.iconMuted}
-          />
-        ) : (
-          <View layout={{ width: 12 }} />
-        )}
-        <Icon
-          name={directory ? "folder" : fileIconName(node.path)}
-          size={17}
-          color={theme.iconSubtle}
-        />
-        <Text
-          fontSize={14}
-          fontWeight={selected ? "bold" : "medium"}
-          color={selected ? theme.foreground : node.ignored ? theme.tertiary : theme.secondary}
-          numberOfLines={1}
-          iosRenderer="core-text"
-          layout={{ flex: 1 }}
+      {props.canChangeEntries ? (
+        <ContextMenu
+          title={node.name}
+          items={entryActions}
+          onSelect={(id) => {
+            const action = entryActions().find((entry) => entry.id === id);
+            if (action) handlers.onEntryAction(action.id, node.path, node.kind);
+          }}
         >
-          {node.name}
-        </Text>
-        {directory && expanded && loading ? (
-          <ActivityIndicator layout={{ width: 16, height: 16 }} />
-        ) : null}
-      </Pressable>
+          {row}
+        </ContextMenu>
+      ) : (
+        row
+      )}
     </View>
   );
 }
@@ -181,6 +238,7 @@ export function ThreadFilesInspectorPane(props: {
   readonly initialDirectory?: string;
   readonly selectedPath?: string | null;
   readonly onSelectFile: (path: string) => void;
+  readonly onEntryChange?: (change: ProjectEntryChange) => void;
 }) {
   const inspectorPane = useInspectorPane();
   return (
@@ -189,6 +247,7 @@ export function ThreadFilesInspectorPane(props: {
       threadId={props.threadId}
       initialDirectory={props.initialDirectory ?? ""}
       selectedPath={props.selectedPath ? projectEntryPath(props.selectedPath) : null}
+      {...(props.onEntryChange === undefined ? {} : { onEntryChange: props.onEntryChange })}
       onOpenFile={(path) => {
         if (inspectorPane?.presentedInSheet) {
           inspectorPane.closeAndRun(() => props.onSelectFile(path));
@@ -218,6 +277,8 @@ function ThreadFilesBrowser(props: {
   readonly initialDirectory: string;
   readonly selectedPath?: string | null;
   readonly onOpenFile: (path: string) => void;
+  /** Runs after this tree creates, renames or deletes an entry. */
+  readonly onEntryChange?: (change: ProjectEntryChange) => void;
 }) {
   const theme = useTheme();
   const inspectorPane = useInspectorPane();
@@ -233,6 +294,12 @@ function ThreadFilesBrowser(props: {
   const [query, setQuery] = useState("");
   const search = query.trim().slice(0, 256);
   const readable = access.canReadFiles ? cwd : null;
+  const canWrite = useEnvironmentScope(props.environmentId, AuthFilesystemWriteScope);
+  const entryTarget: ProjectEntryTarget | null =
+    canWrite && readable !== null
+      ? { environmentId: props.environmentId, cwd: readable, projectName }
+      : null;
+  const canChangeEntries = entryTarget !== null;
   const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
 
   const rootAtom =
@@ -411,10 +478,33 @@ function ThreadFilesBrowser(props: {
             left.data.depth === right.data.depth &&
             left.data.expanded === right.data.expanded &&
             left.data.loading === right.data.loading &&
-            left.data.selected === right.data.selected,
+            left.data.selected === right.data.selected &&
+            left.data.canChangeEntries === right.data.canChangeEntries,
         },
       }),
   );
+
+  const refresh = () => {
+    if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
+    if (searchAtom !== null) appAtomRegistry.refresh(searchAtom);
+    for (const dir of expandedPaths) loadDirectory(dir, true);
+  };
+
+  /** Reads the tree again after a change, and opens the folders a new entry went into. */
+  const followEntryChange = async (pending: Promise<ProjectEntryChange | null>) => {
+    const change = await pending;
+    if (change === null) return;
+    refresh();
+    props.onEntryChange?.(change);
+    if (change._tag !== "createFile" && change._tag !== "createFolder") return;
+    const folders = ancestorDirectories(change.relativePath);
+    for (const folder of folders) loadDirectory(folder, true);
+    setTreeState((current) => ({
+      ...current,
+      expandedPaths: new Set([...current.expandedPaths, ...folders]),
+    }));
+    if (change._tag === "createFile") props.onOpenFile(projectPanelPath(change.relativePath));
+  };
 
   const handlers: FileTreeHandlers = {
     onToggleDirectory: (path, expand) => {
@@ -427,6 +517,18 @@ function ThreadFilesBrowser(props: {
       });
     },
     onOpenFile: (path) => props.onOpenFile(projectPanelPath(path)),
+    onEntryAction: (action, path, kind) => {
+      if (entryTarget === null) return;
+      void followEntryChange(
+        action === "new-file"
+          ? createProjectEntry(entryTarget, "createFile", path)
+          : action === "new-folder"
+            ? createProjectEntry(entryTarget, "createFolder", path)
+            : action === "rename"
+              ? renameProjectEntry(entryTarget, path)
+              : deleteProjectEntry(entryTarget, path, kind === "directory"),
+      );
+    },
   };
   const handlersRef = useRef(handlers);
   useLayoutEffect(() => {
@@ -435,6 +537,7 @@ function ThreadFilesBrowser(props: {
   const [rowHandlers] = useState<FileTreeHandlers>(() => ({
     onToggleDirectory: (path, expand) => handlersRef.current.onToggleDirectory(path, expand),
     onOpenFile: (path) => handlersRef.current.onOpenFile(path),
+    onEntryAction: (action, path, kind) => handlersRef.current.onEntryAction(action, path, kind),
   }));
 
   // The native List owns its rows outside React.
@@ -515,6 +618,7 @@ function ThreadFilesBrowser(props: {
         expanded: search !== "" ? node.kind === "directory" : expandedPaths.has(node.path),
         loading: loadingDirectories.has(node.path),
         selected: node.kind === "file" && node.path === props.selectedPath,
+        canChangeEntries,
       },
     }));
 
@@ -552,22 +656,16 @@ function ThreadFilesBrowser(props: {
     rows,
     m,
     props.selectedPath,
+    canChangeEntries,
   ]);
 
-  const refresh = () => {
-    if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
-    if (searchAtom !== null) appAtomRegistry.refresh(searchAtom);
-    for (const dir of expandedPaths) loadDirectory(dir, true);
-  };
-
+  // A screen opened on a folder is titled with it, and New puts entries in it.
+  const headerFolder = inspectorPane === null ? props.initialDirectory : "";
   const title =
-    props.initialDirectory !== "" && inspectorPane === null
-      ? fileBasename(props.initialDirectory)
+    headerFolder !== ""
+      ? fileBasename(headerFolder)
       : m(msg({ context: "screen title, workspace files" })`Files`);
-  const subtitle =
-    props.initialDirectory !== "" && inspectorPane === null
-      ? `${projectName} · ${props.initialDirectory}`
-      : projectName;
+  const subtitle = headerFolder !== "" ? `${projectName} · ${headerFolder}` : projectName;
 
   return (
     <FileTreeHandlersContext.Provider value={rowHandlers}>
@@ -578,6 +676,37 @@ function ThreadFilesBrowser(props: {
         <NavigationBar
           title={{ text: title, subtitle }}
           search={{ placeholder: m(msg("Search files")), onChange: setQuery, debounceMs: 200 }}
+          {...(entryTarget === null
+            ? {}
+            : {
+                menus: [
+                  {
+                    id: "new",
+                    title: m(msg({ context: "menu title, creates a file or folder" })`New`),
+                    icon: "plus",
+                    items: [
+                      {
+                        id: "new-file",
+                        title: m(msg("New file…")),
+                        icon: "plus",
+                        onPress: () =>
+                          void followEntryChange(
+                            createProjectEntry(entryTarget, "createFile", headerFolder),
+                          ),
+                      },
+                      {
+                        id: "new-folder",
+                        title: m(msg("New folder…")),
+                        icon: "folder.badge.plus",
+                        onPress: () =>
+                          void followEntryChange(
+                            createProjectEntry(entryTarget, "createFolder", headerFolder),
+                          ),
+                      },
+                    ],
+                  },
+                ],
+              })}
         />
         <List
           dataSource={rows}

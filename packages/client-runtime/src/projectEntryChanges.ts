@@ -14,7 +14,7 @@ export function projectEntryNameProblem(
   if (!options.allowFolders && segments.length > 1) {
     return resolve(msg("A name cannot contain “/”."));
   }
-  if (name.includes("\\") || segments.some((segment) => /^\.{0,2}$/.test(segment))) {
+  if (name.includes("\\") || segments.some((segment) => /^\.{0,2}$/.test(segment.trim()))) {
     return resolve(msg("Use a name without “\\”, empty folders, “.” or “..”."));
   }
   return null;
@@ -24,9 +24,38 @@ export function childEntryPath(folder: string, name: string): string {
   return folder === "" ? name : `${folder}/${name}`;
 }
 
-export function renamedEntryPath(path: string, newName: string): string {
+function renamedEntryPath(path: string, newName: string): string {
   const slash = path.lastIndexOf("/");
   return slash < 0 ? newName : `${path.slice(0, slash + 1)}${newName}`;
+}
+
+/** A name prompt's purpose: a new entry in `folder` ("" is the project folder), or a rename. */
+export type ProjectEntryNameRequest =
+  | { readonly _tag: "createFile" | "createFolder"; readonly folder: string }
+  | { readonly _tag: "rename"; readonly relativePath: string };
+
+/** The change a name typed into a prompt asks for, or why it cannot. Null when a rename keeps the name. */
+export function projectEntryChangeForName(
+  request: ProjectEntryNameRequest,
+  name: string,
+  resolve: M = mSource,
+): { readonly change: ProjectEntryChange } | { readonly problem: string } | null {
+  const trimmed = name.trim();
+  const problem = projectEntryNameProblem(
+    trimmed,
+    { allowFolders: request._tag !== "rename" },
+    resolve,
+  );
+  if (problem !== null) return { problem };
+  if (request._tag !== "rename") {
+    return {
+      change: { _tag: request._tag, relativePath: childEntryPath(request.folder, trimmed) },
+    };
+  }
+  const newRelativePath = renamedEntryPath(request.relativePath, trimmed);
+  return newRelativePath === request.relativePath
+    ? null
+    : { change: { _tag: "rename", relativePath: request.relativePath, newRelativePath } };
 }
 
 /**

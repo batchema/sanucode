@@ -13,6 +13,7 @@ import { isLocalFile } from "./lib/localFiles";
 import { createTabMergedStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { pathAfterEntryChange } from "@t3tools/client-runtime/project-entry-changes";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProjectEntryChange } from "@t3tools/contracts/project";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -1570,27 +1571,36 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       },
       followEntryChange: (ref, change) =>
         set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+          automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) => {
             const closing = new Set<string>();
-            let { activeSurfaceId } = current;
+            const movedIds = new Map<string, string>();
+            const movedSurfaces = new Set<RightPanelSurface>();
             const surfaces = current.surfaces.map((surface) => {
               if (!isCheckoutFile(surface)) return surface;
-              const path = pathAfterEntryChange(surface.relativePath, change);
-              if (path === surface.relativePath) return surface;
+              const entryPath = projectEntryPath(surface.relativePath);
+              const path = pathAfterEntryChange(entryPath, change);
+              if (path === entryPath) return surface;
               if (path === null) {
                 closing.add(surface.id);
                 return surface;
               }
-              const moved: FileSurface = { ...surface, id: `file:${path}`, relativePath: path };
-              if (activeSurfaceId === surface.id) activeSurfaceId = moved.id;
+              const relativePath = projectPanelPath(path);
+              const { folderTrail: _trail, ...rest } = surface;
+              const moved: FileSurface = { ...rest, id: `file:${relativePath}`, relativePath };
+              movedIds.set(surface.id, moved.id);
+              movedSurfaces.add(moved);
               return moved;
             });
-            if (
-              closing.size === 0 &&
-              surfaces.every((surface, i) => surface === current.surfaces[i])
-            )
-              return current;
-            const next = withoutSurfaces({ ...current, surfaces, activeSurfaceId }, closing);
+            if (closing.size === 0 && movedIds.size === 0) return current;
+            // A tab already open at the new path gives way to the moved one.
+            const takenIds = new Set(movedIds.values());
+            const kept = surfaces.filter(
+              (surface) => movedSurfaces.has(surface) || !takenIds.has(surface.id),
+            );
+            const activeSurfaceId =
+              (current.activeSurfaceId && movedIds.get(current.activeSurfaceId)) ||
+              current.activeSurfaceId;
+            const next = withoutSurfaces({ ...current, surfaces: kept, activeSurfaceId }, closing);
             // A delete made in the explorer leaves the explorer open when it closes the last tab.
             return current.isOpen && !next.isOpen
               ? upsertSurface(next, singletonSurface("files"))

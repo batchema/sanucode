@@ -937,7 +937,56 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             .pipe(Effect.flip);
           expect(refused).toBeInstanceOf(KnownWorkspaces.UnknownWorkspaceError);
 
+          yield* writeTextFile(cwd, "folder/inner.txt", "inner\n");
+          const intoItself = yield* service
+            .changeEntry({
+              cwd,
+              change: {
+                _tag: "rename",
+                relativePath: "folder",
+                newRelativePath: "folder/sub/folder",
+              },
+            })
+            .pipe(Effect.flip);
+          expect(intoItself._tag).toBe("WorkspaceFileSystemOperationError");
+          expect(yield* fileSystem.readDirectory(path.join(cwd, "folder"))).toEqual(["inner.txt"]);
+
+          // A hard link is another name for the same file, not the file itself.
+          yield* fileSystem.link(path.join(cwd, "folder/inner.txt"), path.join(cwd, "hard.txt"));
+          const hardLink = yield* service
+            .changeEntry({
+              cwd,
+              change: {
+                _tag: "rename",
+                relativePath: "folder/inner.txt",
+                newRelativePath: "hard.txt",
+              },
+            })
+            .pipe(Effect.flip);
+          expect(hardLink).toBeInstanceOf(WorkspaceFileSystem.WorkspaceEntryExistsError);
+
           if (!symlinksSupported) return;
+          const outside = yield* makeTempDir;
+          yield* fileSystem.symlink(outside, path.join(cwd, "outside-link"));
+          yield* fileSystem.symlink(path.join(cwd, "missing"), path.join(cwd, "broken-link"));
+          yield* service.changeEntry({
+            cwd,
+            change: { _tag: "rename", relativePath: "outside-link", newRelativePath: "away" },
+          });
+          expect(yield* fileSystem.readLink(path.join(cwd, "away"))).toBe(outside);
+          yield* service.changeEntry({ cwd, change: { _tag: "delete", relativePath: "away" } });
+          yield* service.changeEntry({
+            cwd,
+            change: { _tag: "delete", relativePath: "broken-link" },
+          });
+          expect(yield* fileSystem.exists(outside)).toBe(true);
+          expect((yield* fileSystem.readDirectory(cwd)).toSorted()).toEqual([
+            ".git",
+            "folder",
+            "hard.txt",
+            "target",
+          ]);
+
           yield* fileSystem.symlink(path.join(cwd, "target"), path.join(cwd, "link"));
           yield* service.changeEntry({
             cwd,

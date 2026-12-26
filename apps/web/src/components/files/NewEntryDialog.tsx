@@ -51,6 +51,7 @@ export function NewEntryDialog({
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
+            if (creating) return;
             const trimmed = name.trim();
             const problem = projectEntryNameProblem(trimmed, { allowFolders: true }, m);
             if (problem) {
@@ -71,7 +72,11 @@ export function NewEntryDialog({
             </DialogTitle>
             <DialogDescription>
               <T>
-                In <Var>{location}</Var>. Use “/” to add folders on the way.
+                In{" "}
+                <bdi>
+                  <Var>{location}</Var>
+                </bdi>
+                . Use “/” to add folders on the way.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -83,6 +88,7 @@ export function NewEntryDialog({
               aria-describedby={error === null ? undefined : `${id}-error`}
               placeholder={request.kind === "file" ? gt`notes.md` : gt`drafts`}
               autoFocus
+              dir="ltr"
               spellCheck={false}
               autoComplete="off"
               value={name}

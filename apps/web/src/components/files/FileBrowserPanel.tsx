@@ -36,6 +36,7 @@ import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
@@ -68,6 +69,8 @@ import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
 import { NewEntryDialog, type NewEntryRequest } from "./NewEntryDialog";
+import { dropFileDraft } from "./fileSaveSessions";
+import { unsavedProjectFilePaths } from "./projectFilesQueryState";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
@@ -228,7 +231,6 @@ export default function FileBrowserPanel({
     reportFailure: false,
   });
   const [newEntry, setNewEntry] = useState<NewEntryRequest | null>(null);
-  const canRenameEntries = useStableCallback(() => canChangeEntries);
   const {
     entries: directoryEntries,
     load,
@@ -264,7 +266,16 @@ export default function FileBrowserPanel({
       }
     }
     for (const folder of folders) void load(folder, true);
+    if (query.trim()) pathSearch.refresh();
   };
+  const draftsUnder = (relativePath: string) =>
+    unsavedProjectFilePaths(environmentId, cwd).filter(
+      (path) => path === relativePath || path.startsWith(`${relativePath}/`),
+    );
+  // A draft still saving would land at the old path, or bring a deleted file back.
+  const canRename = useStableCallback(
+    (path: string) => canChangeEntries && draftsUnder(path.replace(/\/$/, "")).length === 0,
+  );
   /** Resolves with null once the change is made, or with the reason it was not. */
   const changeEntry = async (change: ProjectEntryChange): Promise<string | null> => {
     const result = await requestEntryChange({ environmentId, input: { cwd, change } });
@@ -296,7 +307,11 @@ export default function FileBrowserPanel({
       { variant: "destructive" },
       view,
     );
-    if (confirmed) await changeEntry({ _tag: "delete", relativePath });
+    if (!confirmed) return;
+    for (const draft of draftsUnder(relativePath)) {
+      dropFileDraft({ environmentId, cwd, relativePath: draft });
+    }
+    await changeEntry({ _tag: "delete", relativePath });
   };
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
@@ -307,7 +322,11 @@ export default function FileBrowserPanel({
   const followedRevealRef = useRef<string | null>(null);
 
   // Shadow-DOM row rects are unreliable; capture the composed contextmenu event's viewport position.
-  const modelRef = useRef<{ startRenaming: (path: string) => boolean } | null>(null);
+  const modelRef = useRef<{
+    startRenaming: (path: string) => boolean;
+    move: (fromPath: string, toPath: string) => void;
+    getItem: (path: string) => unknown;
+  } | null>(null);
   const contextMenuPointerRef = useRef<{
     x: number;
     y: number;
@@ -390,7 +409,13 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "rename") {
-          modelRef.current?.startRenaming(item.path);
+          if (!modelRef.current?.startRenaming(item.path)) {
+            toastManager.add({
+              type: "error",
+              title: gt`Could not rename`,
+              description: gt`Changes inside are still saving. Try again in a moment.`,
+            });
+          }
           return;
         }
         if (clicked === "delete") {
@@ -455,6 +480,32 @@ export default function FileBrowserPanel({
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
+  const renameEntry = useStableCallback(
+    ({ sourcePath, destinationPath }: { sourcePath: string; destinationPath: string }) => {
+      const from = sourcePath.replace(/\/$/, "");
+      const to = destinationPath.replace(/\/$/, "");
+      const moveKnownPaths = (source: string, destination: string) => {
+        previousTreePathsRef.current =
+          previousTreePathsRef.current?.map((path) =>
+            path === source || path.startsWith(`${source}/`)
+              ? destination + path.slice(source.length)
+              : path,
+          ) ?? null;
+      };
+      // The tree moves the row itself right after this, so later listings are compared with that.
+      moveKnownPaths(from, to);
+      void changeEntry({ _tag: "rename", relativePath: from, newRelativePath: to }).then(
+        (failure) => {
+          if (failure === null || !modelRef.current?.getItem(destinationPath)) return;
+          moveKnownPaths(to, from);
+          modelRef.current.move(destinationPath, sourcePath);
+        },
+      );
+    },
+  );
+  const reportRenameError = useStableCallback((error: string) =>
+    toastManager.add({ type: "error", title: gt`Could not rename`, description: error }),
+  );
   const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
   // The tree keeps its first options, so this reads the latest props through a stable callback.
   const handleSelectionChange = useStableCallback((selectedPaths: readonly string[]) => {
@@ -481,19 +532,9 @@ export default function FileBrowserPanel({
     },
     dragAndDrop: { canDrop: () => false },
     renaming: {
-      canRename: () => canRenameEntries(),
-      onRename: ({ sourcePath, destinationPath }) => {
-        const from = sourcePath.replace(/\/$/, "");
-        const to = destinationPath.replace(/\/$/, "");
-        // The tree moves the row itself right after this, so later listings are compared with that.
-        previousTreePathsRef.current =
-          previousTreePathsRef.current?.map((path) =>
-            path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path,
-          ) ?? null;
-        void changeEntry({ _tag: "rename", relativePath: from, newRelativePath: to });
-      },
-      onError: (error) =>
-        toastManager.add({ type: "error", title: gt`Could not rename`, description: error }),
+      canRename: ({ path }) => canRename(path),
+      onRename: (event) => renameEntry(event),
+      onError: (error) => reportRenameError(error),
     },
     density: "compact",
     fileTreeSearchMode: "hide-non-matches",
@@ -937,7 +978,8 @@ export default function FileBrowserPanel({
               event.metaKey ||
               event.shiftKey ||
               event.altKey ||
-              dragMention.isDragInProgress()
+              dragMention.isDragInProgress() ||
+              isEditableFocused(event.nativeEvent.composedPath()[0] ?? null)
             ) {
               return;
             }
@@ -964,7 +1006,7 @@ export default function FileBrowserPanel({
           request={newEntry}
           projectName={projectName}
           onCreate={(name) => createEntry(newEntry, name)}
-          onClose={() => setNewEntry(null)}
+          onClose={() => setNewEntry((current) => (current === newEntry ? null : current))}
         />
       ) : null}
     </div>

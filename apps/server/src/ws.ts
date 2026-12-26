@@ -4845,7 +4845,9 @@ const layerWsRpc = (
                 (cause) =>
                   new ProjectChangeEntryError({
                     cwd: input.cwd,
-                    relativePath: input.change.relativePath,
+                    // A rename can fail on its new path.
+                    relativePath:
+                      ("relativePath" in cause && cause.relativePath) || input.change.relativePath,
                     ...projectFileFailureContext(cause),
                     cause,
                   }),

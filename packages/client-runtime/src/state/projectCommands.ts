@@ -78,6 +78,17 @@ function writtenFilePaths(
   );
 }
 
+function changedEntryPaths(
+  input: EnvironmentRpcInput<typeof WS_METHODS.projectsChangeEntry>,
+  result: EnvironmentRpcSuccess<typeof WS_METHODS.projectsChangeEntry>,
+) {
+  return new Set(
+    [input.change.relativePath, result.relativePath].map((path) =>
+      resolveWorkspaceFilePath(path, input.cwd),
+    ),
+  );
+}
+
 export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProjectNotLoadedError>()(
   "ScratchProjectNotLoadedError",
   { projectId: ProjectId },
@@ -100,6 +111,22 @@ const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
 const fileWriteRevisions = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
 export const projectFileWriteRevision = (environmentId: EnvironmentId, cwd: string) =>
   fileWriteRevisions(JSON.stringify([environmentId, normalizeProjectPathForComparison(cwd)]));
+
+/** Tells the diffs that read a folder holding `relativePath` that it changed. */
+function countFileWrite(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+) {
+  // A diff can be rooted at a nested repository inside the editor's workspace.
+  let directory = cwd;
+  for (const segment of relativePath.split("/")) {
+    const revision = projectFileWriteRevision(environmentId, directory);
+    if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
+    directory = resolveWorkspaceFilePath(segment, directory);
+  }
+}
 
 export function createProjectEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
@@ -293,14 +320,19 @@ export function createProjectEnvironmentAtoms<R, E>(
         mode: "serial",
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd]),
       },
+      execute: (input) =>
+        requestGuarded(WS_METHODS.projectsChangeEntry, input).pipe(
+          Effect.tap((result) =>
+            Effect.forEach(changedEntryPaths(input, result), fileMetadata.invalidate),
+          ),
+        ),
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
-          for (const path of new Set([input.change.relativePath, result.relativePath])) {
-            fileMetadata.refreshPath(
-              environmentId,
-              resolveWorkspaceFilePath(path, input.cwd),
-              registry,
-            );
+          for (const path of [input.change.relativePath, result.relativePath]) {
+            countFileWrite(registry, environmentId, input.cwd, path);
+          }
+          for (const path of changedEntryPaths(input, result)) {
+            fileMetadata.refreshPath(environmentId, path, registry);
           }
         }),
     }),
@@ -321,13 +353,7 @@ export function createProjectEnvironmentAtoms<R, E>(
         ),
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
-          // A diff can be rooted at a nested repository inside the editor's workspace.
-          let directory = input.cwd;
-          for (const segment of result.relativePath.split("/")) {
-            const revision = projectFileWriteRevision(environmentId, directory);
-            if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
-            directory = resolveWorkspaceFilePath(segment, directory);
-          }
+          countFileWrite(registry, environmentId, input.cwd, result.relativePath);
           for (const path of writtenFilePaths(input, result))
             fileMetadata.refreshPath(environmentId, path, registry);
         }),

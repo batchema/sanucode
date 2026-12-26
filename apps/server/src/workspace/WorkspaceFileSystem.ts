@@ -835,37 +835,69 @@ export const make = Effect.gen(function* () {
 
   /**
    * The entry itself rather than what it links to: its parent is resolved like a write target, and
-   * its own name is kept, so a link is renamed or deleted in place.
+   * its own name is kept, so a link, even a broken one or one that leaves the project, is renamed
+   * or deleted in place.
    */
   const resolveEntry = Effect.fn("WorkspaceFileSystem.resolveEntry")(function* (
     cwd: string,
     relativePath: string,
   ) {
-    const target = yield* resolveWriteTarget({ cwd, relativePath });
+    const target = yield* workspacePaths.resolveRelativePathWithinRoot({
+      workspaceRoot: cwd,
+      relativePath,
+    });
     const segments = target.relativePath.split("/");
     const name = segments.at(-1) ?? "";
     const parent =
       segments.length > 1
-        ? (yield* resolveWriteTarget({ cwd, relativePath: segments.slice(0, -1).join("/") }))
-            .realTargetPath
-        : target.realWorkspaceRoot;
-    const entryPath = path.join(parent, name);
-    if (isGitMetadataName(name)) {
+        ? yield* resolveWriteTarget({ cwd, relativePath: segments.slice(0, -1).join("/") })
+        : {
+            realTargetPath: yield* Effect.tryPromise({
+              try: () => NodeFSP.realpath(path.resolve(cwd)),
+              catch: (cause) =>
+                new WorkspaceFileSystemOperationError({
+                  workspaceRoot: cwd,
+                  relativePath,
+                  resolvedPath: target.absolutePath,
+                  operationPath: cwd,
+                  operation: "realpath-workspace-root",
+                  cause,
+                }),
+            }),
+          };
+    const entryPath = path.join(parent.realTargetPath, name);
+    const inGitFolder = yield* Effect.tryPromise({
+      try: () => isInGitFolder(entryPath),
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: cwd,
+          relativePath,
+          resolvedPath: entryPath,
+          operationPath: entryPath,
+          operation: "stat",
+          cause,
+        }),
+    });
+    if (isGitMetadataName(name) || inGitFolder) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: cwd,
         relativePath,
-        resolvedWorkspaceRoot: target.realWorkspaceRoot,
+        resolvedWorkspaceRoot: path.resolve(cwd),
         resolvedPath: entryPath,
       });
     }
     return { relativePath: target.relativePath, entryPath };
   });
 
+  // One change at a time per project, so two renames cannot both claim a free name.
+  const entryLocks = yield* KeyedLock.make<string>();
   const changeEntry: WorkspaceFileSystem["Service"]["changeEntry"] = Effect.fn(
     "WorkspaceFileSystem.changeEntry",
   )(function* ({ cwd, change }) {
     yield* knownWorkspaces.assertContains(cwd);
     const source = yield* resolveEntry(cwd, change.relativePath);
+    const destination =
+      change._tag === "rename" ? yield* resolveEntry(cwd, change.newRelativePath) : source;
     const fail =
       (
         operation: WorkspaceFileSystemOperationError["operation"],
@@ -881,87 +913,106 @@ export const make = Effect.gen(function* () {
           operation,
           cause,
         });
-    const lstat = (entryPath: string, relativePath: string) =>
-      Effect.tryPromise({
-        try: () =>
-          NodeFSP.lstat(entryPath).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-            throw error;
-          }),
-        catch: fail("stat", entryPath, relativePath),
+    const exists = (entry: typeof source) =>
+      new WorkspaceEntryExistsError({
+        workspaceRoot: cwd,
+        relativePath: entry.relativePath,
+        resolvedPath: entry.entryPath,
       });
-    const exists = (entryPath: string, relativePath: string) =>
-      new WorkspaceEntryExistsError({ workspaceRoot: cwd, relativePath, resolvedPath: entryPath });
     const missing = () =>
       new WorkspaceEntryNotFoundError({
         workspaceRoot: cwd,
         relativePath: source.relativePath,
         resolvedPath: source.entryPath,
       });
-    const makeParent = (entryPath: string, relativePath: string) =>
+    // Another change can win the race between a check and the call, so its codes count too.
+    const failAs =
+      (operation: WorkspaceFileSystemOperationError["operation"], operationPath: string) =>
+      (cause: unknown) => {
+        const code = (cause as NodeJS.ErrnoException).code;
+        if (code === "EEXIST" || code === "ENOTEMPTY") return exists(destination);
+        if (code === "ENOENT" && operation !== "make-directory") return missing();
+        return fail(operation, operationPath)(cause);
+      };
+    const lstat = (entry: typeof source) =>
       Effect.tryPromise({
-        try: () => NodeFSP.mkdir(path.dirname(entryPath), { recursive: true }),
-        catch: fail("make-directory", path.dirname(entryPath), relativePath),
+        try: () =>
+          NodeFSP.lstat(entry.entryPath).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+            throw error;
+          }),
+        catch: fail("stat", entry.entryPath, entry.relativePath),
       });
-    const failCreate = (operation: "write-file" | "make-directory") => (cause: unknown) =>
-      (cause as NodeJS.ErrnoException).code === "EEXIST"
-        ? exists(source.entryPath, source.relativePath)
-        : fail(operation, source.entryPath)(cause);
+    const makeParent = (entry: typeof source) =>
+      Effect.tryPromise({
+        try: () => NodeFSP.mkdir(path.dirname(entry.entryPath), { recursive: true }),
+        catch: fail("make-directory", path.dirname(entry.entryPath), entry.relativePath),
+      });
 
-    let relativePath = source.relativePath;
-    switch (change._tag) {
-      case "createFile":
-      case "createFolder": {
-        yield* makeParent(source.entryPath, source.relativePath);
-        yield* change._tag === "createFile"
-          ? Effect.tryPromise({
-              try: () =>
-                NodeFSP.writeFile(source.entryPath, "", {
-                  flag:
-                    NodeFS.constants.O_WRONLY |
-                    NodeFS.constants.O_CREAT |
-                    NodeFS.constants.O_EXCL |
-                    (NodeFS.constants.O_NOFOLLOW ?? 0),
-                }),
-              catch: failCreate("write-file"),
-            })
-          : Effect.tryPromise({
-              try: () => NodeFSP.mkdir(source.entryPath),
-              catch: failCreate("make-directory"),
-            });
-        break;
-      }
-      case "rename": {
-        const destination = yield* resolveEntry(cwd, change.newRelativePath);
-        relativePath = destination.relativePath;
-        const from = yield* lstat(source.entryPath, source.relativePath);
-        if (from === null) return yield* missing();
-        const to = yield* lstat(destination.entryPath, destination.relativePath);
-        // A case-only rename on a case-insensitive disk finds the entry itself at its new name.
-        if (to !== null && !(to.dev === from.dev && to.ino === from.ino)) {
-          return yield* exists(destination.entryPath, destination.relativePath);
+    const apply = Effect.gen(function* () {
+      switch (change._tag) {
+        case "createFile":
+        case "createFolder": {
+          yield* makeParent(source);
+          yield* change._tag === "createFile"
+            ? Effect.tryPromise({
+                try: () =>
+                  NodeFSP.writeFile(source.entryPath, "", {
+                    flag:
+                      NodeFS.constants.O_WRONLY |
+                      NodeFS.constants.O_CREAT |
+                      NodeFS.constants.O_EXCL |
+                      (NodeFS.constants.O_NOFOLLOW ?? 0),
+                  }),
+                catch: failAs("write-file", source.entryPath),
+              })
+            : Effect.tryPromise({
+                try: () => NodeFSP.mkdir(source.entryPath),
+                catch: failAs("make-directory", source.entryPath),
+              });
+          return;
         }
-        yield* makeParent(destination.entryPath, destination.relativePath);
-        yield* Effect.tryPromise({
-          try: () => NodeFSP.rename(source.entryPath, destination.entryPath),
-          catch: fail("rename", source.entryPath),
-        });
-        break;
-      }
-      case "delete": {
-        if ((yield* lstat(source.entryPath, source.relativePath)) === null) {
-          return yield* missing();
+        case "rename": {
+          if (destination.entryPath === source.entryPath) return;
+          if (destination.entryPath.startsWith(source.entryPath + path.sep)) {
+            return yield* fail(
+              "rename",
+              source.entryPath,
+            )(new Error("A folder cannot move into itself."));
+          }
+          const from = yield* lstat(source);
+          if (from === null) return yield* missing();
+          const to = yield* lstat(destination);
+          // Only a case change on a case-insensitive disk finds the entry itself at its new name.
+          const caseOnly =
+            to !== null &&
+            from.ino !== 0 &&
+            to.dev === from.dev &&
+            to.ino === from.ino &&
+            path.dirname(source.entryPath) === path.dirname(destination.entryPath) &&
+            path.basename(source.entryPath).toLowerCase() ===
+              path.basename(destination.entryPath).toLowerCase();
+          if (to !== null && !caseOnly) return yield* exists(destination);
+          yield* makeParent(destination);
+          yield* Effect.tryPromise({
+            try: () => NodeFSP.rename(source.entryPath, destination.entryPath),
+            catch: failAs("rename", source.entryPath),
+          });
+          return;
         }
-        // rm takes a link away without following it.
-        yield* Effect.tryPromise({
-          try: () => NodeFSP.rm(source.entryPath, { recursive: true }),
-          catch: fail("remove", source.entryPath),
-        });
-        break;
+        case "delete": {
+          if ((yield* lstat(source)) === null) return yield* missing();
+          // rm takes a link away without following it.
+          yield* Effect.tryPromise({
+            try: () => NodeFSP.rm(source.entryPath, { recursive: true }),
+            catch: failAs("remove", source.entryPath),
+          });
+        }
       }
-    }
+    });
+    yield* entryLocks.withLock(path.resolve(cwd), apply);
     yield* workspaceEntries.refresh(cwd);
-    return { relativePath };
+    return { relativePath: destination.relativePath };
   });
 
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, changeEntry });
