@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { setClientControl } from "@t3tools/client-runtime/rpc";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   ADDED_SIGN_IN_LIMIT_MS,
   addedServerReport,
@@ -21,10 +24,11 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { McpServerIcon } from "../../ui/McpServerIcon.tsx";
 import { isMcpSignInSheetOpen, openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
-import { ActionRow, Note, SettingsPage } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
@@ -40,6 +44,8 @@ export function ToolsScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { environments, online, rows, projectSelected } = useTools();
+  const allowed = useAtomValue(preferencesAtom, (p) => p.clientControlEnvironments);
+  const controls = environments.filter((env) => env.online || allowed.includes(env.environmentId));
   const addable = online.filter(
     (environment) => toolAddLock(environment, projectSelected) === null,
   );
@@ -55,6 +61,35 @@ export function ToolsScreen() {
     <View layout={{ flex: 1 }}>
       <SettingsFilterBar title={m(TOOLS_TITLE)} />
       <SettingsPage lazy>
+        {!projectSelected && controls.length > 0 ? (
+          <GroupedSection
+            key="client-control"
+            title={m(msg("Client control"))}
+            footer={m(
+              msg(
+                "Allow agents to read and change display preferences during turns you start on this device.",
+              ),
+            )}
+          >
+            {controls.map((env) => (
+              <ToggleRow
+                key={env.environmentId}
+                title={env.label}
+                value={allowed.includes(env.environmentId)}
+                disabled={!env.canWriteSettings && !allowed.includes(env.environmentId)}
+                onChange={(enabled) =>
+                  void savePreferences({
+                    clientControlEnvironments: setClientControl(
+                      readPreferences().clientControlEnvironments,
+                      env.environmentId,
+                      enabled,
+                    ),
+                  }).catch(() => showAlert(m(msg("Could not save settings")), ""))
+                }
+              />
+            ))}
+          </GroupedSection>
+        ) : null}
         {online.length === 0 ? (
           <Note key="none">
             {m(msg("Use the filter above to select a connected environment."))}

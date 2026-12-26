@@ -328,6 +328,7 @@ export class Keybindings extends Context.Service<
      */
     readonly upsertKeybindingRule: (
       input: ServerUpsertKeybindingInput,
+      options?: { readonly preserveExisting: boolean },
     ) => Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
 
     readonly removeKeybindingRule: (
@@ -849,7 +850,7 @@ const make = Effect.gen(function* () {
     get subscribeChanges() {
       return PubSub.subscribe(changesPubSub).pipe(Effect.map(Stream.fromSubscription));
     },
-    upsertKeybindingRule: (input) =>
+    upsertKeybindingRule: (input, options) =>
       upsertSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const customConfig = yield* loadWritableCustomKeybindingsConfig();
@@ -889,7 +890,7 @@ const make = Effect.gen(function* () {
           });
           const availableSlots = MAX_KEYBINDINGS_COUNT - 1;
           if (
-            siblingDefaults.length > 0 &&
+            (options?.preserveExisting || siblingDefaults.length > 0) &&
             retainedConfig.length + siblingDefaults.length > availableSlots
           ) {
             return yield* new KeybindingsConfigError({

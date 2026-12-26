@@ -43,6 +43,7 @@ function systemLocales(): ReadonlyArray<string> {
 }
 
 let loaded = false;
+let persisted = DEFAULT_PREFERENCES;
 let writes: Promise<void> = Promise.resolve();
 
 /**
@@ -60,6 +61,7 @@ export function loadPreferences(): void {
     raw = undefined;
   }
   const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+  persisted = preferences;
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
@@ -73,7 +75,8 @@ export function readPreferences(): Preferences {
 
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
-  const next = { ...readPreferences(), ...patch };
+  const previous = readPreferences();
+  const next = { ...previous, ...patch };
   appAtomRegistry.set(preferencesAtom, next);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
@@ -82,6 +85,30 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   }
   writes = writes
     .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+    .then(async () => {
+      const saved = { ...persisted, ...patch };
+      await t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(saved));
+      persisted = saved;
+    })
+    .catch((error) => {
+      // A failed control write must not become permanent on the next unrelated save.
+      const current = readPreferences();
+      const revert = Object.fromEntries(
+        (
+          [
+            "clientControlEnvironments",
+            "workingShelfEnabled",
+            "boringSidebarEnabled",
+            "sidebarThreadGroupTint",
+            "threadRowLayout",
+          ] as const
+        )
+          .filter((key) => key in patch && current[key] === next[key])
+          .map((key) => [key, persisted[key]]),
+      );
+      if (Object.keys(revert).length)
+        appAtomRegistry.set(preferencesAtom, { ...current, ...revert });
+      throw error;
+    });
   return writes;
 }

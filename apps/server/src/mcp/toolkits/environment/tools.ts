@@ -1,4 +1,8 @@
-import { AppDestination } from "@t3tools/contracts/appControl";
+import {
+  AppDestination,
+  ClientPreferenceKey,
+  ClientPreferenceResult,
+} from "@t3tools/contracts/appControl";
 import { McpServerName } from "@t3tools/contracts/agentTools";
 import { ProjectId, SecretRef, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
@@ -9,6 +13,7 @@ import {
 import { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import { BackgroundActivityProfileSelection, ServerSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as AppControl from "../../../appControl/AppControl.ts";
@@ -123,7 +128,7 @@ const SettingsUpdateTool = Tool.make("t3_environment_settings_update", {
 }).annotate(Tool.Destructive, true);
 const KeybindingsReadTool = Tool.make("t3_keybindings_read", {
   ...shared,
-  description: "List this server's keyboard shortcuts and every command a shortcut can run.",
+  description: "List this server's shortcuts and commands agents may run or bind.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     keybindings: Schema.Array(KeybindingRuleView),
@@ -136,7 +141,7 @@ const KeybindingsReadTool = Tool.make("t3_keybindings_read", {
 const KeybindingUpsertTool = Tool.make("t3_keybinding_upsert", {
   ...shared,
   description:
-    "Add a keyboard shortcut, or change one by passing the current binding as `replace`. Live full-access or default caller thread only.",
+    "Add a supported display shortcut, or change one by passing the current binding as `replace`. Live full-access or default caller thread only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...KeybindingFields,
@@ -154,26 +159,49 @@ const KeybindingRemoveTool = Tool.make("t3_keybinding_remove", {
   }),
   success: Schema.Struct({ keybindings: Schema.Array(KeybindingRuleView) }),
 }).annotate(Tool.Destructive, true);
+const canControlClient = () =>
+  McpInvocationContext.hiddenFromOutsideClients() && McpInvocationContext.hiddenFromSubagents();
+const ClientSettingsReadTool = Tool.make("t3_client_settings_read", {
+  ...shared,
+  description:
+    "Read named display preferences on the Sanu Code client that sent this turn, only at the user's request. Working is inactive when boringSidebarEnabled is on. Settings → Tools → Client control must be enabled.",
+  parameters: Schema.Struct({ keys: Schema.NonEmptyArray(ClientPreferenceKey) }),
+  success: ClientPreferenceResult,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, canControlClient);
+const ClientSettingsUpdateTool = Tool.make("t3_client_settings_update", {
+  ...shared,
+  description:
+    "Set only display preferences the user requested on the Sanu Code client that sent this turn. Use keys from `t3_client_settings_read`. Check workingSectionActive and blockedBy. Ask before switching sidebar modes. Never edit client storage.",
+  parameters: Schema.Struct({ patch: SettingsObject }),
+  success: ClientPreferenceResult,
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, canControlClient);
 const AppCommandTool = Tool.make("t3_app_command", {
   ...shared,
   description:
-    "Run a command from `t3_keybindings_read` in the user's Sanu Code window, the one they used last, as if they pressed its shortcut. Sending or dictating in their composer stays theirs. Live full-access or default caller thread only.",
+    "Run a command from `t3_keybindings_read` in the user's Sanu Code window, the one that sent this turn, as if they pressed its shortcut. Sending or dictating in their composer stays theirs. Live full-access or default caller thread only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     command: Schema.String.annotate({ description: 'e.g. "terminal.toggle".' }),
   }),
   success: Schema.Struct({ ran: Schema.Boolean }),
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, canControlClient);
 const AppNavigateTool = Tool.make("t3_app_navigate", {
   ...shared,
   description:
-    "Show a page in the user's Sanu Code window, the one they used last: a thread from this environment, a settings section, usage, or pull requests. Live full-access or default caller thread only.",
+    "Show a page in the user's Sanu Code window, the one that sent this turn: a thread from this environment, a settings section, usage, or pull requests. Live full-access or default caller thread only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     to: AppDestination,
   }),
   success: Schema.Struct({ ran: Schema.Boolean }),
-});
+}).annotate(McpSchema.EnabledWhen, canControlClient);
 // A secret is never a plain value: settings.json holds plain values as written.
 const McpValueRead = Schema.Union([Schema.String, Schema.Struct({ stored: Schema.Boolean })]);
 const McpValueWrite = Schema.Union([
@@ -236,6 +264,8 @@ export const EnvironmentToolkit = Toolkit.make(
   KeybindingsReadTool,
   KeybindingUpsertTool,
   KeybindingRemoveTool,
+  ClientSettingsReadTool,
+  ClientSettingsUpdateTool,
   AppCommandTool,
   AppNavigateTool,
 

@@ -2,11 +2,13 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GuestMessageId,
   MessageId,
   ProjectId,
   RunId,
   SecretRef,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { AppControlResult } from "@t3tools/contracts/appControl";
 import type {
@@ -16,6 +18,7 @@ import type {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -56,68 +59,153 @@ const keybindingsSnapshot = {
   issues: [],
 };
 
-const seedState = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const projectStore = yield* ProjectStore.ProjectStoreV2;
-    yield* projectStore.apply({
-      sequence: 1,
-      eventId: EventId.make("seed:project:preferences"),
-      aggregateKind: "project",
-      aggregateId: projectId,
-      occurredAt: "2026-10-18T00:00:00.000Z",
-      commandId: null,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      type: "project.created",
-      payload: {
-        projectId,
-        title: "Preferences",
-        workspaceRoot: "/workspace/preferences",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: "2026-10-18T00:00:00.000Z",
-        updatedAt: "2026-10-18T00:00:00.000Z",
-      },
-    });
-    const eventSink = yield* EventSink.EventSinkV2;
-    const shell = { ...liveThreadShell(threadId), projectId };
-    const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-      {
-        id: EventId.make("seed:thread:preferences"),
-        type: "thread.created",
-        threadId,
-        occurredAt: DateTime.makeUnsafe(0),
-        payload: idleThreadProjection(shell).thread,
-      },
-      {
-        id: EventId.make("seed:run:preferences"),
-        type: "run.created",
-        threadId,
-        runId,
-        occurredAt: DateTime.makeUnsafe(0),
+type FollowUp = "agent" | "guest" | "notification";
+const seedState = (followUp?: FollowUp) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      yield* projectStore.apply({
+        sequence: 1,
+        eventId: EventId.make("seed:project:preferences"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: "2026-10-18T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
         payload: {
-          id: runId,
-          threadId,
-          ordinal: 1,
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-          providerThreadId: null,
-          userMessageId: MessageId.make("msg:preferences:1"),
-          rootNodeId: null,
-          activeAttemptId: null,
-          status: "running",
-          requestedAt: DateTime.makeUnsafe(0),
-          startedAt: null,
-          completedAt: null,
-          checkpointId: null,
-          contextHandoffId: null,
+          projectId,
+          title: "Preferences",
+          workspaceRoot: "/workspace/preferences",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-10-18T00:00:00.000Z",
+          updatedAt: "2026-10-18T00:00:00.000Z",
         },
-      },
-    ];
-    yield* eventSink.write({ events });
-  }),
-);
+      });
+      const eventSink = yield* EventSink.EventSinkV2;
+      const shell = { ...liveThreadShell(threadId), projectId };
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("seed:thread:preferences"),
+          type: "thread.created",
+          threadId,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: idleThreadProjection(shell).thread,
+        },
+        {
+          id: EventId.make("seed:run:preferences"),
+          type: "run.created",
+          threadId,
+          runId,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:preferences:1"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: DateTime.makeUnsafe(0),
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("seed:steer:preferences"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: DateTime.makeUnsafe(1),
+          payload: {
+            type: "user_message",
+            id: TurnItemId.make("item:steer"),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: DateTime.makeUnsafe(1),
+            completedAt: DateTime.makeUnsafe(1),
+            updatedAt: DateTime.makeUnsafe(1),
+            messageId: MessageId.make("msg:steer"),
+            text: "Update Working",
+            attachments: [],
+            inputIntent: "steer",
+            createdBy: "user",
+            creationSource: "web",
+          },
+        },
+      ];
+      const steer = events.at(-1);
+      if (
+        followUp &&
+        steer?.type === "turn-item.updated" &&
+        steer.payload.type === "user_message"
+      ) {
+        const next = {
+          ...steer.payload,
+          id: TurnItemId.make(followUp),
+          ordinal: 2,
+          messageId: MessageId.make(`msg:${followUp}`),
+        };
+        yield* eventSink.write({
+          events: [
+            ...events,
+            {
+              ...steer,
+              id: EventId.make(`seed:${followUp}`),
+              payload:
+                followUp === "notification"
+                  ? notificationTurnItem(
+                      next,
+                      {
+                        notification: {
+                          source: { kind: "subagent" },
+                          outcome: "completed",
+                          summary: "Done",
+                        },
+                      },
+                      [],
+                    )
+                  : followUp === "agent"
+                    ? {
+                        ...next,
+                        createdBy: "agent",
+                        creationSource: "mcp",
+                        senderThreadId: ThreadId.make("other"),
+                      }
+                    : {
+                        ...next,
+                        context: {
+                          version: 1,
+                          records: [],
+                          guest: {
+                            guestMessageId: GuestMessageId.make("guest"),
+                            name: "Guest",
+                            text: steer.payload.text,
+                          },
+                        },
+                      },
+            },
+          ],
+        });
+      } else yield* eventSink.write({ events });
+    }),
+  );
 
 const layerEnvironment = (
   overrides: {
@@ -125,6 +213,7 @@ const layerEnvironment = (
     readonly settings?: Partial<ServerSettings>;
     /** Counts keybinding writes and app commands that ran. */
     readonly writes?: Ref.Ref<number>;
+    readonly followUp?: FollowUp;
     readonly appCommand?: Effect.Effect<AppControlResult, AppControl.AppControlNoWindowError>;
     /** Wraps each read of the caller thread's shell. */
     readonly callerShell?: (
@@ -149,7 +238,7 @@ const layerEnvironment = (
     },
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
   });
-  const layerSupport = seedState.pipe(Layer.provideMerge(layerBase));
+  const layerSupport = seedState(overrides.followUp).pipe(Layer.provideMerge(layerBase));
   const layerSecrets =
     overrides.consumeSecret === undefined
       ? layerSupport
@@ -206,7 +295,10 @@ const layerEnvironment = (
           Effect.map(AppControl.AppControl, (real) =>
             AppControl.AppControl.of({
               ...real,
-              run: () => appCommand.pipe(Effect.tap(() => write(undefined))),
+              run: (_, origin) => {
+                expect(origin.messageId).toBe("msg:steer");
+                return appCommand.pipe(Effect.tap(() => write(undefined)));
+              },
             }),
           ),
         ).pipe(Layer.provide(AppControl.layer), Layer.provide(layerSignIn)),
@@ -537,6 +629,22 @@ it.effect("refuses settings and shortcuts agents may not or cannot write", () =>
       ],
       [call("t3_app_command", { command: "not.a.command" }), "invalid_request"],
       [call("t3_app_command", { command: "composer.sendAlternate" }), "invalid_request"],
+      [
+        call("t3_keybinding_upsert", { key: "mod+alt+s", command: "composer.sendAlternate" }),
+        "invalid_request",
+      ],
+      [
+        call("t3_keybinding_upsert", { key: "mod+enter", command: "sidebar.toggle" }),
+        "invalid_request",
+      ],
+      [
+        call("t3_keybinding_upsert", { key: "ctrl+shift+<", command: "sidebar.toggle" }),
+        "invalid_request",
+      ],
+      [
+        call("t3_keybinding_upsert", { key: "enter", command: "sidebar.toggle" }),
+        "invalid_request",
+      ],
       [call("t3_app_command", { command: "thread.undo" }), "invalid_request"],
     ] as const;
     yield* Effect.gen(function* () {
@@ -682,6 +790,53 @@ it.effect("lists every loaded shortcut in a form that writes back", () =>
       expect(yield* Ref.get(writes)).toBe(2);
     }).pipe(Effect.provide(layerEnvironment({ writes })));
   }),
+);
+
+it.effect("reads and updates only client display preferences from the sending window", () =>
+  Effect.gen(function* () {
+    const values = { sidebarWorkingShelfEnabled: true };
+    const writes = yield* Ref.make(0);
+    yield* Effect.gen(function* () {
+      expect(
+        yield* call("t3_client_settings_read", { keys: ["sidebarWorkingShelfEnabled"] }),
+      ).toEqual({ values });
+      expect(yield* call("t3_client_settings_update", { patch: values })).toEqual({ values });
+      expect(yield* call("t3_client_settings_update", { patch: {} })).toMatchObject({
+        code: "invalid_request",
+      });
+      expect(
+        yield* call("t3_client_settings_update", {
+          patch: { wordWrap: false, clientControlEnvironments: ["bad"] },
+        }),
+      ).toMatchObject({ code: "invalid_request" });
+      expect(yield* Ref.get(writes)).toBe(2);
+    }).pipe(Effect.provide(layerEnvironment({ appCommand: Effect.succeed({ values }), writes })));
+  }),
+);
+
+it.effect.each(["agent", "guest", "notification"] as const)(
+  "denies client and shortcut changes after %s messages",
+  (followUp) =>
+    Effect.gen(function* () {
+      const writes = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        expect(
+          yield* call("t3_client_settings_update", { patch: { wordWrap: true } }),
+        ).toMatchObject({ code: "invalid_request" });
+        expect(
+          yield* call("t3_keybinding_upsert", { key: "mod+alt+j", command: "sidebar.toggle" }),
+        ).toMatchObject({ code: "invalid_request" });
+        expect(yield* Ref.get(writes)).toBe(0);
+      }).pipe(
+        Effect.provide(
+          layerEnvironment({
+            writes,
+            followUp,
+            appCommand: Effect.succeed({ values: { wordWrap: true } }),
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect("says when the user's window cannot run an app command", () =>

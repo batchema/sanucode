@@ -1,3 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
+import { setClientControl } from "@t3tools/client-runtime/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
   ADDED_SIGN_IN_LIMIT_MS,
   addedServerReport,
@@ -40,6 +46,14 @@ export function SettingsToolsRouteScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const { environments, online, rows, projectSelected } = useTools();
   const [form, setForm] = useState<McpServerForm | null>(null);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const save = useAtomCommand(saveMobilePreferences);
+  const controls = environments.filter(
+    (env) =>
+      env.online ||
+      (AsyncResult.isSuccess(preferences) &&
+        preferences.value.clientControlEnvironments?.includes(env.environmentId)),
+  );
   const addable = online.filter(
     (environment) => toolAddLock(environment, projectSelected) === null,
   );
@@ -60,6 +74,36 @@ export function SettingsToolsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        {!projectSelected && controls.length > 0 && AsyncResult.isSuccess(preferences) ? (
+          <View className="gap-2">
+            <Text textRole="body" className="px-2 text-foreground">{gt`Client control`}</Text>
+            {controls.map((env) => (
+              <SettingsSwitchRow
+                key={env.environmentId}
+                label={env.label}
+                subtitle={gt`Allow agents to read and change display preferences during turns you start on this device.`}
+                disabled={
+                  !env.canWriteSettings &&
+                  !preferences.value.clientControlEnvironments?.includes(env.environmentId)
+                }
+                value={
+                  preferences.value.clientControlEnvironments?.includes(env.environmentId) ?? false
+                }
+                onValueChange={(enabled) =>
+                  void save({
+                    transform: (current) => ({
+                      clientControlEnvironments: setClientControl(
+                        current.clientControlEnvironments,
+                        env.environmentId,
+                        enabled,
+                      ),
+                    }),
+                  })
+                }
+              />
+            ))}
+          </View>
+        ) : null}
         {online.length === 0 ? (
           <Text className="px-2 text-base text-foreground-muted">
             {gt`Use the filter above to select a connected environment.`}

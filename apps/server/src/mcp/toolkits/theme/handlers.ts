@@ -12,6 +12,7 @@ import * as EnvironmentTheme from "../../../environmentTheme.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { runInWindow, userOrigin } from "../../runInWindow.ts";
 import { unavailable } from "../../threadAccess.ts";
 import { ThemeToolkit } from "./tools.ts";
 
@@ -64,7 +65,7 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message:
-              "Give `themeId`, `appearance`, `sidebarRowLayout`, or several. `theme` needs a `themeId`.",
+              "Give `themeId` and/or `appearance`, or `sidebarRowLayout` alone. `theme` needs a `themeId`.",
           });
         }
         const layoutProblem =
@@ -75,16 +76,30 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
             message: `\`sidebarRowLayout\` was not set: ${layoutProblem}`,
           });
         }
-        const input =
-          themeId === undefined
-            ? { appearance, sidebarRowLayout }
-            : { themeId, theme, appearance, sidebarRowLayout };
+        if (sidebarRowLayout !== undefined) {
+          if (themeId !== undefined || appearance !== undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Set the sending device's row layout separately from environment themes.",
+            });
+          const result = yield* runInWindow(
+            check,
+            { _tag: "preferences.update", patch: { sidebarRowLayout } },
+            {
+              "other-environment": "Wrong environment.",
+              "not-handled": "Unsupported client.",
+            },
+          );
+          if (!("values" in result) || !result.values.sidebarRowLayout) return yield* unavailable();
+          return { published: false };
+        }
+        const input = themeId === undefined ? { appearance } : { themeId, theme, appearance };
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
         const themes = yield* EnvironmentTheme.EnvironmentThemeService;
         const set = Effect.gen(function* () {
           // The turn may have ended, or the thread's modes changed, while this waited for the lock.
-          yield* check;
+          yield* userOrigin(check);
           yield* themes.apply(input).pipe(
             Effect.catchTags({
               EnvironmentThemeRefusedError: (error) =>
