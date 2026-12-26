@@ -12,6 +12,8 @@ import { useClosedViewStore } from "./closedViewStore";
 import { isLocalFile } from "./lib/localFiles";
 import { createTabMergedStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+import { pathAfterEntryChange } from "@t3tools/client-runtime/project-entry-changes";
+import type { ProjectEntryChange } from "@t3tools/contracts/project";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   decodeLinkedThreadSurface,
@@ -247,6 +249,8 @@ interface RightPanelStoreState {
     tabMode?: FileTabMode,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
+  /** Moves the file tabs a rename moved, and closes the ones a delete removed. */
+  followEntryChange: (ref: ScopedThreadRef, change: ProjectEntryChange) => void;
   /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
   settleFileReveal: (ref: ScopedThreadRef, relativePath: string, revealRequestId: number) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
@@ -1564,6 +1568,35 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }),
         );
       },
+      followEntryChange: (ref, change) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+            const closing = new Set<string>();
+            let { activeSurfaceId } = current;
+            const surfaces = current.surfaces.map((surface) => {
+              if (!isCheckoutFile(surface)) return surface;
+              const path = pathAfterEntryChange(surface.relativePath, change);
+              if (path === surface.relativePath) return surface;
+              if (path === null) {
+                closing.add(surface.id);
+                return surface;
+              }
+              const moved: FileSurface = { ...surface, id: `file:${path}`, relativePath: path };
+              if (activeSurfaceId === surface.id) activeSurfaceId = moved.id;
+              return moved;
+            });
+            if (
+              closing.size === 0 &&
+              surfaces.every((surface, i) => surface === current.surfaces[i])
+            )
+              return current;
+            const next = withoutSurfaces({ ...current, surfaces, activeSurfaceId }, closing);
+            // A delete made in the explorer leaves the explorer open when it closes the last tab.
+            return current.isOpen && !next.isOpen
+              ? upsertSurface(next, singletonSurface("files"))
+              : next;
+          }),
+        ),
       keepFile: (ref, requestedPath) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));

@@ -89,6 +89,7 @@ import {
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
+  ProjectChangeEntryError,
   ProjectMutationError,
 } from "@t3tools/contracts/project";
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
@@ -1211,6 +1212,8 @@ function projectFileFailureContext(
   error:
     | WorkspaceFileSystem.WorkspaceFileSystemError
     | WorkspaceFileSystem.WorkspaceFileChangedError
+    | WorkspaceFileSystem.WorkspaceEntryExistsError
+    | WorkspaceFileSystem.WorkspaceEntryNotFoundError
     | WorkspacePaths.WorkspacePathOutsideRootError
     | KnownWorkspaces.UnknownWorkspaceError,
 ): {
@@ -1243,6 +1246,10 @@ function projectFileFailureContext(
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
     case "WorkspaceFileChangedError":
       return { failure: "changed_on_disk", resolvedPath: error.resolvedPath };
+    case "WorkspaceEntryExistsError":
+      return { failure: "already_exists", resolvedPath: error.resolvedPath };
+    case "WorkspaceEntryNotFoundError":
+      return { failure: "not_found", resolvedPath: error.resolvedPath };
     default:
       return unexpectedCompatibilityError(error);
   }
@@ -4827,6 +4834,18 @@ const layerWsRpc = (
                   new ProjectWriteFileError({
                     cwd: input.cwd,
                     relativePath: input.relativePath,
+                    ...projectFileFailureContext(cause),
+                    cause,
+                  }),
+              ),
+            ),
+          [WS_METHODS.projectsChangeEntry]: (input) =>
+            workspaceFileSystem.changeEntry(input).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectChangeEntryError({
+                    cwd: input.cwd,
+                    relativePath: input.change.relativePath,
                     ...projectFileFailureContext(cause),
                     cause,
                   }),

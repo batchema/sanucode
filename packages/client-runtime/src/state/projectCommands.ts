@@ -285,6 +285,25 @@ export function createProjectEnvironmentAtoms<R, E>(
       label: "environment-data:projects:notebook",
       tag: WS_METHODS.projectsNotebook,
     }),
+    changeEntry: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:change-entry",
+      tag: WS_METHODS.projectsChangeEntry,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd]),
+      },
+      onSuccess: ({ environmentId, input }, registry, result) =>
+        Effect.sync(() => {
+          for (const path of new Set([input.change.relativePath, result.relativePath])) {
+            fileMetadata.refreshPath(
+              environmentId,
+              resolveWorkspaceFilePath(path, input.cwd),
+              registry,
+            );
+          }
+        }),
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,

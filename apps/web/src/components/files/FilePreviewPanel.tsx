@@ -2925,6 +2925,9 @@ function FilePreviewPanelContent({
                 }}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
+                onEntryChange={(change) =>
+                  useRightPanelStore.getState().followEntryChange(threadRef, change)
+                }
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {

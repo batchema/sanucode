@@ -358,6 +358,9 @@ import {
   NotebookError,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
+  ProjectChangeEntryError,
+  ProjectChangeEntryInput,
+  ProjectChangeEntryResult,
 } from "./project.ts";
 import {
   TerminalAttachInput,
@@ -564,6 +567,7 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsNotebook: "projects.notebook",
   projectsWriteFile: "projects.writeFile",
+  projectsChangeEntry: "projects.changeEntry",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -1895,6 +1899,12 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsChangeEntryRpc = Rpc.make(WS_METHODS.projectsChangeEntry, {
+  payload: ProjectChangeEntryInput,
+  success: ProjectChangeEntryResult,
+  error: Schema.Union([ProjectChangeEntryError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   payload: ProjectMutation,
   success: Project,
@@ -3040,6 +3050,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadsMoveWorkspaceRpc,
   WsProjectsNotebookRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsChangeEntryRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
