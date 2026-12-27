@@ -7822,13 +7822,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
-              options: described.options.flatMap((option) =>
-                option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
-                  ? [option]
-                  : projectApproval === undefined
-                    ? []
-                    : [{ ...option, label: "Always allow in this project", scope: "project" }],
-              ),
+              options: ownRequest?.canRememberHooks
+                ? McpProviderSessions.pushHookApprovalOptions
+                : described.options.flatMap((option) =>
+                    option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
+                      ? [option]
+                      : projectApproval === undefined
+                        ? []
+                        : [{ ...option, label: "Always allow in this project", scope: "project" }],
+                  ),
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7895,6 +7897,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 context.input.threadId,
                 payload.message,
                 response.action === "accept",
+                resolved === "acceptAlways" ? ownRequest.id : undefined,
               );
             }
             return response;

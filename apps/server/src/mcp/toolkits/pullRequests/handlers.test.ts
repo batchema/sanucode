@@ -1919,6 +1919,45 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           }).pipe(Effect.provide(McpProviderSessions.layer)),
         );
 
+        it.effect(
+          "remembers only the hook digest approved in the app and rechecks it on each push",
+          () =>
+            Effect.gen(function* () {
+              const { sessions, provide } = yield* shown;
+              let digest = "digest-1";
+              const git = hooked(() => digest);
+              const harness = yield* makeHarness({ thread: lowerThread(), git });
+              // An earlier call asked the same question but never returned to collect its answer.
+              yield* ask(harness, provide);
+              const abandoned = yield* sessions.findApprovalRequest(THREAD_ID, QUESTION);
+              for (const version of ["digest-1", "digest-2"]) {
+                digest = version;
+                const state = yield* ask(harness, provide);
+                const message = QUESTION.replace("digest-1", digest);
+                const request = yield* sessions.findApprovalRequest(THREAD_ID, message);
+                yield* sessions.answerApprovalRequests(THREAD_ID, message, true, request?.id);
+                yield* harness
+                  .call("pull_request_create", args)
+                  .pipe(provide(asClient(true, { action: "accept", state })));
+              }
+              // Switching back to a worktree with a different path must not evict its approval.
+              for (const version of ["digest-1", "digest-2"]) {
+                digest = version;
+                yield* harness.call("pull_request_create", args).pipe(provide(asClient(true)));
+                expect(git.attempts.at(-1)).toEqual({ approvedDigest: digest });
+              }
+              expect(
+                (yield* sessions.takeApprovalRequest(THREAD_ID, abandoned!.id))?.approved,
+              ).toBe(true);
+              digest = "digest-3";
+              const changed = yield* ask(harness, provide);
+              expect(changed).toMatch(/^digest-3 1 request=/);
+              yield* harness
+                .call("pull_request_create", args)
+                .pipe(provide(asClient(true, { action: "decline", state: changed })), Effect.flip);
+            }).pipe(Effect.provide(McpProviderSessions.layer)),
+        );
+
         it.effect("pushes once the person approved the request in the app", () =>
           Effect.gen(function* () {
             const { sessions, provide } = yield* shown;

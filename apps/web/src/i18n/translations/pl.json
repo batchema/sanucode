@@ -1511,6 +1511,7 @@
   "ce2c6aa6b8e857c1": [["count", "plural", { "few": [["count"], " repozytoria"], "many": [["count"], " repozytoriów"], "one": [["count"], " repozytorium"], "other": [["count"], " repozytoriów"] }]],
   "a413c99814db28ad": "Zatwierdzanie hooków push",
   "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
+  "09d1f0b10ac06152": "Sanu Code zapyta ponownie, jeśli zmienią się wymienione pliki hooków lub polecenia. Wywoływane przez nie skrypty mogą się zmienić bez ponownego pytania.",
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",

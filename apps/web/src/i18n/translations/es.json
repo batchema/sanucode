@@ -1154,6 +1154,7 @@
   "ce2c6aa6b8e857c1": [["count", "plural", { "one": [["count"], " repositorio"], "other": [["count"], " repositorios"] }]],
   "a413c99814db28ad": "Aprobación de hooks de push",
   "c28f422543af48ca": "Permitir siempre en este proyecto",
+  "09d1f0b10ac06152": "Sanu Code volverá a preguntar si cambian los archivos de hooks o los comandos de la lista. Los scripts que ejecutan pueden cambiar sin que se vuelva a pedir permiso.",
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
   "cd0fd292769f4198": "Archivo de hook",
   "86fd5e56fce46f08": "Hook configurado",

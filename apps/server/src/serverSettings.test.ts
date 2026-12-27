@@ -112,6 +112,35 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect(
+    "keeps distinct push hook approvals across worktrees and revokes only the displayed version",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const original = {
+          projectId: ProjectId.make("first"),
+          instanceId: ProviderInstanceId.make("codex"),
+          digest: "original",
+        };
+        const other = { ...original, instanceId: ProviderInstanceId.make("claude") };
+        const another = { ...original, projectId: ProjectId.make("second") };
+        const updated = { ...original, digest: "updated" };
+        for (const grant of [original, other, another, updated, updated]) {
+          yield* service.updateSettings({ rememberPushHookApproval: grant });
+        }
+        assert.sameDeepMembers(
+          [...(yield* service.getSettings).pushHookApprovals],
+          [original, other, another, updated],
+        );
+        const stale = yield* service.updateSettings({ revokePushHookApprovals: [original] });
+        assert.sameDeepMembers([...stale.pushHookApprovals], [other, another, updated]);
+        const revoked = yield* service.updateSettings({
+          revokePushHookApprovals: [updated, another],
+        });
+        assert.deepEqual(revoked.pushHookApprovals, [other]);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and revokes one Codex tool approval without losing another", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

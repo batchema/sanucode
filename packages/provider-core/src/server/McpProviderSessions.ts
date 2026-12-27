@@ -2,7 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderApprovalPushHooks } from "@t3tools/contracts/providerPolicy";
+import type {
+  ProviderApprovalOption,
+  ProviderApprovalPushHooks,
+} from "@t3tools/contracts/providerPolicy";
 import type { McpStartupFailure } from "@t3tools/contracts/server";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
@@ -48,11 +51,25 @@ interface KeptToolResult {
   readonly output: Record<string, unknown>;
 }
 
+export const pushHookApprovalOptions = [
+  { decision: "cancel", label: "Cancel" },
+  { decision: "decline", label: "Decline" },
+  { decision: "accept", label: "Approve" },
+  {
+    decision: "acceptAlways",
+    scope: "project",
+    label: "Always allow in this project",
+    warning:
+      "Sanu Code asks again if the listed hook files or commands change. Scripts they call can change without another prompt.",
+  },
+] as const satisfies readonly ProviderApprovalOption[];
+
 /** What one of T3's own MCP tools is asking the person behind a thread to approve. */
 export interface T3ApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+  readonly canRememberHooks?: boolean | undefined;
   /** What an answer is given for; an answer to another state does not count for this request. */
   readonly state?: string | undefined;
 }
@@ -60,7 +77,7 @@ export interface T3ApprovalRequest {
 /** A request T3 is waiting on, and what the person answered once an adapter has shown it. */
 export interface KeptApprovalRequest extends T3ApprovalRequest {
   readonly id: string;
-  readonly approved?: boolean | undefined;
+  readonly approved?: boolean | "always" | undefined;
 }
 
 interface ToolResultState {
@@ -178,6 +195,7 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       message: string,
       approved: boolean,
+      rememberId?: string,
     ) => Effect.Effect<void>;
     // Ends the request and returns it as it was, with the person's answer if one was given.
     readonly takeApprovalRequest: (
@@ -592,9 +610,13 @@ const make = Effect.gen(function* () {
     findApprovalRequest: Effect.fn("McpProviderSessions.findApprovalRequest")(
       function (threadId, message) {
         return Ref.get(store).pipe(
-          Effect.map((current) =>
-            current.approvalRequests.get(threadId)?.find((kept) => kept.message === message),
-          ),
+          Effect.map((current) => {
+            // A stopped call can leave an identical question behind until the session ends.
+            const matches = current.approvalRequests
+              .get(threadId)
+              ?.filter((kept) => kept.message === message);
+            return matches?.findLast((kept) => kept.approved === undefined) ?? matches?.at(-1);
+          }),
         );
       },
     ),
@@ -632,7 +654,7 @@ const make = Effect.gen(function* () {
       },
     ),
     answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
-      function (threadId, message, approved) {
+      function (threadId, message, approved, rememberId) {
         return Ref.update(store, (current) => {
           const kept = current.approvalRequests.get(threadId);
           // A request's first answer stands.
@@ -643,7 +665,17 @@ const make = Effect.gen(function* () {
             ...current,
             approvalRequests: new Map(current.approvalRequests).set(
               threadId,
-              kept.map((request) => (waits(request) ? { ...request, approved } : request)),
+              kept.map((request) => {
+                if (!waits(request)) return request;
+                // Identical prompts can be pending together. Only persist the request the card named.
+                return {
+                  ...request,
+                  approved:
+                    approved && request.canRememberHooks && request.id === rememberId
+                      ? ("always" as const)
+                      : approved,
+                };
+              }),
             ),
           };
         });

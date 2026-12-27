@@ -21,10 +21,12 @@ Open **Settings → Tools → T3 Code tools** to revoke an approval. On mobile, 
 
 ## Git push hooks below Full access
 
-When an agent below **Full access** opens a PR using T3 Code's built-in pull request tool and the push would execute local Git hooks (`pre-push`, `reference-transaction`, or `hook.<name>.command`), T3 Code prompts you every time—naming the branch and hook files/commands—before pushing.
+When an agent below **Full access** opens a PR using T3 Code's built-in pull request tool and the push would execute local Git hooks (`pre-push`, `reference-transaction`, or `hook.<name>.command`), Sanu Code shows the branch and hook files or commands before pushing. **Approve** allows one push. In Codex and Claude threads, choose **Always allow in this project** to reuse the approval across threads with the same provider instance. On desktop and web, open the **…** menu to find it.
+
+Sanu Code asks again for each new combination of hook files, paths and configured commands. Worktrees can have different hook paths. Switching back to an approved version reuses its grant. Scripts the hooks call can change without another prompt, so only remember hooks you trust. Revoke a saved approval under **T3 Code tools** in Settings as described above.
 
 - Sanu Code skips recognized Husky and Vite+ launchers when the project has no corresponding hook script. A new or modified launcher or runner may still prompt.
-- Declining cancels the push. There is no "always allow" option, and Plan mode prompts too.
+- Declining cancels the push. Plan mode follows the same approval rules.
 - Providers that can't show this prompt push without running hooks and inform the agent.
 - Direct shell commands (`git push`, `gh pr create`) follow the provider's normal command approval rules instead.
 
