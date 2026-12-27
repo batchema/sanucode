@@ -12009,6 +12009,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       "",
     ].join("\n");
 
+    it.effect("pushes without approval only when the stock hook runner has no script", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const husky = NodePath.join(repo.cwd, ".husky");
+        yield* git(repo.cwd, ["config", "core.hooksPath", ".husky/_"]);
+        NodeFS.mkdirSync(NodePath.join(husky, "_"), { recursive: true });
+        const hook = NodePath.join(husky, "_", "pre-push");
+        const runner = NodePath.join(husky, "_", "h");
+        NodeFS.writeFileSync(hook, HUSKY_SHIM, { mode: 0o755 });
+        NodeFS.writeFileSync(runner, HUSKY_RUNNER);
+        NodeFS.writeFileSync(NodePath.join(husky, "pre-commit"), "echo commit\n");
+        assert.isNull(yield* repo.driver.pushHooks(repo.cwd));
+
+        // A group piped into another command can still run it despite the early exit.
+        const grouped = HUSKY_RUNNER.replace("n=$(basename", "{\nn=$(basename");
+        NodeFS.writeFileSync(runner, `${grouped}} | echo ran >> '${repo.ran}'\n`);
+        assert.deepEqual((yield* repo.driver.pushHooks(repo.cwd))?.files, [hook, runner]);
+        const refused = yield* repo.push(null).pipe(Effect.flip);
+        assert.instanceOf(refused.cause, GitVcsDriver.PushHooksUnapprovedError);
+        assert.equal(repo.hooksRun(), "");
+
+        NodeFS.writeFileSync(runner, HUSKY_RUNNER);
+        NodeFS.writeFileSync(hook, HUSKY_SHIM + "\necho check\n");
+        assert.deepEqual((yield* repo.driver.pushHooks(repo.cwd))?.files, [hook]);
+
+        NodeFS.writeFileSync(hook, HUSKY_SHIM + "\n");
+        assert.deepInclude(yield* repo.push(null), { status: "pushed" });
+      }),
+    );
+
     it.effect("an approval of a husky hook covers the script husky runs for it", () =>
       Effect.gen(function* () {
         const repo = yield* repoToPush();
@@ -12024,7 +12054,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             NodePath.join(husky, "pre-push"),
             `. "$(dirname "$0")/label.sh"\necho "${word} $label $1" >> '${repo.ran}'\n`,
           );
+        assert.isNull(yield* repo.driver.pushHooks(repo.cwd));
         writeScript("ran");
+        const unapproved = yield* repo.push(null).pipe(Effect.flip);
+        assert.instanceOf(unapproved.cause, GitVcsDriver.PushHooksUnapprovedError);
+        assert.equal(repo.hooksRun(), "");
         // The runner reads these from whoever runs the suite; here it gets none of them.
         const home = yield* makeTmpDir("git-husky-home-");
         const env = { ...(yield* HostProcess.Environment), HOME: home, XDG_CONFIG_HOME: home };

@@ -1627,6 +1627,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // starts the script of the hook's name one directory up.
   const SHIM_FOR_SCRIPT_ABOVE = '#!/usr/bin/env sh\n. "$(dirname "$0")/h"';
 
+  // Match the whole runner before skipping it. A shell group can pipe into another
+  // command even when the missing-script check exits early.
+  const STOCK_RUNNER_SHA256 = new Set([
+    "70200b200ca709b0622784f93839a5b2872333a917a09afddefd7dc2d8cdc680", // Husky 9.1.7
+    "ecb70188693fccecfc9cf69e986fc6d04268887dbf99f37906fd823a81181b40", // Vite+ 1.7.0
+    "224b5c09f0b79c5e2e8844b746f3ba8c9861d4d27bc196e26fa537afee53ee06", // Vite+ 1.8.0
+    "6d1808d21401aa87585eeb12b15a255e2aff9803af4874a4120352ef942babc8", // Vite+ 1.9.0
+  ]);
+
   /** A `hook.<name>` section of Git's configuration: Git 2.54 and later run these beside the hook files. */
   interface ConfiguredHook {
     readonly name: string;
@@ -1742,14 +1751,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const file = path.join(hooksDir, name);
       const contents = yield* read(file, true);
       if (contents === null) continue;
-      hooks.push({ name, file });
-      covered.set(file, contents);
-      const text = new TextDecoder().decode(contents).replaceAll("\r\n", "\n").trim();
-      if (text !== SHIM_FOR_SCRIPT_ABOVE) continue;
-      for (const named of [path.join(hooksDir, "h"), path.join(path.dirname(hooksDir), name)]) {
-        const more = yield* read(named, false);
-        if (more !== null) covered.set(named, more);
+      const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(contents);
+      if (text.replaceAll("\r\n", "\n").trim() === SHIM_FOR_SCRIPT_ABOVE) {
+        const runnerPath = path.join(hooksDir, "h");
+        const scriptPath = path.join(path.dirname(hooksDir), name);
+        const runner = yield* read(runnerPath, false);
+        const script = yield* read(scriptPath, false);
+        const stockShim = text === SHIM_FOR_SCRIPT_ABOVE || text === SHIM_FOR_SCRIPT_ABOVE + "\n";
+        if (stockShim && script === null && runner !== null) {
+          const hash = yield* digest.digest(Digest.sha256, runner);
+          if (STOCK_RUNNER_SHA256.has(Hex.encode(hash))) continue;
+        }
+        covered.set(file, contents);
+        if (runner !== null) covered.set(runnerPath, runner);
+        if (script !== null) covered.set(scriptPath, script);
+      } else {
+        covered.set(file, contents);
       }
+      hooks.push({ name, file });
     }
     const configured = yield* readConfiguredHooks(cwd);
     const onPush = configured.filter((hook) => hook.pushEvents.length > 0);
