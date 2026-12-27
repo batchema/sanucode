@@ -87,12 +87,29 @@ function resolveCommentAnchorRect({ source, range, clickedAt }: AssistantCitatio
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
-export const citationCardClassName =
-  "block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50";
+export const citationSurfaceClassName =
+  "block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm wrap-break-word dark:bg-black/35";
 
-export function CitationCardTitle({ children }: { children: ReactNode }) {
+export const citationCardClassName = cn(
+  citationSurfaceClassName,
+  "text-muted-foreground! no-underline! hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:hover:bg-black/50",
+);
+
+export function CitationCardTitle({
+  children,
+  path = false,
+}: {
+  children: ReactNode;
+  path?: boolean;
+}) {
   return (
-    <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
+    <span
+      className={cn(
+        "block text-xs font-medium text-foreground/80",
+        path ? "wrap-anywhere" : "truncate",
+      )}
+      dir={path ? "ltr" : "auto"}
+    >
       {children}
     </span>
   );

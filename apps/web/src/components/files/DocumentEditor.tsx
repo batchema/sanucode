@@ -1,3 +1,4 @@
+import { quoteWriterPassage } from "@t3tools/client-runtime/user-message";
 import { useGT } from "gt-react";
 import {
   BoldIcon,
@@ -43,12 +44,7 @@ import { setProjectFileQueryData } from "./projectFilesQueryState";
 import { DocumentAssistant } from "./DocumentAssistant";
 import { WriterReview } from "./WriterReview";
 import { WriterSelection, type WriterSelectionHandle } from "./WriterSelection";
-import {
-  addWriterRequest,
-  quotePassage,
-  replacementFence,
-  useWriterRequests,
-} from "./WriterSuggestions";
+import { addWriterRequest, replacementFence, useWriterRequests } from "./WriterSuggestions";
 
 const VIM = "Vim";
 const DocumentWidth = Schema.Literals(["comfortable", "wide", "full"]);
@@ -341,7 +337,7 @@ export default function DocumentEditor(props: Props) {
         environmentId={environmentId}
         documentKey={ownerKey}
         onQuote={(passage, comment, action) => {
-          const parts = [quotePassage(relativePath, passage.markdown)];
+          const parts = [quoteWriterPassage(relativePath, passage.markdown)];
           if (comment) parts.push(comment);
           const request = action === "edit" ? { ...passage, id: randomUUID().slice(0, 8) } : null;
           if (request) {
