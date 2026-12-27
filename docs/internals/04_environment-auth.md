@@ -97,6 +97,9 @@ model.
   the person is asked about the hooks as they are now; if none is left to run, the push goes ahead
   with hooks off and no request. A hook file or a setting that cannot be read (anything but a
   missing file) fails the push: unknown never counts as no hook.
+  Husky and Vite+ install launchers even for hooks the project doesn't use. When the project
+  script is absent and the launcher and complete runner are recognized, the driver omits the
+  launcher from both the approval and the push. An unfamiliar runner still needs approval.
   The approved push gets a hooks directory of its own for as long as it runs, made under
   `push-hooks` in the server's state directory (outside every checkout, and not the system temp
   directory), holding one launcher per approved hook that starts the hook by its own path (so
