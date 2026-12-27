@@ -18,6 +18,7 @@ import {
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  splitWriterPassages,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
@@ -94,6 +95,7 @@ import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCar
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
+  quoteCardProps,
   goToCitedMessage,
   openAssistantCitationSheet,
   citeSelection,
@@ -518,6 +520,17 @@ function UserMessageBubbleContent(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const theme = useTheme();
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
+  const renderMarkdown = (markdown: string, key = 0) => (
+    <MessageMarkdown
+      key={key}
+      threadRef={props.threadRef}
+      workspaceRoot={workspaceRoot}
+      text={markdown}
+      variant="userBubble"
+      reply={props.reply}
+    />
+  );
+  const parts = props.markdown ? splitWriterPassages(props.markdown) : null;
   return (
     <>
       {props.citations.length > 0 ? (
@@ -587,14 +600,21 @@ function UserMessageBubbleContent(props: {
           />
         ),
       )}
-      {props.markdown !== null ? (
-        <MessageMarkdown
-          threadRef={props.threadRef}
-          workspaceRoot={workspaceRoot}
-          text={props.markdown}
-          variant="userBubble"
-          reply={props.reply}
-        />
+      {parts ? (
+        parts.map(({ start, path, markdown }) =>
+          path ? (
+            <View key={start} {...quoteCardProps(theme)}>
+              <Text fontSize={12} fontWeight="medium" color={theme.userBubbleForeground}>
+                {path}
+              </Text>
+              {renderMarkdown(markdown)}
+            </View>
+          ) : (
+            renderMarkdown(markdown, start)
+          ),
+        )
+      ) : props.markdown !== null ? (
+        renderMarkdown(props.markdown)
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
           {props.shown}

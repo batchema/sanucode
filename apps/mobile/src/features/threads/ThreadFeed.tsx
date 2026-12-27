@@ -114,6 +114,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  splitWriterPassages,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -3460,6 +3461,28 @@ function UserMessageContent(props: UserMessageContentProps) {
 }
 
 function UserMessageMarkdownContent(props: UserMessageContentProps) {
+  const parts = splitWriterPassages(props.text);
+  if (!parts) return <UserMessageMarkdown {...props} />;
+  return (
+    <View className="gap-2.5">
+      {parts.map(({ start, path, markdown }) =>
+        path ? (
+          <View
+            key={start}
+            className="min-w-0 rounded-lg bg-user-bubble-foreground/10 px-2.5 py-1.5"
+          >
+            <Text className="text-xs font-t3-medium text-user-bubble-foreground">{path}</Text>
+            <UserMessageMarkdown {...props} text={markdown} />
+          </View>
+        ) : (
+          <UserMessageMarkdown key={start} {...props} text={markdown} />
+        ),
+      )}
+    </View>
+  );
+}
+
+function UserMessageMarkdown(props: UserMessageContentProps) {
   const text = props.text;
   const models = useModelMentions(props.environmentId, text);
   const messages = useMessages();

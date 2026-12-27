@@ -20,6 +20,7 @@ import {
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  splitWriterPassages,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
@@ -106,6 +107,7 @@ import {
 } from "./TimelineRowParts";
 import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
+import { CitationCardTitle, citationSurfaceClassName } from "./AssistantCitationChip";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
   LONE_IMAGE_MIN_SIDE_PX,
@@ -1589,18 +1591,36 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     }
     return props.renderContextReference ? props.renderContextReference(reference) : reference.label;
   };
-  return (
+  const renderMarkdown = (markdown: string, quoted = false) => (
     <ChatMarkdown
-      text={text}
+      text={markdown}
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
       skills={props.skills}
-      className="text-message-foreground user-message-markdown"
+      className={cn("text-message-foreground user-message-markdown", quoted && "leading-5")}
       lineBreaks
       parseRawHtml={false}
       extensions={USER_MESSAGE_MARKDOWN}
       renderContextReference={secrets.length ? renderReference : props.renderContextReference}
       headingLevelOffset={MESSAGE_HEADING_LEVEL}
     />
+  );
+  const parts = splitWriterPassages(text);
+  if (!parts) return renderMarkdown(text);
+  return (
+    <div className="flex min-w-0 flex-col gap-2.5">
+      {parts.map(({ start, path, markdown }) =>
+        path ? (
+          <div key={start} className={citationSurfaceClassName}>
+            <CitationCardTitle path>{path}</CitationCardTitle>
+            {renderMarkdown(markdown, true)}
+          </div>
+        ) : (
+          <div key={start} className="min-w-0">
+            {renderMarkdown(markdown)}
+          </div>
+        ),
+      )}
+    </div>
   );
 });
