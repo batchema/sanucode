@@ -290,7 +290,30 @@ export function approvalTextParts(
 }
 
 export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");
-export const PROJECT_APPROVAL_LABEL = msg("Always allow in this project");
+const PROJECT_APPROVAL_LABEL = msg("Always allow in this project");
+const PUSH_HOOKS_WARNING = msg(
+  "Sanu Code asks again if the listed hook files or commands change. Scripts they call can change without another prompt.",
+);
+
+export function visibleApprovalOptions(
+  options: readonly ProviderApprovalOption[],
+  canRemember: boolean,
+  resolve: M,
+) {
+  return options
+    .filter((option) => option.scope !== "project" || canRemember)
+    .map((option) =>
+      option.scope === "project"
+        ? {
+            ...option,
+            label: resolve(PROJECT_APPROVAL_LABEL),
+            ...(option.warning === PUSH_HOOKS_WARNING
+              ? { warning: resolve(PUSH_HOOKS_WARNING) }
+              : {}),
+          }
+        : option,
+    );
+}
 export const PUSH_HOOKS_APPROVAL_QUESTION = msg("Run this repository's push hooks?");
 
 export interface ApprovalDetailRow {

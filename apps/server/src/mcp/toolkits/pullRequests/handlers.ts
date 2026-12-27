@@ -515,8 +515,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
   // The administrator's limit, fixed for the server's life as it is where turns start.
-  const maxRuntimeMode = (yield* ServerSettings.ServerSettingsService).managedPolicy?.limits
-    ?.maxRuntimeMode;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
 
   const commandId = (tag: string, threadId: ThreadId) =>
     random.uuidV4().pipe(
@@ -1551,22 +1551,46 @@ const make = Effect.gen(function* () {
             );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
         // commands wait for a person, so these do too: by the rule a worktree's commands follow.
-        const fullAccess =
-          TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) ===
-          "permitted";
+        const hookPolicy = TaskFolders.projectCommandsForAgent(
+          thread.linkOrigin,
+          thread,
+          maxRuntimeMode,
+        );
         let hooksSkipped = false;
+        let approvalSaveFailed = false;
         const createOnceApproved = Effect.gen(function* () {
           // A client asked by the last call's answer is back with the reply. It is read before
           // any push: a decline pushes nothing, whatever the hooks are by now.
           const reply = yield* McpClientInput.answered("push-hooks");
-          if (reply !== undefined && reply.answer !== "accepted") {
+          if (reply?.answer === "declined" || reply?.answer === "unconfirmed") {
             return yield* pushHooksRefused(reply.answer);
           }
           const approved = reply === undefined ? undefined : pushHooksRequestOf(reply.state);
-          let approvedDigest: string | null = approved?.digest ?? null;
+          const { thread: caller } =
+            yield* McpInvocationContext.requireMcpCapability("pull-requests");
+          const instanceId =
+            hookPolicy === "agent-below-full-access" ? caller?.providerInstanceId : undefined;
+          const remember = (digest: string) =>
+            instanceId === undefined
+              ? Effect.void
+              : serverSettings
+                  .updateSettings({
+                    rememberPushHookApproval: { projectId: project.id, instanceId, digest },
+                  })
+                  .pipe(
+                    Effect.catchTags({
+                      ServerSettingsError: () =>
+                        Effect.sync(() => {
+                          approvalSaveFailed = true;
+                        }),
+                    }),
+                  );
+          if (reply?.answer === "always" && approved) yield* remember(approved.digest);
+          let approvedDigest = approved?.digest ?? null;
+          let requests = approved?.request ?? 0;
           // A hook edited while the person reads the question is asked about again; the limit
           // bounds one that keeps changing.
-          for (let requests = approved?.request ?? 0; ; requests++) {
+          for (;;) {
             const outcome:
               | GitManager.GitCreatePullRequestResult
               | GitManager.GitPushHooksUnapprovedError = yield* create({ approvedDigest }).pipe(
@@ -1575,20 +1599,42 @@ const make = Effect.gen(function* () {
               }),
             );
             if (!isPushHooksUnapproved(outcome)) return outcome;
+            // Only Git knows which worktree will push. Retry once with its exact saved digest,
+            // which Git checks again before running the hooks.
+            if (approvedDigest === null && instanceId !== undefined) {
+              const remembered = yield* serverSettings.getSettings.pipe(
+                Effect.map((settings) =>
+                  settings.pushHookApprovals.some(
+                    (grant) =>
+                      grant.projectId === project.id &&
+                      grant.instanceId === instanceId &&
+                      grant.digest === outcome.digest,
+                  ),
+                ),
+                Effect.orElseSucceed(() => false),
+              );
+              if (remembered) {
+                approvedDigest = outcome.digest;
+                continue;
+              }
+            }
             if (requests >= PUSH_HOOKS_MAX_REQUESTS) {
               return yield* new PullRequestForgeError({
                 local: "push-hooks-changing",
                 detail: PUSH_HOOKS_KEPT_CHANGING,
               });
             }
+            requests++;
             const pushHooks = pushHooksNamed(cwd, outcome);
             const answer = yield* McpClientInput.askApproval({
               key: "push-hooks",
-              state: pushHooksRequestState(outcome, requests + 1),
+              state: pushHooksRequestState(outcome, requests),
               message: pushHooksQuestion(pushHooks, outcome),
               pushHooks,
+              canRememberHooks: instanceId !== undefined,
             });
-            if (answer === "accepted") {
+            if (answer === "accepted" || answer === "always") {
+              if (answer === "always") yield* remember(outcome.digest);
               approvedDigest = outcome.digest;
               continue;
             }
@@ -1604,7 +1650,7 @@ const make = Effect.gen(function* () {
               : pushHooksRefused(answer);
           }
         });
-        const created = yield* fullAccess
+        const created = yield* hookPolicy === "permitted"
           ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: createFailure }))
           : createOnceApproved;
         if (created.url === undefined) {
@@ -1634,6 +1680,9 @@ const make = Effect.gen(function* () {
             ? [`It is open, but not in a native stack: ${stacked.failure.message}`]
             : []),
           ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
+          ...(approvalSaveFailed
+            ? ["Sanu Code couldn't save the push hook approval. It applied to this push only."]
+            : []),
           ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
           ...(created.notDrafted === undefined
             ? []

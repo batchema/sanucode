@@ -1530,6 +1530,17 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+export const PushHookApproval = Schema.Struct({
+  projectId: ProjectId,
+  instanceId: ProviderInstanceId,
+  digest: TrimmedNonEmptyString,
+});
+export type PushHookApproval = typeof PushHookApproval.Type;
+
+export function pushHookApprovalKey(approval: PushHookApproval): string {
+  return JSON.stringify([approval.projectId, approval.instanceId, approval.digest]);
+}
+
 export const CodexMcpToolApproval = Schema.Struct({
   projectId: ProjectId,
   instanceId: ProviderInstanceId,
@@ -1833,6 +1844,9 @@ export const ServerSettings = Schema.Struct({
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
   /** MCP servers T3 adds to every provider session, keyed by server name. */
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  pushHookApprovals: Schema.Array(PushHookApproval).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   codexMcpToolApprovals: Schema.Array(CodexMcpToolApproval).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2338,6 +2352,8 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  rememberPushHookApproval: Schema.optionalKey(PushHookApproval),
+  revokePushHookApprovals: Schema.optionalKey(Schema.Array(PushHookApproval)),
   rememberCodexMcpToolApproval: Schema.optionalKey(CodexMcpToolApproval),
   revokeCodexMcpToolApprovals: Schema.optionalKey(Schema.Array(CodexMcpToolApproval)),
   setModelFavorites: Schema.optionalKey(
@@ -2580,6 +2596,7 @@ export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
   Struct.omit([
     "rememberCodexMcpToolApproval",
+    "rememberPushHookApproval",
     "telemetryTier",
     "telemetryTierUpdatedAt",
     "defaultTheme",

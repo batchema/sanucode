@@ -1019,7 +1019,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       serverName: "t3-code",
       asked: true,
       runtimeMode: "auto-accept-edits" as const,
-      decision: "accept" as const,
+      decision: "acceptAlways" as const,
       expectedOwn: true,
     },
     {
@@ -1069,7 +1069,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         });
         const sessions = yield* McpProviderSessions.McpProviderSessions;
         const ownAsked = asked
-          ? yield* sessions.recordApprovalRequest(harness.defaultThreadId, { message, pushHooks })
+          ? yield* sessions.recordApprovalRequest(harness.defaultThreadId, {
+              message,
+              pushHooks,
+              canRememberHooks: true,
+            })
           : undefined;
         // Another call's request answered while this one waits leaves this one T3 Code's own.
         const unrelated = yield* sessions.recordApprovalRequest(harness.defaultThreadId, {
@@ -1085,6 +1089,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         assert.deepInclude(item, { prompt: message });
         if (expectedOwn) {
           assert.deepInclude(item, { pushHooks });
+          assert.deepEqual(item?.options, McpProviderSessions.pushHookApprovalOptions);
           assert.notProperty(item, "appName");
         } else {
           assert.deepInclude(item, { appName: serverName });
@@ -1100,11 +1105,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         yield* turn.awaitTerminal();
         assert.deepEqual(
           response,
-          decision === "accept" ? { action: "accept", content: {} } : { action: "decline" },
+          decision !== "decline" ? { action: "accept", content: {} } : { action: "decline" },
         );
         if (ownAsked !== undefined) {
           const kept = yield* sessions.takeApprovalRequest(harness.defaultThreadId, ownAsked);
-          if (expectedOwn) assert.deepInclude(kept, { approved: decision === "accept" });
+          if (expectedOwn)
+            assert.deepInclude(kept, { approved: decision === "acceptAlways" ? "always" : false });
           else assert.notProperty(kept, "approved");
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

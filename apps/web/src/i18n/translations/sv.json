@@ -1167,6 +1167,7 @@
   "ce2c6aa6b8e857c1": [["count", "plural", { "one": [["count"], " repo"], "other": [["count"], " repon"] }]],
   "a413c99814db28ad": "Godkännande av push-hooks",
   "c28f422543af48ca": "Tillåt alltid i det här projektet",
+  "09d1f0b10ac06152": "Sanu Code frågar igen om de angivna hookfilerna eller kommandona ändras. Skript som de anropar kan ändras utan en ny fråga.",
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",

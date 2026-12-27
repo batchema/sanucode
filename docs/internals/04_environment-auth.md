@@ -124,6 +124,10 @@ model.
   (`McpClientInput.answered`): a decline pushes nothing, whatever the hooks are by then. A call
   asks at most three times; the request's state carries the count, so it holds across a
   sessionless client's calls. A client that cannot be asked gets the push with hooks off.
+  A settings writer can remember a Claude or Codex approval for this project and provider
+  instance. Only the app's answer on the recorded request can persist it. The tool passes the
+  matching saved digest through the same Git check as a one-time approval, after honoring any pending
+  reply. The digest includes absolute hook paths, so it can differ between worktrees.
   The Claude and Codex adapters never answer a request T3 Code's own tool made, whatever the
   turn's runtime mode and whatever was allowed for the session: it always reaches the person.
   In those threads the approval is the person's answer in the app, not the client's reply. The

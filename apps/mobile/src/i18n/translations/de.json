@@ -4271,6 +4271,7 @@
   "ce2c6aa6b8e857c1": [["count", "plural", { "one": [["count"], " Repository"], "other": [["count"], " Repositorys"] }]],
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
   "c28f422543af48ca": "In diesem Projekt immer erlauben",
+  "09d1f0b10ac06152": "Sanu Code fragt erneut, wenn sich die aufgeführten Hook-Dateien oder Befehle ändern. Aufgerufene Skripte können sich ohne erneute Nachfrage ändern.",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",

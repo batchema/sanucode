@@ -1,6 +1,12 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { CodexMcpToolApproval, ServerSettings } from "@t3tools/contracts/settings";
-import { msg } from "gt-i18n";
+import {
+  codexMcpToolApprovalKey,
+  pushHookApprovalKey,
+  type CodexMcpToolApproval,
+  type PushHookApproval,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import { msg, type M } from "gt-i18n";
 import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
@@ -62,6 +68,31 @@ export function isSettingsScopeConfigPending(
 export const T3_TOOLS_TITLE = msg("T3 Code tools");
 export const alwaysAllowedCount = (count: number) => msg`${{ count }} always allowed`;
 
+type ToolApproval = CodexMcpToolApproval | PushHookApproval;
+
+export function toolApprovals(settings: ServerSettings): ToolApproval[] {
+  return [...settings.codexMcpToolApprovals, ...settings.pushHookApprovals];
+}
+
+export function toolApprovalKey(approval: ToolApproval) {
+  return "tool" in approval ? codexMcpToolApprovalKey(approval) : pushHookApprovalKey(approval);
+}
+
+export function toolApprovalTitle(approval: ToolApproval, resolve: M) {
+  return "tool" in approval
+    ? approval.tool
+    : `${resolve(msg("Push hooks approval"))} · ${approval.digest.slice(0, 8)}`;
+}
+
+export function revokeToolApprovalsPatch(approvals: readonly ToolApproval[]) {
+  const tools = approvals.filter((approval) => "tool" in approval);
+  const hooks = approvals.filter((approval) => "digest" in approval);
+  return {
+    ...(tools.length ? { revokeCodexMcpToolApprovals: tools } : {}),
+    ...(hooks.length ? { revokePushHookApprovals: hooks } : {}),
+  };
+}
+
 export function projectToolApprovals(
   targets: readonly {
     readonly environment: { readonly environmentId: EnvironmentId; readonly label: string };
@@ -71,7 +102,7 @@ export function projectToolApprovals(
   groups: readonly ProjectGroup[],
 ) {
   return targets.flatMap(({ environment, projectId, settings }) =>
-    settings.codexMcpToolApprovals
+    toolApprovals(settings)
       .filter((approval) => projectId === null || approval.projectId === projectId)
       .map((approval) => {
         const group = groups.find(({ members }) =>
@@ -104,10 +135,10 @@ export function projectToolApprovals(
 export function revokeToolApprovalWrites(
   entries: readonly {
     readonly environmentId: EnvironmentId;
-    readonly approval: CodexMcpToolApproval;
+    readonly approval: ToolApproval;
   }[],
 ) {
-  const byEnvironment = new Map<EnvironmentId, CodexMcpToolApproval[]>();
+  const byEnvironment = new Map<EnvironmentId, ToolApproval[]>();
   for (const { environmentId, approval } of entries) {
     const approvals = byEnvironment.get(environmentId) ?? [];
     approvals.push(approval);
@@ -115,6 +146,6 @@ export function revokeToolApprovalWrites(
   }
   return Array.from(byEnvironment, ([environmentId, approvals]) => ({
     environmentId,
-    patch: { revokeCodexMcpToolApprovals: approvals },
+    patch: revokeToolApprovalsPatch(approvals),
   }));
 }
