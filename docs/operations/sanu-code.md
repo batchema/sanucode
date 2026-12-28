@@ -9,54 +9,69 @@ Install `vp` ([Install vp](../../README.md#install-vp)), clone the fork, and run
 
 ```sh
 vp i
-./scripts/sanucode install
+./scripts/sanucode link
 ```
 
 This links `sanucode` and its alias `sn` in `~/.local/bin` to that checkout, so `git pull` also
 updates the command. `sn help` lists every command. Sanu Code runs on the Node version pinned in
 `package.json`, even when a Node version manager such as nvm selects another one.
 
-| Command     | Does                                                                                           |
-| ----------- | ---------------------------------------------------------------------------------------------- |
-| `sn build`  | Builds the Sanu Code app (macOS)                                                               |
-| `sn update` | Installs that build in `/Applications` and restarts Sanu Code                                  |
-| `sn app`    | Opens the desktop app straight from the checkout                                               |
-| `sn`        | Opens the web app at `http://localhost:5733`. Open the `pairingUrl` it prints once per browser |
+| Command                         | What it does                                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `sn build`                      | Builds this checkout, including uncommitted edits                                              |
+| `sn install`                    | Installs the last local Mac build and restarts Sanu Code                                       |
+| `sn update`                     | Builds the fork’s latest `main` from GitHub, installs it and restarts the Mac app              |
+| `sn update --latest-sanuwriter` | Updates Sanu Code and includes the latest Sanu Writer from GitHub                              |
+| `sn link`                       | Points the CLI commands at this checkout                                                       |
+| `sn app`                        | Opens the desktop app straight from the checkout                                               |
+| `sn`                            | Opens the web app at `http://localhost:5733`. Open the `pairingUrl` it prints once per browser |
+
+If you used the old CLI, change `sn build && sn update` to `sn build && sn install` for local
+builds. To create the command links, use `./scripts/sanucode link` in place of
+`./scripts/sanucode install`.
 
 The app, `sn app`, and `sn` share their data and port, so run one at a time. `sn app` and `sn` run
 only while their command does; keep its terminal open while you need it, including from your phone.
 
 ## The Sanu Code app
 
-`sn build` makes Sanu Code a regular Mac app with its own name, data, and port, and `sn update`
-installs it beside T3 Code in `/Applications`. The build needs Rust and the Xcode Command Line Tools, names anything
-missing, and takes several minutes. Sanu Code can stay open while it builds, but `sn` and `sn app`
-cannot, because the build replaces the dependencies they run on. Keep the Clerk keys from
-`.env.example` out of your `.env`: with them, Sanu Code shows a T3 Connect sign-in that cannot
-finish.
+Sanu Code installs beside T3 Code in `/Applications`. Building takes several minutes and needs
+Rust and the Xcode Command Line Tools. Installing needs `tmux` (`brew install tmux`).
 
-In the installed Mac app, choose **Sanu Code → Build Latest**. The app builds the fork’s
-`main` branch in a temporary folder, leaving your checkout and running threads alone. Click
-the build item again to find the log.
+### Update from GitHub
 
-A private build reuses its bundled Markdown editor, so changes to Sanu Writer do not arrive on
-their own. Check **Also get the latest Sanu Writer** to build the editor from Sanu Writer’s `main`
-branch as well. Later builds keep that editor until you check it again. This needs Git access on
-this Mac to `batchema/sanuwriter` and `batchema/assistant-runtime`, both private. If the editor
-cannot be built, the whole build stops and the installed app stays as it is.
+Run `sn update` to build the fork’s `main` branch in a temporary folder. Your checkout and
+local build stay untouched. Once the build succeeds the app restarts immediately, interrupting
+local threads and terminals. Save your work first. The install log is in `~/.sanucode/update.log`.
 
-Choose **Restart Now**, **When Threads Finish**, or **Later**. Waiting includes queued local
-work and threads waiting for your input. You can choose **Cancel Scheduled Restart** from the
-same menu. **Restart & Update** reopens the prompt. Save your work first, including anything
-running in local terminals. Independent remote servers keep running.
+To choose when to restart, use **Sanu Code → Build Latest** in the Mac app. Click the build item
+again to find the log. Choose **Restart Now**, **When Threads Finish**, or **Later**. Waiting
+includes queued local work and threads waiting for your input. You can choose **Cancel Scheduled
+Restart** from the same menu. **Restart & Update** reopens the prompt. Independent remote servers
+keep running.
 
-The menu requires the build tools above and `tmux`. It stages its build separately from
-`sn build`. To install a build from your checkout instead, run `sn build`, then `sn update`. `sn update` quits Sanu Code, installs
-the build, and opens the app again, so an agent in Sanu Code can run it as its last step; its turn
-ends when the app quits. It needs `tmux` (`brew install tmux`) and logs to
-`~/.sanucode/update.log`.
+Both routes reuse the installed Sanu Writer bundle if present. To refresh it too, run
+`sn update --latest-sanuwriter` or check **Also get the latest Sanu Writer** in the menu.
+Building Sanu Writer’s `main` branch needs Git access to `batchema/sanuwriter` and
+`batchema/assistant-runtime`, both private. If that build fails, the installed app stays as it is.
 
-On macOS, **Settings → About → Code signing** applies to the next **Build Latest** or
+### Install from your checkout
+
+Run `sn build`, then `sn install`. The first command replaces the dependencies used by `sn` and
+`sn app`, so stop those before building. The installed app can stay open during the build.
+Keep the Clerk keys from `.env.example` out of your `.env` to avoid a T3 Connect sign-in that
+cannot finish.
+
+A local build only bundles Sanu Writer when you supply its editor module through
+`SANU_EDITOR_PATH`. If you install a build without it, use `sn update --latest-sanuwriter`
+to include Sanu Writer again.
+
+Both `sn install` and `sn update` restart the app in a detached process. An agent in Sanu Code
+can run either as its last step. Its turn ends when the app quits.
+
+### Code signing
+
+On macOS, **Settings → About → Code signing** applies to **Build Latest**, `sn update` and
 `sn build` on this Mac. **Automatic** uses the only valid Apple Development certificate
 in Keychain. If there are none or several, it uses **Ad hoc** signing, which can cause
 macOS to ask for access again after updates. Choose a specific certificate to keep a
@@ -123,7 +138,7 @@ unique to this fork only work on machines that run Sanu Code.
 
 ## Day to day
 
-- Update with `git pull` in the checkout, then run `sn build` and `sn update`, or restart `sn`.
+- Update the Mac app with `sn update`. For the web app, pull changes in the checkout and restart `sn`.
 - Keep T3 Code installed as a fallback, but never run agents in the same worktree from both apps.
 - Once you stop using T3 Code, remove its environment from your phone and other clients.
 
@@ -134,7 +149,7 @@ Use a checkout dedicated to the server. It needs systemd user services, Tailscal
 `~/.local/share/vite-plus/bin`, then run these commands as the user who owns the projects.
 
 ```sh
-./scripts/sanucode install
+./scripts/sanucode link
 sn build
 sn up
 sn status
