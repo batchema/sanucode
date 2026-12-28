@@ -64,7 +64,7 @@ export const make = Effect.gen(function* () {
   const idle = localThreadsIdle(path.join(stateDir, "statev2.sqlite")).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
-  const run = (...args: ["menu-build"] | ["menu-build", "--latest-editor"] | ["menu-update"]) =>
+  const run = (...args: ["menu-build"] | ["menu-build", "--latest-sanuwriter"] | ["menu-update"]) =>
     spawner
       .exitCode(
         ChildProcess.make("/bin/sh", [script, ...args], {
@@ -177,7 +177,7 @@ export const make = Effect.gen(function* () {
     building = true;
     yield* refresh;
     const success = yield* checkboxChecked
-      ? run("menu-build", "--latest-editor")
+      ? run("menu-build", "--latest-sanuwriter")
       : run("menu-build");
     building = false;
     if (success) ready = true;
