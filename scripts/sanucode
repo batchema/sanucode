@@ -237,17 +237,25 @@ case "$action" in
     else
       editor="$app/Contents/Resources/sanucode-update/editor.js"
     fi
-    /usr/bin/shlock -p "$$" -f "$home/menu-build.lock" || {
-      if [ "$action" = menu-build ]; then exec >>"$home/build.log" 2>&1; fi
-      echo "Another Sanu Code build is running." >&2
-      exit 1
+    acquire_lock() {
+      /usr/bin/shlock -p "$$" -f "$1" || {
+        if [ "$action" = menu-build ]; then exec >>"$home/build.log" 2>&1; fi
+        echo "Another Sanu Code build is running." >&2
+        exit 1
+      }
     }
-    work="$home/menu-build.work"
-    trap 'rm -rf "$work"; rm -f "$home/menu-build.lock"' EXIT
+    lock="$home/update.lock"
+    work="$home/update.work"
+    acquire_lock "$lock"
+    trap 'rm -f "$lock"' EXIT
+    # Older app bundles and checkouts only check this lock before replacing staged builds.
+    legacy="$home/menu-build.lock"
+    acquire_lock "$legacy"
+    trap 'rm -rf "$work"; rm -f "$legacy" "$lock"' EXIT
     if [ "$action" = menu-build ]; then exec >"$home/build.log" 2>&1; fi
     command -v tmux >/dev/null || { echo "Install tmux to restart Sanu Code." >&2; exit 1; }
     # An unclean quit can leave the last temporary checkout behind.
-    rm -rf "$work"
+    rm -rf "$work" "$home/menu-build.work"
     mkdir "$work"
     # The user may switch branches in the linked checkout while the update builds.
     if [ "$action" = update ]; then cp "$script" "$work/sanucode"; fi
