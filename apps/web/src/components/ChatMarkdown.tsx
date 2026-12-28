@@ -163,7 +163,7 @@ import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primar
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "../rightPanelStore";
-import { FileLinkOpenerContext } from "./files/fileLinkOpener";
+import { FileLinkOpenerContext, openFileLinkInPanel } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -1207,6 +1207,7 @@ function useChatMarkdownState(
     fileLinkMeta: MarkdownFileLinkMeta,
     panelPath: string,
     isDirectory: boolean,
+    skipDialog: boolean,
   ) => {
     if (!threadRef) return;
     if (isDirectory) {
@@ -1215,8 +1216,9 @@ function useChatMarkdownState(
         .openFile(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd));
       return;
     }
+    const open = skipDialog ? openFileLinkInPanel : openFileLink;
     const openAt = (path: string) =>
-      openFileLink(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
+      open(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -1333,7 +1335,9 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path, isDirectory) => openFileInPanel(fileLinkMeta, path, isDirectory)}
+        onOpenInPanel={(path, isDirectory, skipDialog) =>
+          openFileInPanel(fileLinkMeta, path, isDirectory, skipDialog)
+        }
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia

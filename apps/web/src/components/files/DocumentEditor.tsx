@@ -14,6 +14,7 @@ import {
   MessageCircleIcon,
 } from "lucide-react";
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { mountEditor, type DocumentHandle } from "virtual:document-editor";
@@ -40,6 +41,8 @@ import {
   type FilePendingListener,
   type FileSaveTarget,
 } from "./fileSaveSessions";
+import { GoToLineControl } from "./GoToLineControl";
+import { markdownPlaces } from "./previewPosition";
 import { setProjectFileQueryData } from "./projectFilesQueryState";
 import { DocumentAssistant } from "./DocumentAssistant";
 import { WriterReview } from "./WriterReview";
@@ -57,6 +60,11 @@ type Props = FileSaveTarget & {
   threadRef?: ScopedThreadRef | undefined;
   onPendingChange: FilePendingListener;
   onUnavailable: () => void;
+  /** Names the file in the place memory it shares with the source view. */
+  positionKey: string | null;
+  /** The line a link opened, marked while it is the one being read. */
+  linkedLine: number | null;
+  toolbarSlot: HTMLElement | null;
   readSelection: React.Ref<() => string>;
   insertQuote: React.Ref<(quote: string) => void>;
 };
@@ -70,6 +78,7 @@ export default function DocumentEditor(props: Props) {
     readOnly,
     composerDraftTarget,
     onPendingChange,
+    positionKey,
   } = props;
   const gt = useGT();
   const container = useRef<HTMLDivElement>(null);
@@ -121,6 +130,7 @@ export default function DocumentEditor(props: Props) {
   };
   const [chat, setChat] = useState<"closed" | "open" | "hidden">("closed");
   const [version, setVersion] = useState(0);
+  const [canGoToLine, setCanGoToLine] = useState(false);
   const [rewriting, setRewriting] = useState<"chat" | "review" | null>(null);
   const selectionActions = useRef<WriterSelectionHandle>(null);
   const composerHandle = useComposerHandleContext();
@@ -158,6 +168,22 @@ export default function DocumentEditor(props: Props) {
       },
     });
   });
+  const rememberPlace = useStableCallback(() => {
+    if (!container.current?.offsetHeight) return;
+    const place = handle.current?.place?.();
+    if (place) markdownPlaces.set(positionKey, { ...place, from: "writer" });
+  });
+  const restorePlace = useStableCallback(() => {
+    const { linkedLine } = props;
+    const place =
+      markdownPlaces.get(positionKey) ??
+      (linkedLine === null ? null : { line: linkedLine, offset: null });
+    if (!place) return;
+    handle.current?.goToLine?.(place.line, {
+      ...(place.offset === null ? {} : { offset: place.offset }),
+      mark: place.line === linkedLine,
+    });
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize external file replacements, keeping the editor and its undo history for local save echoes
   useLayoutEffect(() => {
     const element = container.current;
@@ -167,6 +193,7 @@ export default function DocumentEditor(props: Props) {
       return;
     }
     if (handle.current) {
+      rememberPlace();
       const draft = handle.current.destroy({ discard: true });
       if (draft !== null && draft !== contents) recover(draft);
       setSelected(false);
@@ -186,15 +213,28 @@ export default function DocumentEditor(props: Props) {
       handle.current.destroy({ discard: true });
       handle.current = null;
     }
-    if (!handle.current) onUnavailable();
-  }, [contents, persist, onUnavailable, readOnly, recover, vim, warnReadOnly]);
+    setCanGoToLine(handle.current?.goToLine !== undefined);
+    if (handle.current) restorePlace();
+    else onUnavailable();
+  }, [
+    contents,
+    persist,
+    onUnavailable,
+    readOnly,
+    recover,
+    rememberPlace,
+    restorePlace,
+    vim,
+    warnReadOnly,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flush the editor before the passive save lease releases on view or file changes
   useLayoutEffect(
     () => () => {
+      rememberPlace();
       handle.current?.destroy();
       handle.current = null;
     },
-    [],
+    [rememberPlace],
   );
 
   const ownerKey = JSON.stringify(["document", environmentId, cwd, relativePath]);
@@ -255,70 +295,77 @@ export default function DocumentEditor(props: Props) {
     ["bulletedList", gt`Bulleted list`, ListIcon],
     ["checklist", gt`Checklist`, ListChecksIcon],
   ] as const;
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border/60 px-2 py-1">
-        {readOnly ? (
-          <span className="px-1.5 text-xs text-muted-foreground">{gt`Read-only`}</span>
-        ) : (
-          actions.map(([name, label, Icon]) => (
-            <FileSurfaceAction
-              key={name}
-              label={label}
-              onPress={() => handle.current?.command(name)}
-            >
-              <Icon className="size-3.5" />
-            </FileSurfaceAction>
-          ))
-        )}
-        <FileSurfaceAction
-          label={VIM}
-          pressed={vim}
-          onPress={() => {
-            setVim(!vim);
+  const toolbar = (
+    <>
+      {readOnly ? (
+        <span className="px-1.5 text-xs text-muted-foreground">{gt`Read-only`}</span>
+      ) : (
+        actions.map(([name, label, Icon]) => (
+          <FileSurfaceAction key={name} label={label} onPress={() => handle.current?.command(name)}>
+            <Icon className="size-3.5" />
+          </FileSurfaceAction>
+        ))
+      )}
+      <FileSurfaceAction
+        label={VIM}
+        pressed={vim}
+        onPress={() => {
+          setVim(!vim);
+        }}
+      >
+        <span className="font-mono text-2xs">{VIM}</span>
+      </FileSurfaceAction>
+      <div className="flex flex-1 items-center justify-end">
+        {selected ? (
+          <FileSurfaceAction
+            label={gt`Quote selection in composer`}
+            onPress={() => selectionActions.current?.quote()}
+          >
+            <QuoteIcon className="size-3.5" />
+          </FileSurfaceAction>
+        ) : null}
+        {canGoToLine ? (
+          <GoToLineControl
+            lineCount={contents.split("\n").length}
+            onGo={(line) => handle.current?.goToLine?.(line, { mark: true })}
+            // An empty insert returns focus to the text without changing it.
+            onDone={() => handle.current?.insert("")}
+          />
+        ) : null}
+        <Select
+          value={width}
+          onValueChange={(value) => {
+            if (value !== null) setWidth(value);
           }}
         >
-          <span className="font-mono text-2xs">{VIM}</span>
+          <SelectTrigger size="compact" variant="ghost" aria-label={gt`Document width`}>
+            <MoveHorizontalIcon />
+            <SelectValue>{widthLabels[width]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false} matchTriggerWidth={false}>
+            {DocumentWidth.literals.map((value) => (
+              <SelectItem key={value} value={value}>
+                {widthLabels[value]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+        {!readOnly ? (
+          <TextFieldSpeechControls speech={{ ...speech, ownerKey, shortcutLabel: null }} />
+        ) : null}
+        <FileSurfaceAction
+          label={gt`Document chat`}
+          pressed={chat === "open"}
+          onPress={() => setChat(chat === "open" ? "hidden" : "open")}
+        >
+          <MessageCircleIcon className="size-3.5" />
         </FileSurfaceAction>
-        <div className="flex flex-1 items-center justify-end">
-          {selected ? (
-            <FileSurfaceAction
-              label={gt`Quote selection in composer`}
-              onPress={() => selectionActions.current?.quote()}
-            >
-              <QuoteIcon className="size-3.5" />
-            </FileSurfaceAction>
-          ) : null}
-          <Select
-            value={width}
-            onValueChange={(value) => {
-              if (value !== null) setWidth(value);
-            }}
-          >
-            <SelectTrigger size="compact" variant="ghost" aria-label={gt`Document width`}>
-              <MoveHorizontalIcon />
-              <SelectValue>{widthLabels[width]}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false} matchTriggerWidth={false}>
-              {DocumentWidth.literals.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {widthLabels[value]}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          {!readOnly ? (
-            <TextFieldSpeechControls speech={{ ...speech, ownerKey, shortcutLabel: null }} />
-          ) : null}
-          <FileSurfaceAction
-            label={gt`Document chat`}
-            pressed={chat === "open"}
-            onPress={() => setChat(chat === "open" ? "hidden" : "open")}
-          >
-            <MessageCircleIcon className="size-3.5" />
-          </FileSurfaceAction>
-        </div>
       </div>
+    </>
+  );
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {props.toolbarSlot ? createPortal(toolbar, props.toolbarSlot) : null}
       <div
         ref={container}
         className={cn(

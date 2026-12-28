@@ -51,7 +51,8 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-  onOpenInPanel: (panelPath: string, isDirectory: boolean) => void;
+  /** `skipDialog` opens the side panel even where file links open in a dialog. */
+  onOpenInPanel: (panelPath: string, isDirectory: boolean, skipDialog: boolean) => void;
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
   resolveDragPath: () => Promise<string>;
@@ -138,9 +139,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     })();
   };
 
-  const handleOpenInFilePreview = () => {
+  const handleOpenInFilePreview = (skipDialog: boolean) => {
     if (threadRef && panelPath) {
-      onOpenInPanel(panelPath, isDirectory);
+      onOpenInPanel(panelPath, isDirectory, skipDialog);
       return;
     }
     if (onOpenMedia) {
@@ -376,7 +377,11 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       handleOpenInBrowser();
       return;
     }
-    handleOpenInFilePreview();
+    handleOpenInFilePreview(event.shiftKey);
+  };
+  const preventShiftSelection = (event: ReactMouseEvent<HTMLElement>) => {
+    // Shift-click opens the link in the side panel; the browser would also select up to it.
+    if (event.shiftKey && event.button === 0 && canOpenInPanel) event.preventDefault();
   };
   const preventMiddleClick = (event: ReactMouseEvent<HTMLElement>) => {
     // Middle-clicking an <a> skips onClick and would open href as a broken app route.
@@ -400,6 +405,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       className={MARKDOWN_FILE_LINK_CLASS_NAME}
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
+      onMouseDown={preventShiftSelection}
       onClick={handlePrimaryClick}
       onAuxClick={preventMiddleClick}
       onContextMenu={handleContextMenu}
@@ -452,6 +458,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         className="select-text"
         aria-haspopup={hasPrimaryAction ? undefined : "menu"}
         data-markdown-copy={copyMarkdown}
+        onMouseDown={preventShiftSelection}
         onClick={hasPrimaryAction ? handlePrimaryClick : handleContextMenu}
         onAuxClick={preventMiddleClick}
         onContextMenu={handleContextMenu}
