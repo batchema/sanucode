@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { FileTextIcon, PenLineIcon } from "lucide-react";
 import {
   Select,
@@ -8,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 
 const MarkdownEditor = Schema.Literals(["t3-viewer", "sanu-writer"]);
@@ -56,5 +57,36 @@ export function MarkdownEditorSelect({
         <SelectItem value="sanu-writer">{names["sanu-writer"]}</SelectItem>
       </SelectPopup>
     </Select>
+  );
+}
+
+const WriterView = Schema.Literals(["sanu-writer", "sanu-writer-source"]);
+export type WriterView = typeof WriterView.Type;
+const isWriterView = Schema.is(WriterView);
+const MARKDOWN = "Markdown";
+
+/** Writer's own views of a file: its formatted text, or the Markdown it is saved as. */
+export function WriterViewSwitch({
+  rendered,
+  onChange,
+}: {
+  rendered: boolean;
+  onChange: (view: WriterView) => void;
+}) {
+  const gt = useGT();
+  return (
+    <ToggleGroup
+      aria-label={gt`Sanu Writer view`}
+      className="me-1 shrink-0"
+      value={[rendered ? "sanu-writer" : "sanu-writer-source"]}
+      onValueChange={([view]) => {
+        if (isWriterView(view)) onChange(view);
+      }}
+    >
+      <Toggle value="sanu-writer">
+        <T context="document view with its formatting shown">Rendered</T>
+      </Toggle>
+      <Toggle value="sanu-writer-source">{MARKDOWN}</Toggle>
+    </ToggleGroup>
   );
 }

@@ -9,8 +9,8 @@ type FileLinkOpener = (
   line: number | undefined,
 ) => void;
 
+export const openFileLinkInPanel: FileLinkOpener = (threadRef, relativePath, line) =>
+  useRightPanelStore.getState().openFile(threadRef, relativePath, line);
+
 /** The side panel, unless the surface hosts the file dialog: a link elsewhere would open nothing. */
-export const FileLinkOpenerContext = createContext<FileLinkOpener>(
-  (threadRef, relativePath, line) =>
-    useRightPanelStore.getState().openFile(threadRef, relativePath, line),
-);
+export const FileLinkOpenerContext = createContext<FileLinkOpener>(openFileLinkInPanel);

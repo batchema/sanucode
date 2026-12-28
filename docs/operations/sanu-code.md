@@ -287,7 +287,13 @@ editor predates read-only support, update Sanu Writer to use it for these files.
 
 Choose **T3 Viewer** under **Settings → General → File viewer → Markdown editor**
 to use source and rendered preview by default. The file toolbar switches editors for the
-current file. Line links, explicit previews and unsupported documents open in T3 Viewer.
+current file. Explicit previews and unsupported documents open in T3 Viewer.
+
+In Sanu Writer, switch between **Rendered** and **Markdown** in its toolbar. Line links open the
+Markdown at that line. Switching views keeps the passage you are reading. **Go to line**, and
+`603G` or `:603` in Vim mode, use the line numbers of the Markdown file. Older editor bundles
+start at the top instead and have no **Go to line**. Update Sanu Writer to get both.
+
 Formatting can normalize edited Markdown. Saving uses the file’s existing environment and
 permissions.
 
