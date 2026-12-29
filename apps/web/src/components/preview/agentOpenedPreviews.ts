@@ -28,9 +28,9 @@ import {
   type ThreadPreviewState,
 } from "../../previewStateStore";
 import {
-  rightPanelHostRef,
   type RightPanelSurface,
   selectActiveRightPanelSurface,
+  showsOtherChatsPanel,
   sideChatHostRef,
   useRightPanelStore,
 } from "../../rightPanelStore";
@@ -53,9 +53,11 @@ export function revealServerTabs(
 ): void {
   if (!readEnvironmentSupportsServerBrowser(threadRef.environmentId)) return;
   const hostRef = sideChatHostRef(threadRef);
+  // With no panel tab to fall back on, these float even when automatic floating is off.
+  const floatsOnly = showsOtherChatsPanel(threadRef);
   for (const session of sessions) {
     const force = session.revealRequest?.force === true;
-    if (!options.autoShowFloatingPreview && !force) continue;
+    if (!options.autoShowFloatingPreview && !force && !floatsOnly) continue;
     if (hostRef !== threadRef) {
       // The host's panel cannot hold another thread's browser, so the tab floats over its chat.
       usePreviewMiniPlayerStore
@@ -63,8 +65,7 @@ export function revealServerTabs(
         .open(hostRef, browserMiniPlayerSource(session.tabId, threadRef.threadId));
       continue;
     }
-    if (rightPanelHostRef(threadRef) !== threadRef) {
-      // A workspace shows one chat's panel, so another chat's browser floats over its own chat.
+    if (floatsOnly) {
       usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
       continue;
     }
@@ -298,7 +299,7 @@ export function applyDeviceSnapshot(
       platform: device.platform,
       name: device.name,
     };
-    if (options.autoShowFloatingPreview) {
+    if (options.autoShowFloatingPreview || showsOtherChatsPanel(threadRef)) {
       usePreviewMiniPlayerStore.getState().open(threadRef, { kind: "device", ...target });
       continue;
     }

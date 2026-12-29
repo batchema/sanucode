@@ -41,6 +41,7 @@ import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironment } from "../state/environments";
 import { environmentSummaries } from "../state/presentation";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -72,11 +73,7 @@ import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { clearThreadPreviewState } from "../previewStateStore";
-import {
-  rightPanelCheckoutKey,
-  selectWorkspaceOfThread,
-  useRightPanelStore,
-} from "../rightPanelStore";
+import { selectWorkspaceOfThread, useRightPanelStore } from "../rightPanelStore";
 import { openWorkspace } from "../lib/workspaces";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
@@ -843,9 +840,11 @@ export function useThreadActions() {
       );
       if (
         worktreePath === null ||
-        useRightPanelStore.getState().workspacesByCheckout[
-          rightPanelCheckoutKey(threadRef.environmentId, worktreePath)
-        ] !== undefined
+        Object.values(useRightPanelStore.getState().workspacesByCheckout).some(
+          (workspace) =>
+            workspace.environmentId === threadRef.environmentId &&
+            isSameOrInsideProjectPath(worktreePath, workspace.cwd),
+        )
       ) {
         return null;
       }

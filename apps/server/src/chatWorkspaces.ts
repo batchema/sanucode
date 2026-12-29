@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 
 export class ChatWorkspaces extends Context.Service<
   ChatWorkspaces,
@@ -33,6 +34,8 @@ export class ChatWorkspaces extends Context.Service<
     /** Makes the worktree when asked to, and returns the folder's workspace if it already has one. */
     readonly create: (
       input: ChatWorkspaceCreateInput,
+      /** Read when each Git command is about to run: the caller's mode can change during a fetch. */
+      repositoryHooks?: Effect.Effect<GitVcsDriver.RepositoryHooksPolicy>,
     ) => Effect.Effect<ChatWorkspaceCreateResult, ChatWorkspaceError>;
     readonly rename: (input: ChatWorkspaceRenameInput) => Effect.Effect<void, ChatWorkspaceError>;
     /** Its chats return to the thread list; the folder and threads stay. */
@@ -147,42 +150,51 @@ const make = Effect.gen(function* () {
     function* (
       cwd: string,
       folder: Extract<ChatWorkspaceCreateInput["folder"], { type: "worktree" }>,
+      repositoryHooks: Effect.Effect<GitVcsDriver.RepositoryHooksPolicy> | undefined,
     ) {
+      const withHooksNow = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        repositoryHooks === undefined
+          ? effect
+          : effect.pipe(Effect.provideServiceEffect(GitVcsDriver.RepositoryHooks, repositoryHooks));
       const baseRef = folder.baseRef ?? "HEAD";
       const fromOrigin =
         folder.startFromOrigin === true
-          ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef })
+          ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef }).pipe(withHooksNow)
           : null;
-      const { worktree } = yield* git.createWorktree({
-        cwd,
-        refName: fromOrigin?.commitSha ?? baseRef,
-        newRefName: folder.branch,
-        ...(fromOrigin === null
-          ? folder.baseRef === undefined
-            ? {}
-            : { baseRefName: folder.baseRef }
-          : { baseRefName: `refs/remotes/${fromOrigin.remoteRefName}` }),
-        path: null,
-      });
+      const { worktree } = yield* git
+        .createWorktree({
+          cwd,
+          refName: fromOrigin?.commitSha ?? baseRef,
+          newRefName: folder.branch,
+          ...(fromOrigin === null
+            ? folder.baseRef === undefined
+              ? {}
+              : { baseRefName: folder.baseRef }
+            : { baseRefName: `refs/remotes/${fromOrigin.remoteRefName}` }),
+          path: null,
+        })
+        .pipe(withHooksNow);
       return worktree.path;
     },
     Effect.mapError((cause) => fail(cause.detail, { cause })),
   );
 
-  const create: ChatWorkspaces["Service"]["create"] = Effect.fn("ChatWorkspaces.create")(
-    function* ({ projectId, name, folder }) {
-      const project = yield* projects.getShell(projectId).pipe(Effect.mapError(saveError));
-      if (Option.isNone(project)) return yield* fail(`No project has id ${projectId}.`);
-      const { title, workspaceRoot } = project.value;
-      const worktreePath =
-        folder.type === "worktree"
-          ? yield* makeWorktree(workspaceRoot, folder)
-          : folder.type === "existing_worktree" && folder.worktreePath !== workspaceRoot
-            ? folder.worktreePath
-            : null;
-      const id = ChatWorkspaceId.make(`workspace:${yield* random.uuidV4()}`);
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const inserted = yield* sql`
+  const create: ChatWorkspaces["Service"]["create"] = Effect.fn("ChatWorkspaces.create")(function* (
+    { projectId, name, folder },
+    repositoryHooks,
+  ) {
+    const project = yield* projects.getShell(projectId).pipe(Effect.mapError(saveError));
+    if (Option.isNone(project)) return yield* fail(`No project has id ${projectId}.`);
+    const { title, workspaceRoot } = project.value;
+    const worktreePath =
+      folder.type === "worktree"
+        ? yield* makeWorktree(workspaceRoot, folder, repositoryHooks)
+        : folder.type === "existing_worktree" && folder.worktreePath !== workspaceRoot
+          ? folder.worktreePath
+          : null;
+    const id = ChatWorkspaceId.make(`workspace:${yield* random.uuidV4()}`);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const inserted = yield* sql`
         INSERT INTO chat_workspaces (workspace_id, project_id, worktree_path, name, created_at)
         VALUES (
           ${id}, ${projectId}, ${worktreePath},
@@ -191,15 +203,14 @@ const make = Effect.gen(function* () {
         ON CONFLICT DO NOTHING
         RETURNING workspace_id
       `.pipe(
-        Effect.mapError(saveError),
-        Effect.tap((rows) => (rows.length === 0 ? Effect.void : notifyChanged)),
-        Effect.uninterruptible,
-      );
-      const workspace = yield* ofFolder(projectId, worktreePath);
-      if (workspace === undefined) return yield* fail("The workspace was closed as it was made.");
-      return { workspace, created: inserted.length > 0 };
-    },
-  );
+      Effect.mapError(saveError),
+      Effect.tap((rows) => (rows.length === 0 ? Effect.void : notifyChanged)),
+      Effect.uninterruptible,
+    );
+    const workspace = yield* ofFolder(projectId, worktreePath);
+    if (workspace === undefined) return yield* fail("The workspace was closed as it was made.");
+    return { workspace, created: inserted.length > 0 };
+  });
 
   const rename: ChatWorkspaces["Service"]["rename"] = Effect.fn("ChatWorkspaces.rename")(
     function* ({ id, name }) {

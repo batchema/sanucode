@@ -130,8 +130,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     // Without a Git diff, only a retained tool-call diff still has something to show.
     const retainsToolCallDiff =
       surfaces.some((surface) => surface.kind === "diff") &&
-      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
-        "tool-call";
+      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(detailsThreadRef ?? activeThreadRef)]
+        ?.kind === "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (diffOpen) return close(activeThreadRef);
     onDiffPanelOpen?.();
@@ -168,7 +168,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
   const addDiffSurface = () => {
     if (!activeThreadRef || !diffAvailable) return;
-    useDiffPanelStore.getState().selectDefaultScope(activeThreadRef);
+    useDiffPanelStore.getState().selectDefaultScope(detailsThreadRef ?? activeThreadRef);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   };
@@ -357,7 +357,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);
   const onOpenToolDiffStable = useStableCallback((target: ToolCallDiffTarget) => {
     if (!isServerThread || !activeThreadRef) return;
-    useDiffPanelStore.getState().selectToolCall(activeThreadRef, target);
+    useDiffPanelStore.getState().selectToolCall(detailsThreadRef ?? activeThreadRef, target);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   });

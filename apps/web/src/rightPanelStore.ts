@@ -188,6 +188,8 @@ export interface ThreadRightPanelState {
   panelPrimary?: true;
   /** In a workspace, the side chat shown in the column beside the chat rather than as a tab. */
   sideSurfaceId?: string;
+  /** In a workspace, the side panel's tab was chosen last: a narrow window shows one tab at a time. */
+  sideChosen?: true;
   /** The user turned off the link to the open file that a primary panel adds to messages. */
   omitsOpenFile?: true;
   proactiveDiffTurnId?: RunId;
@@ -795,7 +797,14 @@ function arrangedForWorkspace(
   let next = current;
   const active = next.surfaces.find((surface) => surface.id === next.activeSurfaceId);
   if (active && !isWorkspaceMainSurface(active)) {
-    next = { ...next, sideSurfaceId: active.id, isOpen: true, activeSurfaceId: null };
+    const alreadyChosen = next.sideChosen === true && next.sideSurfaceId === active.id;
+    next = {
+      ...next,
+      sideSurfaceId: active.id,
+      sideChosen: true,
+      isOpen: alreadyChosen ? next.isOpen : true,
+      activeSurfaceId: null,
+    };
   }
   if (
     next.sideSurfaceId !== undefined &&
@@ -803,8 +812,10 @@ function arrangedForWorkspace(
   ) {
     // Closing a side tab shows the one opened before it, or closes the side panel.
     const previous = next.surfaces.findLast((surface) => !isWorkspaceMainSurface(surface));
-    const { sideSurfaceId: _closed, ...rest } = next;
-    next = previous ? { ...rest, sideSurfaceId: previous.id } : { ...rest, isOpen: false };
+    const { sideSurfaceId: _closed, sideChosen, ...rest } = next;
+    next = previous
+      ? { ...rest, sideSurfaceId: previous.id, ...(sideChosen ? { sideChosen } : {}) }
+      : { ...rest, isOpen: false };
   }
   if (!next.surfaces.some(isWorkspaceMainSurface)) {
     next = upsertSurface(next, singletonSurface("files"), false);
@@ -817,6 +828,37 @@ function arrangedForWorkspace(
       main.at(-1)
     )?.id ?? null;
   return next.activeSurfaceId === activeSurfaceId ? next : { ...next, activeSurfaceId };
+}
+
+/** The one tab a window too narrow for a workspace's columns shows: the one chosen last. */
+export function narrowSurfaceId(state: ThreadRightPanelState): string | null {
+  return state.sideChosen ? (state.sideSurfaceId ?? state.activeSurfaceId) : state.activeSurfaceId;
+}
+
+function updatedInWorkspace(
+  shown: ThreadRightPanelState,
+  updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+): ThreadRightPanelState {
+  // The updater sees the tab chosen last as the active one, so choosing main's file again counts.
+  const chosen = narrowSurfaceId(shown);
+  const current = chosen === shown.activeSurfaceId ? shown : { ...shown, activeSurfaceId: chosen };
+  const updated = updater(current);
+  if (updated === current) return shown;
+  // Main keeps its file, or shows the nearest one left when that closed.
+  const mainIndex = shown.surfaces.findIndex((surface) => surface.id === shown.activeSurfaceId);
+  const survives = (id: string | null) => updated.surfaces.some((surface) => surface.id === id);
+  const main =
+    [...shown.surfaces.slice(mainIndex), ...shown.surfaces.slice(0, mainIndex).toReversed()].find(
+      (surface) => isWorkspaceMainSurface(surface) && survives(surface.id),
+    )?.id ?? null;
+  const active = updated.surfaces.find((surface) => surface.id === updated.activeSurfaceId);
+  if (!shown.sideChosen || !active || !isWorkspaceMainSurface(active)) {
+    return arrangedForWorkspace(updated, main);
+  }
+  // Closing the chosen side tab picks a neighbour, which must not switch main's file.
+  if (!survives(chosen)) return arrangedForWorkspace({ ...updated, activeSurfaceId: null }, main);
+  const { sideChosen: _chosen, ...rest } = updated;
+  return arrangedForWorkspace(rest, main);
 }
 
 /** The thread's panel as a view of it would show it, with its checkout's current file tabs. */
@@ -841,8 +883,7 @@ const updateThread = (
   // Another thread can have changed the checkout's tabs since this one was last shown.
   const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, () => {
     const shown = shownThreadState(state, threadKey);
-    const updated = updater(shown);
-    return workspace ? arrangedForWorkspace(updated, shown.activeSurfaceId) : updated;
+    return workspace ? updatedInWorkspace(shown, updater) : updater(shown);
   });
   const next = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   let { fileTabsByCheckout } = state;
@@ -914,6 +955,10 @@ export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
     ref
   );
 }
+
+/** Whether `ref`'s workspace shows another chat's panel, which cannot hold `ref`'s browsers or devices. */
+export const showsOtherChatsPanel = (ref: ScopedThreadRef): boolean =>
+  rightPanelHostRef(ref) !== sideChatHostRef(ref);
 
 // A thread shown without its side panel, as in a workflow run, has it on its own page.
 const panelPages = new Map<string, () => void>();

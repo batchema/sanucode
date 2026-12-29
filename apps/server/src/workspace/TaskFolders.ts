@@ -51,6 +51,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
+import * as ChatWorkspaces from "../chatWorkspaces.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -468,6 +469,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const approvals = yield* LayoutCommandApprovals.LayoutCommandApprovals;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const chatWorkspaces = yield* Effect.serviceOption(ChatWorkspaces.ChatWorkspaces);
   const layoutCommandsOffBy = ManagedPolicy.deniedBy(managedPolicy, "worktreeLayoutCommands");
   // Set when the administrator's limit leaves no thread in Full access: "Example Corp limits…".
   const fullAccessOff = managedRuntimeModeDenial(managedPolicy.summary, "full-access");
@@ -1931,6 +1933,27 @@ const make = Effect.gen(function* () {
           operation: "remove",
           detail: "The worktree is still used by a thread.",
         });
+      }
+      const { workspaces } = Option.isNone(chatWorkspaces)
+        ? { workspaces: [] }
+        : yield* chatWorkspaces.value
+            .list()
+            .pipe(
+              Effect.mapError(fail("remove", "Could not check which workspaces use the worktree")),
+            );
+      for (const { name, worktreePath } of workspaces) {
+        if (worktreePath === null) continue;
+        const folders = yield* withRealPath(path.resolve(worktreePath));
+        if (
+          removedPaths.some((removed) =>
+            folders.some((folder) => isSameOrInsideProjectPath(removed, folder)),
+          )
+        ) {
+          return yield* new TaskFolderError({
+            operation: "remove",
+            detail: `The worktree is still open as the workspace "${name}".`,
+          });
+        }
       }
     });
     if (taskFolder === null) {

@@ -241,6 +241,7 @@ import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
   isWorkspaceMainSurface,
+  narrowSurfaceId,
   type RightPanelSurface,
   rightPanelCheckoutKey,
   selectWorkspaceOfThread,
@@ -1377,10 +1378,12 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelOpen = rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
+  const shownSurfaceId = (state: typeof rightPanelState) =>
+    inWorkspace && !workspaceLayout ? narrowSurfaceId(state) : state.activeSurfaceId;
   const activeRightPanelSurface =
     rightPanelOpen || workspaceLayout
       ? (rightPanelState.surfaces.find(
-          (surface) => surface.id === rightPanelState.activeSurfaceId,
+          (surface) => surface.id === shownSurfaceId(rightPanelState),
         ) ?? null)
       : null;
   const workspaceMainSurfaces = workspaceLayout
@@ -1417,13 +1420,15 @@ export default function ChatView(props: ChatViewProps) {
       ? withoutConversationSurfaces(rightPanelPresence.value)
       : rightPanelPresence.value;
   const renderedRightPanelSurfaces = renderedRightPanelState?.surfaces ?? [];
+  const renderedRightPanelSurfaceId = renderedRightPanelState
+    ? shownSurfaceId(renderedRightPanelState)
+    : null;
   const renderedRightPanelSurface =
-    renderedRightPanelSurfaces.find(
-      (surface) => surface.id === renderedRightPanelState?.activeSurfaceId,
-    ) ?? null;
+    renderedRightPanelSurfaces.find((surface) => surface.id === renderedRightPanelSurfaceId) ??
+    null;
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
-    renderedRightPanelSurface,
+    workspaceLayout ? (rightPanelOpen ? workspaceSideSurface : null) : renderedRightPanelSurface,
   );
   const canMaximizeRightPanel = rightPanelOpen || workspaceLayout;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.

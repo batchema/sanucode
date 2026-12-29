@@ -12,7 +12,7 @@ import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { applyPreviewServerSnapshot } from "~/previewStateStore";
-import { startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
+import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 
 const terminalLinkErrorContext = {
   environmentId: Schema.String,
@@ -41,12 +41,14 @@ interface OpenTerminalLinkInPreviewInput<E> {
 export async function openTerminalLinkInPreview<E>(
   input: OpenTerminalLinkInPreviewInput<E>,
 ): Promise<void> {
+  // The panel lists only its own thread's browsers.
+  const threadRef = rightPanelHostRef(input.threadRef);
   const openPanel = startPanelOpen();
   const supportsPreview =
     !input.forceBrowser &&
     isWebUrl(input.url) &&
-    isPreviewAvailableFor(input.threadRef.environmentId) &&
-    input.threadRef.threadId.length > 0 &&
+    isPreviewAvailableFor(threadRef.environmentId) &&
+    threadRef.threadId.length > 0 &&
     prefersAppFor(await resolveBrowserLinkTargetPreference(), input.url);
 
   if (!supportsPreview) {
@@ -55,17 +57,17 @@ export async function openTerminalLinkInPreview<E>(
   }
 
   const errorContext = {
-    environmentId: input.threadRef.environmentId,
-    threadId: input.threadRef.threadId,
+    environmentId: threadRef.environmentId,
+    threadId: threadRef.threadId,
     targetOrigin: new URL(input.url).origin,
   };
 
   const defaults = await resolveBrowserDefaults();
-  const runtime = previewRuntimeFor(input.threadRef.environmentId);
+  const runtime = previewRuntimeFor(threadRef.environmentId);
   const result = await input.openPreview({
-    environmentId: input.threadRef.environmentId,
+    environmentId: threadRef.environmentId,
     input: {
-      threadId: input.threadRef.threadId,
+      threadId: threadRef.threadId,
       url: input.url,
       viewport: defaults.viewport,
       profileId: defaults.profileId,
@@ -87,7 +89,7 @@ export async function openTerminalLinkInPreview<E>(
     input.fallbackToBrowser();
     return;
   }
-  recordVisitForThread(input.threadRef, input.url);
-  applyPreviewServerSnapshot(input.threadRef, result.value);
-  openPanel(() => useRightPanelStore.getState().openBrowser(input.threadRef, result.value.tabId));
+  recordVisitForThread(threadRef, input.url);
+  applyPreviewServerSnapshot(threadRef, result.value);
+  openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId));
 }

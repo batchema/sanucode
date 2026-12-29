@@ -45,7 +45,7 @@ import {
   usePreviewMiniPlayerStore,
 } from "~/previewMiniPlayerStore";
 import { whenPreviewTabKnown } from "~/previewStateStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { showsOtherChatsPanel, useRightPanelStore } from "~/rightPanelStore";
 import { useDeviceState } from "~/state/device";
 
 import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
@@ -129,6 +129,7 @@ function BrowserMiniPlayer({
   const gt = useGT();
   const threadRef = previewMiniPlayerSourceThreadRef(hostRef, miniPlayer.source);
   const foreign = threadRef !== hostRef;
+  const canDock = useRightPanelStore(() => !showsOtherChatsPanel(hostRef));
   const httpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
@@ -193,7 +194,7 @@ function BrowserMiniPlayer({
       sourceSize={sourceSize}
       label={gt`Floating browser preview`}
       recording={recording}
-      onOpenInPanel={foreign ? undefined : openInPanel}
+      onOpenInPanel={foreign || !canDock ? undefined : openInPanel}
       pillActions={
         canPopOut ? (
           <SharedTooltipTrigger
@@ -295,6 +296,7 @@ function DeviceMiniPlayer({
   readonly source: Extract<PreviewMiniPlayerSource, { kind: "device" }>;
 }) {
   const gt = useGT();
+  const canDock = useRightPanelStore(() => !showsOtherChatsPanel(threadRef));
   const { state: deviceState } = useDeviceState(threadRef.environmentId);
   const viewId = miniPlayerDeviceViewId(threadRef, source);
   const screen = useAtomValue(deviceStreamScreenAtom(viewId));
@@ -323,7 +325,7 @@ function DeviceMiniPlayer({
       miniPlayer={miniPlayer}
       sourceSize={sourceSize}
       label={gt`Floating device preview`}
-      onOpenInPanel={openInPanel}
+      onOpenInPanel={canDock ? openInPanel : undefined}
       cornerRadius={cornerRadius}
     >
       {() => (

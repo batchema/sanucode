@@ -6,9 +6,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as ChatWorkspaces from "../../../chatWorkspaces.ts";
+import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import type * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -67,22 +68,24 @@ export const layer = McpToolAccess.toLayer(ChatWorkspaceToolkit, {
         const { caller } = yield* loadCaller();
         const target = projectId ?? caller?.projectId;
         if (target === undefined) return yield* invalid("Pass `projectId` from t3_project_list.");
+        const context = yield* Effect.context<
+          McpInvocationContext.McpInvocationContext | ThreadManagement.ThreadManagementService
+        >();
         return yield* workspaces
-          .create({
-            projectId: target,
-            name,
-            folder:
-              folder?.type === "existing_worktree"
-                ? yield* registeredWorktree(target, folder.worktreePath)
-                : (folder ?? { type: "project" }),
-          })
-          .pipe(
-            Effect.mapError(toFailure),
-            Effect.provideServiceEffect(
-              GitVcsDriver.RepositoryHooks,
-              repositoryHooksNow(settings.managedPolicy?.limits?.maxRuntimeMode),
+          .create(
+            {
+              projectId: target,
+              name,
+              folder:
+                folder?.type === "existing_worktree"
+                  ? yield* registeredWorktree(target, folder.worktreePath)
+                  : (folder ?? { type: "project" }),
+            },
+            repositoryHooksNow(settings.managedPolicy?.limits?.maxRuntimeMode).pipe(
+              Effect.provideContext(context),
             ),
-          );
+          )
+          .pipe(Effect.mapError(toFailure));
       }),
     { linkedCallers },
   ),

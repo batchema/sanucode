@@ -700,6 +700,11 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   }),
 );
 
+const layerChatWorkspaces = ChatWorkspaces.layer.pipe(
+  Layer.provide(ProjectStore.layer),
+  Layer.provide(layerGitWorkflow),
+);
+
 const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -711,6 +716,8 @@ const layerTaskFolders = TaskFolders.layer.pipe(
       VcsProcess.layer,
     ),
   ),
+  // An open workspace keeps its worktree.
+  Layer.provide(layerChatWorkspaces),
   Layer.provide(layerGitWorkflow),
 );
 
@@ -904,7 +911,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       layerTaskFolders,
       LayoutCommandApprovalWrites.layer,
       // Settlement and storage cleanup leave workspace chats and folders alone.
-      ChatWorkspaces.layer.pipe(Layer.provide(layerGitWorkflow)),
+      layerChatWorkspaces,
     ),
   ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),

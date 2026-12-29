@@ -26,6 +26,7 @@ import {
   showPanelOnPage,
   startPanelOpen,
   useRightPanelStore,
+  narrowSurfaceId,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
@@ -152,9 +153,17 @@ describe("rightPanelStore", () => {
       activeSurfaceId: "file:memo.md",
       sideSurfaceId: "thread:side-chat",
     });
+    // A narrow window shows only the tab chosen last, including the file main already has.
+    expect(narrowSurfaceId(panel(refA))).toBe("thread:side-chat");
+    store.activateSurface(refB, "file:memo.md");
+    expect(narrowSurfaceId(panel(refA))).toBe("file:memo.md");
+    store.activateSurface(refB, "thread:side-chat");
+    store.close(refB);
+    expect(panel(refA)).toMatchObject({ isOpen: false, sideSurfaceId: "thread:side-chat" });
     store.closeSurface(refB, "thread:side-chat");
     expect(panel(refA)).toMatchObject({ isOpen: false, activeSurfaceId: "file:memo.md" });
     expect(panel(refA).sideSurfaceId).toBeUndefined();
+    expect(narrowSurfaceId(panel(refA))).toBe("file:memo.md");
 
     // Showing the chat again while main is maximized restores the whole layout.
     store.toggleChat(refB);
