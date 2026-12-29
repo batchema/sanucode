@@ -14,12 +14,14 @@ import { chatWorkspaceEnvironment, type WorkspaceRef } from "../../state/chatWor
 import { beginWorkspaceChat, pendingTasksAtom } from "../../state/newChat.ts";
 import { useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useThreadListNow } from "../../state/threadList.ts";
+import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { FilesBrowser, type LeadRow } from "../files/FilesScreen.tsx";
 import { workspaceFolderAtom } from "../files/threadWorkspace.ts";
 import { PendingTaskRow } from "../home/PendingTaskRow.tsx";
+import { archiveThread, confirmDeleteThread, renameThread } from "../home/threadListActions.ts";
 import { threadStatusEntry } from "../home/ThreadListRow.tsx";
 import { workspaceMenuItems } from "./workspaceActions.ts";
 import { useWorkspacePlace, workspaceChatsAtom } from "./workspaceState.ts";
@@ -88,6 +90,7 @@ function ChatRow(props: {
   readonly chat: EnvironmentThreadShell;
   readonly projectTitle: string;
   readonly nowMs: number;
+  readonly canChange: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -95,7 +98,7 @@ function ChatRow(props: {
   const { chat } = props;
   const status = threadStatusEntry(chat);
   const title = chat.title || m(msg("Untitled thread"));
-  return (
+  const row = (
     <Row
       icon="text.bubble"
       title={title}
@@ -120,6 +123,33 @@ function ChatRow(props: {
         {formatCompactRelativeTime(chat.updatedAt, m, props.nowMs)}
       </Text>
     </Row>
+  );
+  if (!props.canChange) return row;
+  return (
+    <ContextMenu
+      title={title}
+      items={[
+        { id: "rename", title: m(msg("Rename")), systemImage: "pencil" },
+        {
+          id: "archive",
+          title: m(msg({ context: "verb, thread action" })`Archive`),
+          systemImage: "archivebox",
+        },
+        {
+          id: "delete",
+          title: m(msg({ context: "verb, thread action" })`Delete`),
+          systemImage: "trash",
+          destructive: true,
+        },
+      ]}
+      onSelect={(id) => {
+        if (id === "rename") void renameThread(chat);
+        if (id === "archive") void archiveThread(chat);
+        if (id === "delete") void confirmDeleteThread(chat);
+      }}
+    >
+      {row}
+    </ContextMenu>
   );
 }
 
@@ -195,7 +225,9 @@ export function WorkspaceScreen() {
       })),
       ...shown.map((chat) => ({
         key: `chat:${chat.id}`,
-        element: <ChatRow chat={chat} projectTitle={projectTitle} nowMs={nowMs} />,
+        element: (
+          <ChatRow chat={chat} projectTitle={projectTitle} nowMs={nowMs} canChange={!cannotChat} />
+        ),
       })),
       ...(chats.length > LATEST_CHAT_COUNT
         ? [

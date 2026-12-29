@@ -15,7 +15,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon, MessagesSquareIcon, PanelsLeftRightIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  EllipsisIcon,
+  MessagesSquareIcon,
+  PanelsLeftRightIcon,
+} from "lucide-react";
 import {
   memo,
   useEffect,
@@ -27,6 +32,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
@@ -315,7 +321,28 @@ export const ChatHeader = memo(function ChatHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
-      {title ?? (
+      {title && renamingTitle === null ? (
+        <div className="flex min-w-0 items-center gap-1">
+          {title}
+          {isServerThread ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
+                  aria-haspopup="menu"
+                  className="shrink-0 [-webkit-app-region:no-drag]"
+                  onClick={openMenuFromTitle}
+                />
+              }
+              label={gt`Chat actions`}
+            >
+              <EllipsisIcon />
+            </SharedTooltipTrigger>
+          ) : null}
+        </div>
+      ) : (
         <WorkspaceBreadcrumb
           ariaLabel={gt`Thread breadcrumb`}
           className="flex-1 overflow-clip [overflow-clip-margin:2px]"

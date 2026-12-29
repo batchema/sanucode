@@ -10,7 +10,7 @@ import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 import { chatWorkspaceEnvironment } from "../../state/chatWorkspaces.ts";
 import { commandError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { alert, prompt } from "../../ui/uikit.ts";
+import { alert, confirm, prompt } from "../../ui/uikit.ts";
 
 export const WORKSPACE_ICON = "sidebar.left";
 
@@ -39,7 +39,13 @@ async function renameWorkspace({ environmentId, id, name }: EnvironmentChatWorks
 }
 
 /** Its chats go back to being threads. */
-async function closeWorkspace({ environmentId, id }: EnvironmentChatWorkspace) {
+async function closeWorkspace({ environmentId, id, name }: EnvironmentChatWorkspace) {
+  const confirmed = await confirm({
+    title: mNow(msg`Close ${{ name }}?`),
+    message: mNow(msg("Its chats return to the thread list. The folder and its files stay.")),
+    confirmText: mNow(msg("Close workspace")),
+  });
+  if (!confirmed) return;
   reportFailure(
     await runAtomCommand(
       appAtomRegistry,

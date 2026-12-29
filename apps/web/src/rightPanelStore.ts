@@ -901,6 +901,11 @@ export function hostRightPanel(guest: ScopedThreadRef, host: ScopedThreadRef): (
   };
 }
 
+/** The thread whose panel shows `ref` as a side chat, or `ref` itself. */
+export function sideChatHostRef(ref: ScopedThreadRef): ScopedThreadRef {
+  return panelHosts.get(scopedThreadKey(ref)) ?? ref;
+}
+
 /** The thread whose panel shows `ref`'s panel actions, so it also owns their browser tabs. */
 export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
   return (

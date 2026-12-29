@@ -2942,6 +2942,8 @@
   "bd0120dfa7e34f57": "Czaty",
   "33b91c7e2f817940": "Nie udało się zaktualizować workspace’u",
   "a42b4f7f552c4c1c": "Zmień nazwę workspace’u",
+  "9a12f3b7ab8a89d8": ["Zamknąć ", ["name"], "?"],
+  "8df1ec5fecd2a189": "Czaty wrócą na listę wątków. Folder i jego pliki pozostaną.",
   "c8f1a564df775b96": "Zmień nazwę",
   "6bfe245865adc633": "Zamknij workspace",
   "b78bd271936438f2": "Utwórz i checkout",

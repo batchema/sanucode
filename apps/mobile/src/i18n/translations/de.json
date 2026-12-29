@@ -2967,6 +2967,8 @@
   "bd0120dfa7e34f57": "Chats",
   "33b91c7e2f817940": "Der Arbeitsbereich konnte nicht aktualisiert werden",
   "a42b4f7f552c4c1c": "Arbeitsbereich umbenennen",
+  "9a12f3b7ab8a89d8": [["name"], " schließen?"],
+  "8df1ec5fecd2a189": "Die Chats kehren in die Thread-Liste zurück. Der Ordner und seine Dateien bleiben erhalten.",
   "c8f1a564df775b96": "Umbenennen",
   "6bfe245865adc633": "Arbeitsbereich schließen",
   "b78bd271936438f2": "Erstellen & auschecken",

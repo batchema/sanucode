@@ -2939,6 +2939,8 @@
   "bd0120dfa7e34f57": "Chats",
   "33b91c7e2f817940": "Could not update the workspace",
   "a42b4f7f552c4c1c": "Rename workspace",
+  "9a12f3b7ab8a89d8": ["Close ", ["name"], "?"],
+  "8df1ec5fecd2a189": "Its chats return to the thread list. The folder and its files stay.",
   "c8f1a564df775b96": "Rename",
   "6bfe245865adc633": "Close workspace",
   "b78bd271936438f2": "Create & checkout",

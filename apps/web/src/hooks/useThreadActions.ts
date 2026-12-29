@@ -72,7 +72,12 @@ import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { clearThreadPreviewState } from "../previewStateStore";
-import { useRightPanelStore } from "../rightPanelStore";
+import {
+  rightPanelCheckoutKey,
+  selectWorkspaceOfThread,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import { openWorkspace } from "../lib/workspaces";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
@@ -332,6 +337,8 @@ function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
 
 function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
   clearThreadPreviewState(ref);
+  // First hands the shared panel to another chat when this one holds its workspace's.
+  useRightPanelStore.getState().releaseWorkspaceChat(ref);
   useRightPanelStore.getState().removeThread(ref);
   useDiffPanelStore.getState().removeThread(ref);
   usePreviewMiniPlayerStore.getState().removeThread(ref);
@@ -616,6 +623,28 @@ export function useThreadActions() {
     return result;
   };
 
+  /** Where leaving an open workspace chat goes: the workspace's next chat, not the thread list. */
+  const nextWorkspaceChat = (ref: ScopedThreadRef) => {
+    const entry = selectWorkspaceOfThread(
+      useRightPanelStore.getState().workspacesByCheckout,
+      scopedThreadKey(ref),
+    );
+    if (entry === null) return null;
+    return async () => {
+      await openWorkspace({
+        router,
+        handleNewThread,
+        ...entry,
+        project: readProjects().find(
+          (project) =>
+            project.environmentId === ref.environmentId && project.id === entry.workspace.projectId,
+        ),
+        threads: readThreadShells().filter((shell) => shell.id !== ref.threadId),
+        replace: true,
+      });
+    };
+  };
+
   const archiveThread = async (target: ScopedThreadRef, opts: { onArchived?: () => void } = {}) => {
     const resolved = resolveThreadTarget(target);
     if (!resolved) return AsyncResult.success(undefined);
@@ -635,6 +664,7 @@ export function useThreadActions() {
     const shouldNavigateToDraft =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
+    const openNextChat = nextWorkspaceChat(threadRef);
     let navigatedDuringArchive = false;
     // The missing-thread redirect can replace this entry before the reply arrives; any other
     // history action while the archive is pending is the user's own choice, which must win.
@@ -665,10 +695,12 @@ export function useThreadActions() {
     });
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
-      const navigationResult = await settlePromise(() =>
-        handleNewThread(
-          readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
-        ),
+      const navigationResult = await settlePromise<unknown>(
+        openNextChat ??
+          (() =>
+            handleNewThread(
+              readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
+            )),
       );
       if (navigationResult._tag === "Failure") {
         return navigationResult;
@@ -809,7 +841,12 @@ export function useThreadActions() {
         threadRef.threadId,
         knownProjects,
       );
-      if (worktreePath === null) {
+      if (
+        worktreePath === null ||
+        useRightPanelStore.getState().workspacesByCheckout[
+          rightPanelCheckoutKey(threadRef.environmentId, worktreePath)
+        ] !== undefined
+      ) {
         return null;
       }
       // A shell that leaves idle subagent children out cannot prove nobody else uses the
@@ -913,6 +950,7 @@ export function useThreadActions() {
       now: new Date().toISOString(),
       delegatedUnderParent: readDelegatedUnderParent(),
     });
+    const openNextChat = nextWorkspaceChat(threadRef);
     let navigatedDuringDelete = false;
     // The missing-thread redirect and the index draft replace this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.
@@ -958,15 +996,17 @@ export function useThreadActions() {
         ? readThreadShell(scopeThreadRef(threadRef.environmentId, fallbackThreadId))
         : null;
       await navigateAfterThreadDeletion(() =>
-        fallbackThread
-          ? router.navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(
-                scopeThreadRef(fallbackThread.environmentId, fallbackThread.id),
-              ),
-              replace: true,
-            })
-          : router.navigate({ to: "/", replace: true }),
+        openNextChat
+          ? openNextChat()
+          : fallbackThread
+            ? router.navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(
+                  scopeThreadRef(fallbackThread.environmentId, fallbackThread.id),
+                ),
+                replace: true,
+              })
+            : router.navigate({ to: "/", replace: true }),
       );
     }
 

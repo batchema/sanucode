@@ -2939,6 +2939,8 @@
   "bd0120dfa7e34f57": "Chattar",
   "33b91c7e2f817940": "Det gick inte att uppdatera arbetsytan",
   "a42b4f7f552c4c1c": "Byt namn på arbetsytan",
+  "9a12f3b7ab8a89d8": ["Stäng ", ["name"], "?"],
+  "8df1ec5fecd2a189": "Chattarna återgår till trådlistan. Mappen och filerna finns kvar.",
   "c8f1a564df775b96": "Byt namn",
   "6bfe245865adc633": "Stäng arbetsyta",
   "b78bd271936438f2": "Skapa och checka ut",

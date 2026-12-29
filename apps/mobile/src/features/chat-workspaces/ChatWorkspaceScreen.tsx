@@ -20,8 +20,14 @@ import { Platform, Pressable, View } from "react-native";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
+import {
+  findAppBarMenuItem,
+  menuActionsFromAppBarItems,
+} from "../../components/ui/menuActionItems";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import {
@@ -36,6 +42,7 @@ import { fileRoutePathSegments } from "../files/filePath";
 import { FileTreeBrowser } from "../files/FileTreeBrowser";
 import { useFilesBrowser } from "../files/useFilesBrowser";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
+import { useThreadListActions } from "../home/useThreadListActions";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import {
   useAndroidWorkspaceBack,
@@ -194,6 +201,29 @@ function WorkspaceChats(props: {
   const openChat = (params: ReactNavigation.RootParamList["Thread"]) =>
     navigation.dispatch(StackActions.push("Thread", params));
   const { openPendingTask } = usePendingTaskListActions(openChat);
+  const { renameThread, archiveThread, confirmDeleteThread } = useThreadListActions();
+  const chatMenuItems = (chat: EnvironmentThreadShell) =>
+    [
+      {
+        id: "rename",
+        title: m(msg("Rename")),
+        icon: "pencil",
+        onPress: () => renameThread(chat),
+      },
+      {
+        id: "archive",
+        title: m(msg({ context: "verb, thread action" })`Archive`),
+        icon: "archivebox",
+        onPress: () => void archiveThread(chat),
+      },
+      {
+        id: "delete",
+        title: m(msg({ context: "verb, thread action" })`Delete`),
+        icon: "trash",
+        destructive: true,
+        onPress: () => confirmDeleteThread(chat),
+      },
+    ] satisfies AppBarMenuItem[];
   return (
     <>
       <GroupTitle>
@@ -213,6 +243,7 @@ function WorkspaceChats(props: {
         <ChatRow
           key={chat.id}
           chat={chat}
+          menuItems={props.canStart ? chatMenuItems(chat) : []}
           onPress={() =>
             openChat({ environmentId: String(chat.environmentId), threadId: String(chat.id) })
           }
@@ -230,7 +261,11 @@ function WorkspaceChats(props: {
   );
 }
 
-function ChatRow(props: { readonly chat: EnvironmentThreadShell; readonly onPress: () => void }) {
+function ChatRow(props: {
+  readonly chat: EnvironmentThreadShell;
+  readonly menuItems: ReadonlyArray<AppBarMenuItem>;
+  readonly onPress: () => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const { chat } = props;
@@ -240,11 +275,16 @@ function ChatRow(props: { readonly chat: EnvironmentThreadShell; readonly onPres
     unread: status === "ready" && threadHasUnseenCompletion(chat),
   });
   const title = chat.title || gt`Untitled thread`;
-  return (
+  const runItem = (id: string) => findAppBarMenuItem(props.menuItems, id)?.onPress();
+  const row = (
     <GroupRow
       icon="text.bubble"
       title={title}
       accessibilityLabel={label?.label ? `${title}, ${m(label.label)}` : title}
+      accessibilityActions={props.menuItems.flatMap(({ id, title }) =>
+        title ? [{ name: id, label: title }] : [],
+      )}
+      onAccessibilityAction={runItem}
       onPress={props.onPress}
     >
       {label ? (
@@ -258,6 +298,17 @@ function ChatRow(props: { readonly chat: EnvironmentThreadShell; readonly onPres
         <RelativeTime timestamp={chat.updatedAt} />
       </Text>
     </GroupRow>
+  );
+  if (props.menuItems.length === 0) return row;
+  return (
+    <Menu
+      shouldOpenOnLongPress
+      title={title}
+      actions={menuActionsFromAppBarItems(props.menuItems)}
+      onPressAction={({ nativeEvent }) => runItem(nativeEvent.event)}
+    >
+      {row}
+    </Menu>
   );
 }
 
@@ -293,6 +344,8 @@ function GroupRow(props: {
   readonly icon: AppSymbolName;
   readonly title: string;
   readonly accessibilityLabel?: string;
+  readonly accessibilityActions?: ReadonlyArray<{ readonly name: string; readonly label: string }>;
+  readonly onAccessibilityAction?: (name: string) => void;
   readonly quiet?: boolean;
   readonly onPress: () => void;
   readonly children?: ReactNode;
@@ -301,6 +354,10 @@ function GroupRow(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel ?? props.title}
+      accessibilityActions={props.accessibilityActions}
+      onAccessibilityAction={({ nativeEvent }) =>
+        props.onAccessibilityAction?.(nativeEvent.actionName)
+      }
       className="mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]"
       onPress={props.onPress}
     >

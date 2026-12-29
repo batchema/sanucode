@@ -40,6 +40,7 @@ import {
 } from "@t3tools/contracts/settings";
 import type { TerminalSummary } from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ChatWorkspaces from "./chatWorkspaces.ts";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
@@ -404,6 +405,7 @@ const cleanupFixture = (
       find: () => Effect.succeed(null),
       remove: () => Effect.succeed({ removed: [], kept: [] }),
     };
+    let workspaceFolders: ReadonlyArray<string> = [];
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
     const notices: Array<{ threadId: ThreadId; message: string }> = [];
     const threadCommands = yield* ThreadCommandExecutor.make;
@@ -591,12 +593,21 @@ const cleanupFixture = (
         remove: (input: Parameters<TaskFolders.TaskFolders["Service"]["remove"]>[0]) =>
           taskFolders.remove(input),
       } as unknown as TaskFolders.TaskFolders["Service"]),
+      Effect.provideService(ChatWorkspaces.ChatWorkspaces, {
+        list: () =>
+          Effect.sync(() => ({
+            workspaces: workspaceFolders.map((worktreePath) => ({ worktreePath })),
+          })),
+      } as unknown as ChatWorkspaces.ChatWorkspaces["Service"]),
     );
     return {
       service: Context.get(context, StorageCleanup.StorageCleanup),
       repo,
       setTaskFolders: (service: typeof taskFolders) => {
         taskFolders = service;
+      },
+      setWorkspaceFolders: (folders: ReadonlyArray<string>) => {
+        workspaceFolders = folders;
       },
       editBeforeRemoval: () => {
         editBeforeRemoval = true;
@@ -1222,8 +1233,16 @@ const submoduleCleanupFixture = () =>
 it.live("removes a task folder's clean worktrees and keeps the one with uncommitted work", () =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } =
-        yield* cleanupFixture().pipe(withBigFiles());
+      const {
+        service,
+        fs,
+        repo,
+        command,
+        setTaskFolders,
+        setThreads,
+        setPolicy,
+        setWorkspaceFolders,
+      } = yield* cleanupFixture().pipe(withBigFiles());
       const trackedRepository = Effect.fnUntraced(function* (name: string) {
         const folder = `${repo}/dist/${name}`;
         yield* fs.makeDirectory(folder, { recursive: true });
@@ -1284,6 +1303,16 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       yield* fs.writeFileString(`${root}/dist/api/node_modules/big.bin`, "package\n");
       setTaskFolders(taskFolders);
       setThreads([shell({ branch: "task", worktreePath: root })]);
+
+      // A workspace on one repository's checkout keeps the folder that holds it.
+      setWorkspaceFolders([`${root}/dist/web`]);
+      const opened = yield* service.runNow;
+      expect(opened.entries.find((entry) => entry.path === root)).toMatchObject({
+        outcome: "kept",
+        reason: "Open as a workspace",
+      });
+      expect(yield* fs.exists(`${root}/dist/web`)).toBe(true);
+      setWorkspaceFolders([]);
 
       const report = yield* service.runNow;
 

@@ -2939,6 +2939,8 @@
   "bd0120dfa7e34f57": "Discussions",
   "33b91c7e2f817940": "Impossible de mettre à jour l’espace de travail",
   "a42b4f7f552c4c1c": "Renommer l’espace de travail",
+  "9a12f3b7ab8a89d8": ["Fermer ", ["name"], " ?"],
+  "8df1ec5fecd2a189": "Ses discussions reviennent dans la liste des conversations. Le dossier et ses fichiers sont conservés.",
   "c8f1a564df775b96": "Renommer",
   "6bfe245865adc633": "Fermer l’espace de travail",
   "b78bd271936438f2": "Créer et extraire",

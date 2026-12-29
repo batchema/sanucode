@@ -110,6 +110,21 @@ it.effect("keeps one workspace per folder and streams its chats", () =>
       [[], [draft]],
     );
 
+    // Once a thread works in another folder, as after a worktree handoff, it leaves.
+    yield* seedThread(draft, null);
+    yield* workspaces.releaseStrayChat(draft);
+    assert.deepStrictEqual(
+      (yield* workspaces.list()).workspaces.map((entry) => entry.threadIds),
+      [[], []],
+    );
+    yield* workspaces.setChat({ id: main.workspace.id, threadId: draft });
+    yield* workspaces.releaseStrayChat(draft);
+    assert.deepStrictEqual(
+      (yield* workspaces.list()).workspaces.map((entry) => entry.threadIds),
+      [[draft], []],
+    );
+    yield* workspaces.setChat({ id: null, threadId: draft });
+
     yield* workspaces.close(feature.workspace.id);
     yield* workspaces.rename({ id: main.workspace.id, name: "Docs" });
     assert.deepStrictEqual(

@@ -31,6 +31,7 @@ import {
   rightPanelHostRef,
   type RightPanelSurface,
   selectActiveRightPanelSurface,
+  sideChatHostRef,
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
@@ -51,7 +52,7 @@ export function revealServerTabs(
   options: { readonly autoShowFloatingPreview: boolean },
 ): void {
   if (!readEnvironmentSupportsServerBrowser(threadRef.environmentId)) return;
-  const hostRef = rightPanelHostRef(threadRef);
+  const hostRef = sideChatHostRef(threadRef);
   for (const session of sessions) {
     const force = session.revealRequest?.force === true;
     if (!options.autoShowFloatingPreview && !force) continue;
@@ -60,6 +61,11 @@ export function revealServerTabs(
       usePreviewMiniPlayerStore
         .getState()
         .open(hostRef, browserMiniPlayerSource(session.tabId, threadRef.threadId));
+      continue;
+    }
+    if (rightPanelHostRef(threadRef) !== threadRef) {
+      // A workspace shows one chat's panel, so another chat's browser floats over its own chat.
+      usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
       continue;
     }
     const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
@@ -138,7 +144,7 @@ export function followPreviewSessions(
     if (next?.kind === "preview" && next.resourceId)
       setActivePreviewTab(threadRef, next.resourceId);
   }
-  const hostRef = rightPanelHostRef(threadRef);
+  const hostRef = sideChatHostRef(threadRef);
   for (const floatRef of hostRef === threadRef ? [threadRef] : [threadRef, hostRef]) {
     const miniPlayer = usePreviewMiniPlayerStore.getState();
     const source = miniPlayer.byThreadKey[scopedThreadKey(floatRef)]?.source;

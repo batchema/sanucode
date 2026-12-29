@@ -2939,6 +2939,8 @@
   "bd0120dfa7e34f57": "Chats",
   "33b91c7e2f817940": "No se pudo actualizar el espacio de trabajo",
   "a42b4f7f552c4c1c": "Cambiar nombre del espacio de trabajo",
+  "9a12f3b7ab8a89d8": ["¿Cerrar ", ["name"], "?"],
+  "8df1ec5fecd2a189": "Sus chats vuelven a la lista de hilos. La carpeta y sus archivos se conservan.",
   "c8f1a564df775b96": "Cambiar nombre",
   "6bfe245865adc633": "Cerrar espacio de trabajo",
   "b78bd271936438f2": "Crear y hacer checkout",

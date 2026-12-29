@@ -23,6 +23,7 @@ import {
   selectWorkspaceOfThread,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { chatWorkspaceEnvironment } from "../state/chatWorkspaces";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -59,7 +60,15 @@ export async function renameWorkspace({ environmentId, id }: PanelWorkspace, nam
 }
 
 /** Its chats go back to being threads. */
-export async function closeWorkspace({ environmentId, id }: PanelWorkspace) {
+export async function closeWorkspace({ environmentId, id, name }: PanelWorkspace) {
+  const m = await getMessages();
+  const confirmed = await readLocalApi()?.dialogs.confirm(
+    [
+      m(msg`Close ${{ name }}?`),
+      m(msg("Its chats return to the thread list. The folder and its files stay.")),
+    ].join("\n"),
+  );
+  if (confirmed === false) return;
   const input = { environmentId, input: { id } };
   await reportFailure(
     await runAtomCommand(appAtomRegistry, chatWorkspaceEnvironment.close, input, quiet),
@@ -91,11 +100,13 @@ export function startWorkspaceChat(
   checkout: string,
   workspace: PanelWorkspace,
   project: Pick<EnvironmentProject, "workspaceRoot"> | undefined,
+  replace = false,
 ) {
   return handleNewThread(scopeProjectRef(workspace.environmentId, workspace.projectId), {
     envMode: "local",
     worktreePath: workspace.cwd === project?.workspaceRoot ? null : workspace.cwd,
     workspace: checkout,
+    replace,
   });
 }
 
@@ -107,6 +118,7 @@ export function openWorkspace(input: {
   readonly workspace: PanelWorkspace;
   readonly project: Pick<EnvironmentProject, "workspaceRoot"> | undefined;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly replace?: boolean;
 }) {
   const latest = workspaceChats(input.threads, input.workspace)[0];
   if (!latest) {
@@ -115,9 +127,11 @@ export function openWorkspace(input: {
       input.checkout,
       input.workspace,
       input.project,
+      input.replace,
     );
   }
   return input.router.navigate({
+    replace: input.replace ?? false,
     to: "/$environmentId/$threadId",
     params: buildThreadRouteParams(scopeThreadRef(latest.environmentId, latest.id)),
   });

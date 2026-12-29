@@ -2939,6 +2939,8 @@
   "bd0120dfa7e34f57": "Chats",
   "33b91c7e2f817940": "Não foi possível atualizar o workspace",
   "a42b4f7f552c4c1c": "Renomear workspace",
+  "9a12f3b7ab8a89d8": ["Fechar ", ["name"], "?"],
+  "8df1ec5fecd2a189": "Os chats voltam para a lista de threads. A pasta e os arquivos permanecem.",
   "c8f1a564df775b96": "Renomear",
   "6bfe245865adc633": "Fechar workspace",
   "b78bd271936438f2": "Criar e fazer checkout",

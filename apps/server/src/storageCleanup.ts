@@ -2141,8 +2141,9 @@ const make = Effect.gen(function* () {
             )
           )
             return "contains a project checkout";
-          const openFolders = yield* Effect.forEach(yield* workspaceFolders, canonical);
-          if (openFolders.includes(worktreeKey)) return "open as a workspace";
+          for (const folder of yield* workspaceFolders) {
+            if (yield* occupies(guardedPaths, folder)) return "open as a workspace";
+          }
           const bindings = fresh
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
             : [];

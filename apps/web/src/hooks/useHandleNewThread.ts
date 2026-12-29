@@ -1,9 +1,10 @@
 import {
   scopedProjectKey,
+  scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -59,7 +60,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
-import { rightPanelCheckoutKey, useRightPanelStore } from "../rightPanelStore";
+import {
+  rightPanelCheckoutKey,
+  selectWorkspaceOfThread,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
@@ -317,11 +322,19 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? getDraftThread(currentRouteTarget.threadRef)
         : getDraftSession(currentRouteTarget.draftId)
       : null;
+    // An ordinary new thread must not keep the folder of the workspace its reused draft was in.
+    const leavesWorkspace = (draft: { environmentId: EnvironmentId; threadId: ThreadId }) =>
+      options?.workspace === undefined &&
+      selectWorkspaceOfThread(
+        useRightPanelStore.getState().workspacesByCheckout,
+        scopedThreadKey(scopeThreadRef(draft.environmentId, draft.threadId)),
+      ) !== null;
     if (emptyStoredDraftThread) {
       return (async () => {
         const isDraftAlreadyOpen =
           currentRouteTarget?.kind === "draft" &&
-          currentRouteTarget.draftId === emptyStoredDraftThread.draftId;
+          currentRouteTarget.draftId === emptyStoredDraftThread.draftId &&
+          !leavesWorkspace(emptyStoredDraftThread);
         const hasExplicitWorkspaceOption =
           hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
@@ -404,6 +417,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       // An open group draft stays that group's draft; an ordinary draft does not become one.
       latestActiveDraftThread.group?.id === group?.id &&
       latestActiveDraftThread.promotedTo == null &&
+      !leavesWorkspace(latestActiveDraftThread) &&
       !hasContent(currentRouteTarget.draftId)
     ) {
       if (

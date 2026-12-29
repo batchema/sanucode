@@ -59,11 +59,19 @@ async function renameChatWorkspace({ environmentId, id, name }: EnvironmentChatW
 }
 
 /** Its chats go back to being threads. */
-function closeChatWorkspace({ environmentId, id }: EnvironmentChatWorkspace) {
-  const input = { environmentId, input: { id } };
-  void runAtomCommand(appAtomRegistry, chatWorkspaceEnvironment.close, input, quiet).then(
-    alertFailure,
-  );
+async function closeChatWorkspace({ environmentId, id, name }: EnvironmentChatWorkspace) {
+  const m = await getMessages();
+  await Dialog.confirm({
+    title: m(msg`Close ${{ name }}?`),
+    message: m(msg("Its chats return to the thread list. The folder and its files stay.")),
+    confirmText: m(msg("Close workspace")),
+    onConfirm: () => {
+      const input = { environmentId, input: { id } };
+      void runAtomCommand(appAtomRegistry, chatWorkspaceEnvironment.close, input, quiet).then(
+        alertFailure,
+      );
+    },
+  });
 }
 
 /** Rename and Close, for a machine whose workspaces this client may change. */
@@ -81,7 +89,7 @@ export function useChatWorkspaceMenuItems() {
         id: "close",
         title: m(msg("Close workspace")),
         icon: "xmark",
-        onPress: () => closeChatWorkspace(workspace),
+        onPress: () => void closeChatWorkspace(workspace),
       },
     ] satisfies AppBarMenuItem[];
 }

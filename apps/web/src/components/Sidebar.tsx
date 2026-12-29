@@ -1572,8 +1572,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
+  // The list leaves a workspace's chats out, but search still finds them.
+  const searchedThreads =
+    isSearchingThreads && chatKeys.size > 0
+      ? [
+          ...searchableThreads,
+          ...environmentThreads.filter(
+            (thread) =>
+              thread.archivedAt === null &&
+              chatKeys.has(threadShellKey(thread)) &&
+              (scopedProjectKeys === null ||
+                scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+          ),
+        ]
+      : searchableThreads;
   const searchCandidates = isSearchingThreads
-    ? filterSearchableThreads(searchableThreads)
+    ? filterSearchableThreads(searchedThreads)
     : searchableThreads;
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
     const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
@@ -3420,7 +3434,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          searchedThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
         const threadWorkspacePath =
           thread.worktreePath ??

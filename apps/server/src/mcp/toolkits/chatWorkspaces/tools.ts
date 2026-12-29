@@ -9,11 +9,15 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts/orchestratorMcp";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as ChatWorkspaces from "../../../chatWorkspaces.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -40,6 +44,13 @@ const WorkspaceListTool = Tool.make("t3_workspace_list", {
 
 const WorkspaceCreateTool = Tool.make("t3_workspace_create", {
   ...shared,
+  dependencies: [
+    ...shared.dependencies,
+    ProjectService.ProjectService,
+    ServerSettings.ServerSettingsService,
+    GitVcsDriver.GitVcsDriver,
+    FileSystem.FileSystem,
+  ],
   description:
     "Open a workspace, only when the user asks for one. Not a thread, and not a worktree for one. Omit `projectId` for this thread's project, `folder` for the project folder. A folder holds one workspace: `created` false returns the one it has. To start a chat in it, `t3_thread_launch` in the same folder (`root` or `existing_worktree`), then `t3_workspace_update` `add_chat`.",
   parameters: Schema.Struct({

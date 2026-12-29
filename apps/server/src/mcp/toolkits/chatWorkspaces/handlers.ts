@@ -1,11 +1,19 @@
 import type { ChatWorkspaceError } from "@t3tools/contracts/chatWorkspace";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as ChatWorkspaces from "../../../chatWorkspaces.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { unavailable } from "../../threadAccess.ts";
+import { projectWorktreePath } from "../../projectWorktreePath.ts";
+import { loadCaller, unavailable } from "../../threadAccess.ts";
 import { ChatWorkspaceToolkit } from "./tools.ts";
 
 const toFailure = (error: ChatWorkspaceError) =>
@@ -13,6 +21,34 @@ const toFailure = (error: ChatWorkspaceError) =>
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const registeredWorktree = Effect.fnUntraced(function* (projectId: ProjectId, path: string) {
+  const projects = yield* ProjectService.ProjectService;
+  const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(project)) return yield* invalid(`No project has id ${projectId}.`);
+  const { workspaceRoot } = project.value;
+  const worktreePath = yield* projectWorktreePath(workspaceRoot, path);
+  const fileSystem = yield* FileSystem.FileSystem;
+  // Git lists the project's own checkout too, by its resolved path.
+  const root = yield* fileSystem
+    .realPath(workspaceRoot)
+    .pipe(Effect.orElseSucceed(() => workspaceRoot));
+  return worktreePath === root
+    ? { type: "project" as const }
+    : { type: "existing_worktree" as const, worktreePath };
+});
+
+/** The repository's hooks are its own code: below Full access, making a worktree starts none. */
+const repositoryHooksNow = (maxRuntimeMode: RuntimeMode | undefined) =>
+  loadCaller().pipe(
+    Effect.map(({ caller, limits }) =>
+      TaskFolders.projectCommandsForAgent(caller?.linkOrigin, limits, maxRuntimeMode),
+    ),
+    Effect.orElseSucceed((): TaskFolders.ProjectCommands => "agent-below-full-access"),
+    Effect.map((policy): GitVcsDriver.RepositoryHooksPolicy =>
+      policy === "permitted" ? { _tag: "all" } : { _tag: "none" },
+    ),
+  );
 
 const linkedCallers = { refused: "change this environment's workspaces" } as const;
 
@@ -27,17 +63,26 @@ export const layer = McpToolAccess.toLayer(ChatWorkspaceToolkit, {
     ({ projectId, name, folder }) =>
       Effect.gen(function* () {
         const workspaces = yield* ChatWorkspaces.ChatWorkspaces;
-        const threads = yield* ThreadManagementService.ThreadManagementService;
-        const { thread } = yield* McpInvocationContext.McpInvocationContext;
-        const caller =
-          projectId === undefined && thread !== undefined
-            ? yield* threads.getThreadShell(thread.threadId).pipe(Effect.mapError(unavailable))
-            : null;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const { caller } = yield* loadCaller();
         const target = projectId ?? caller?.projectId;
         if (target === undefined) return yield* invalid("Pass `projectId` from t3_project_list.");
         return yield* workspaces
-          .create({ projectId: target, name, folder: folder ?? { type: "project" } })
-          .pipe(Effect.mapError(toFailure));
+          .create({
+            projectId: target,
+            name,
+            folder:
+              folder?.type === "existing_worktree"
+                ? yield* registeredWorktree(target, folder.worktreePath)
+                : (folder ?? { type: "project" }),
+          })
+          .pipe(
+            Effect.mapError(toFailure),
+            Effect.provideServiceEffect(
+              GitVcsDriver.RepositoryHooks,
+              repositoryHooksNow(settings.managedPolicy?.limits?.maxRuntimeMode),
+            ),
+          );
       }),
     { linkedCallers },
   ),

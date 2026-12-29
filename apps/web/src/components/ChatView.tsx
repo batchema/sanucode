@@ -1592,7 +1592,9 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectIsScratch && draftId !== null,
   );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
-  const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
+  // A workspace is a folder on one machine, so its chats start there.
+  const canAutoBalanceEnvironments =
+    hasMultipleEnvironments && !activeProjectIsScratch && !inWorkspace;
   const activeEnvironmentOption =
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
@@ -1688,7 +1690,11 @@ export default function ChatView(props: ChatViewProps) {
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
   const canChangeEnvironment =
-    hasMultipleEnvironments && !machineLocked && draftId !== null && !draftThread?.promotedTo;
+    hasMultipleEnvironments &&
+    !machineLocked &&
+    !inWorkspace &&
+    draftId !== null &&
+    !draftThread?.promotedTo;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
@@ -4413,6 +4419,16 @@ export default function ChatView(props: ChatViewProps) {
     sideChatAvailable: sideChat.available,
     sideChatDisabledReason,
   };
+  // A workspace splits one panel over two tab bars; each closes only its own tabs.
+  const closeWithin = (strip: readonly RightPanelSurface[]) => ({
+    onCloseOtherSurfaces: (surface: RightPanelSurface) =>
+      closeSelectedRightPanelSurfaces(strip.filter((entry) => entry.id !== surface.id)),
+    onCloseSurfacesToRight: (surface: RightPanelSurface) =>
+      closeSelectedRightPanelSurfaces(
+        strip.slice(strip.findIndex((entry) => entry.id === surface.id) + 1),
+      ),
+    onCloseAllSurfaces: () => closeSelectedRightPanelSurfaces(strip),
+  });
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -5179,6 +5195,7 @@ export default function ChatView(props: ChatViewProps) {
         <>
           <ChatRightPanel
             {...panelProps}
+            {...closeWithin(workspaceMainSurfaces)}
             threadRef={panelThreadRef}
             ref={rightPanelTabsRef}
             open
@@ -5238,6 +5255,7 @@ export default function ChatView(props: ChatViewProps) {
           {rightPanelPresent ? (
             <ChatRightPanel
               {...panelProps}
+              {...closeWithin(workspaceSideSurfaces)}
               threadRef={panelThreadRef}
               sideWidth
               open={sidePanelShown}

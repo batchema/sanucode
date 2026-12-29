@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 
 export class ChatWorkspaces extends Context.Service<
@@ -38,6 +39,8 @@ export class ChatWorkspaces extends Context.Service<
     readonly close: (id: ChatWorkspaceId) => Effect.Effect<void, ChatWorkspaceError>;
     /** Moves a chat into a workspace over the same folder, or out of its workspace with a null `id`. */
     readonly setChat: (input: ChatWorkspaceSetChatInput) => Effect.Effect<void, ChatWorkspaceError>;
+    /** Takes a chat out of its workspace once its thread is deleted or works in another folder. */
+    readonly releaseStrayChat: (threadId: ThreadId) => Effect.Effect<void, ChatWorkspaceError>;
   }
 >()("t3/chatWorkspaces") {}
 
@@ -245,6 +248,31 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const releaseStrayChat: ChatWorkspaces["Service"]["releaseStrayChat"] = Effect.fn(
+    "ChatWorkspaces.releaseStrayChat",
+  )(function* (threadId) {
+    yield* sql`
+      DELETE FROM chat_workspace_threads
+      WHERE thread_id = ${threadId} AND EXISTS (
+        SELECT 1
+        FROM orchestration_v2_projection_threads AS thread
+        INNER JOIN chat_workspaces AS workspace
+          ON workspace.workspace_id = chat_workspace_threads.workspace_id
+        WHERE thread.thread_id = chat_workspace_threads.thread_id
+          AND (
+            thread.deleted_at IS NOT NULL
+            OR thread.project_id <> workspace.project_id
+            OR json_extract(thread.payload_json, '$.worktreePath') IS NOT workspace.worktree_path
+          )
+      )
+      RETURNING thread_id
+    `.pipe(
+      Effect.mapError(saveError),
+      Effect.tap((rows) => (rows.length === 0 ? Effect.void : notifyChanged)),
+      Effect.uninterruptible,
+    );
+  });
+
   const addChat = Effect.fnUntraced(function* (
     id: ChatWorkspaceId,
     threadId: ThreadId,
@@ -277,7 +305,41 @@ const make = Effect.gen(function* () {
     `;
   });
 
-  return ChatWorkspaces.of({ list, subscribeList, create, rename, close, setChat });
+  return ChatWorkspaces.of({
+    list,
+    subscribeList,
+    create,
+    rename,
+    close,
+    setChat,
+    releaseStrayChat,
+  });
 });
 
 export const layer = Layer.effect(ChatWorkspaces, make);
+
+/** Keeps each workspace to the chats that work in its folder as threads move or are deleted. */
+export const layerFollowThreads = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const workspaces = yield* ChatWorkspaces;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
+      event.type === "thread.created" ||
+      event.type === "thread.metadata-updated" ||
+      event.type === "thread.deleted"
+        ? workspaces
+            .releaseStrayChat(event.threadId)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not update a workspace's chats", { cause }),
+              ),
+            )
+        : Effect.void,
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Workspace chat event stream failed", { cause }),
+      ),
+      Effect.forkScoped,
+    );
+  }),
+);
