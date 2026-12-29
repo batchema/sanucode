@@ -158,6 +158,19 @@ describe("rightPanelStore", () => {
     store.activateSurface(refB, "file:memo.md");
     expect(narrowSurfaceId(panel(refA))).toBe("file:memo.md");
     store.activateSurface(refB, "thread:side-chat");
+    // A rename follows main's file while the side tab is the one chosen last.
+    store.followEntryChange(refB, {
+      _tag: "rename",
+      relativePath: "memo.md",
+      newRelativePath: "plan.md",
+    });
+    expect(panel(refA).activeSurfaceId).toBe("file:plan.md");
+    store.followEntryChange(refB, {
+      _tag: "rename",
+      relativePath: "plan.md",
+      newRelativePath: "memo.md",
+    });
+    expect(panel(refA).activeSurfaceId).toBe("file:memo.md");
     store.close(refB);
     expect(panel(refA)).toMatchObject({ isOpen: false, sideSurfaceId: "thread:side-chat" });
     store.closeSurface(refB, "thread:side-chat");

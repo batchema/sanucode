@@ -838,9 +838,11 @@ export function narrowSurfaceId(state: ThreadRightPanelState): string | null {
 function updatedInWorkspace(
   shown: ThreadRightPanelState,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+  byUser: boolean,
 ): ThreadRightPanelState {
-  // The updater sees the tab chosen last as the active one, so choosing main's file again counts.
-  const chosen = narrowSurfaceId(shown);
+  // The user's updates see the tab chosen last as the active one, so choosing main's file again
+  // counts. Automatic ones see main's file, so a rename can follow it.
+  const chosen = byUser ? narrowSurfaceId(shown) : shown.activeSurfaceId;
   const current = chosen === shown.activeSurfaceId ? shown : { ...shown, activeSurfaceId: chosen };
   const updated = updater(current);
   if (updated === current) return shown;
@@ -852,7 +854,7 @@ function updatedInWorkspace(
       (surface) => isWorkspaceMainSurface(surface) && survives(surface.id),
     )?.id ?? null;
   const active = updated.surfaces.find((surface) => surface.id === updated.activeSurfaceId);
-  if (!shown.sideChosen || !active || !isWorkspaceMainSurface(active)) {
+  if (!byUser || !shown.sideChosen || !active || !isWorkspaceMainSurface(active)) {
     return arrangedForWorkspace(updated, main);
   }
   // Closing the chosen side tab picks a neighbour, which must not switch main's file.
@@ -874,6 +876,7 @@ const updateThread = (
   state: RightPanelStoreData,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+  byUser = false,
 ): RightPanelStoreData => {
   const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   const checkout = state.checkoutByThreadKey[threadKey];
@@ -883,7 +886,7 @@ const updateThread = (
   // Another thread can have changed the checkout's tabs since this one was last shown.
   const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, () => {
     const shown = shownThreadState(state, threadKey);
-    return workspace ? updatedInWorkspace(shown, updater) : updater(shown);
+    return workspace ? updatedInWorkspace(shown, updater, byUser) : updater(shown);
   });
   const next = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   let { fileTabsByCheckout } = state;
@@ -1023,24 +1026,29 @@ const userActionOnThread = (
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
 ): Partial<RightPanelStoreState> => {
-  const updated = updateThread(state, threadKey, (current) => {
-    const next = updater(current);
-    if (next === current) return current;
-    const removedDevices = current.surfaces.filter(
-      (surface) =>
-        surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
-    );
-    if (removedDevices.length === 0) return next;
-    return {
-      ...next,
-      dismissedDeviceSurfaceIds: [
-        ...new Set([
-          ...(next.dismissedDeviceSurfaceIds ?? []),
-          ...removedDevices.map((surface) => surface.id),
-        ]),
-      ],
-    };
-  });
+  const updated = updateThread(
+    state,
+    threadKey,
+    (current) => {
+      const next = updater(current);
+      if (next === current) return current;
+      const removedDevices = current.surfaces.filter(
+        (surface) =>
+          surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
+      );
+      if (removedDevices.length === 0) return next;
+      return {
+        ...next,
+        dismissedDeviceSurfaceIds: [
+          ...new Set([
+            ...(next.dismissedDeviceSurfaceIds ?? []),
+            ...removedDevices.map((surface) => surface.id),
+          ]),
+        ],
+      };
+    },
+    true,
+  );
   const nextThread = updated.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   if (
     !openingInPlace &&
