@@ -30,3 +30,16 @@ export function createPositionMemory<T>(limit = 100) {
     },
   };
 }
+
+/**
+ * The Markdown line being read, from 1, and how far below the top of the view it is; null puts it
+ * in the middle. Source and Writer lay a file out differently, so switching views hands over the
+ * line instead of a scroll position.
+ */
+export interface MarkdownPlace {
+  readonly line: number;
+  readonly offset: number | null;
+  readonly from: "source" | "writer";
+}
+
+export const markdownPlaces = createPositionMemory<MarkdownPlace>();

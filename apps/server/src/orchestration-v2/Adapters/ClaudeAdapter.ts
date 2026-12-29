@@ -16064,11 +16064,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
               : { pushHooks: ownRequest.pushHooks }),
-            options: sessionGrantOffered
-              ? CLAUDE_MCP_ELICITATION_OPTIONS
-              : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
-                  (option) => option.decision !== "acceptForSession",
-                ),
+            options: ownRequest?.canRememberHooks
+              ? McpProviderSessions.pushHookApprovalOptions
+              : sessionGrantOffered
+                ? CLAUDE_MCP_ELICITATION_OPTIONS
+                : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
+                    (option) => option.decision !== "acceptForSession",
+                  ),
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -16140,11 +16142,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // The person's answer in the app is what T3 Code's own request goes by, so it is
           // left with the request before the CLI carries a reply back.
+          const rememberHooks = ownRequest?.canRememberHooks && resolved === "acceptAlways";
           if (ownRequest !== undefined) {
             yield* mcpSessions.answerApprovalRequests(
               context.input.threadId,
               request.message,
-              resolved === "accept" || resolved === "acceptForSession",
+              rememberHooks || resolved === "accept" || resolved === "acceptForSession",
+              rememberHooks ? ownRequest.id : undefined,
             );
           }
           if (resolved === "acceptForSession") {
@@ -16158,7 +16162,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // Never null: the SDK reads null as answered out of band and leaves
           // the server waiting.
-          return resolved === "accept"
+          return resolved === "accept" || rememberHooks
             ? acceptance
             : ({
                 action: resolved === "cancel" ? "cancel" : "decline",

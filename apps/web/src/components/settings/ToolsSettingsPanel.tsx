@@ -1,3 +1,6 @@
+import { setClientControl } from "@t3tools/client-runtime/rpc";
+import { useClientSettings, persistClientSettingsUpdate } from "../../hooks/useSettings";
+import { Switch } from "../ui/switch";
 import {
   mcpServerTransportSummary,
   suggestMcpServerName,
@@ -9,9 +12,16 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer } from "@t3tools/contracts/provider";
-import { codexMcpToolApprovalKey, type ServerSettings } from "@t3tools/contracts/settings";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  T3_TOOLS_TITLE,
+  alwaysAllowedCount,
+  toolApprovalKey,
+  toolApprovalTitle,
+  toolApprovals,
+  revokeToolApprovalsPatch,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
@@ -133,10 +143,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     environmentId,
     projectScoped ? projects.map((project) => project.id) : null,
   );
-  const rememberedApprovals =
-    settings?.codexMcpToolApprovals.filter(
-      ({ projectId }) => !projectScoped || projects.some((project) => project.id === projectId),
-    ) ?? [];
+  const rememberedApprovals = (settings ? toolApprovals(settings) : []).filter(
+    ({ projectId }) => !projectScoped || projects.some((project) => project.id === projectId),
+  );
   const checkouts = projectCheckouts(
     environmentId,
     failures.length || rememberedApprovals.length
@@ -156,6 +165,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       if (config.transport.type === "http") setSignInNext(name);
     },
   });
+  const allowClientControl = useClientSettings((s) =>
+    s.clientControlEnvironments.includes(environmentId),
+  );
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const canChange = canManage && canWriteSettings && settings !== null;
@@ -182,6 +194,32 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 
   return (
     <SettingsPageContainer>
+      {!projectScoped && (canWriteSettings || allowClientControl) ? (
+        <SettingsSection id="client-control" title={gt`Client control`}>
+          <SettingsRow
+            title={gt`Allow agents to control this client`}
+            description={gt`Agents on this environment can read and change display preferences and navigate this device during turns you start here.`}
+            control={
+              <Switch
+                aria-label={gt`Allow agents to control this client`}
+                checked={allowClientControl}
+                onCheckedChange={(value) =>
+                  void persistClientSettingsUpdate((s) => ({
+                    ...s,
+                    clientControlEnvironments: setClientControl(
+                      s.clientControlEnvironments,
+                      environmentId,
+                      Boolean(value),
+                    ),
+                  })).catch(() =>
+                    toastManager.add({ type: "error", title: gt`Could not save settings` }),
+                  )
+                }
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map((failure) => {
@@ -337,22 +375,23 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             const provider =
               settings?.providerInstances[approval.instanceId]?.displayName ??
               (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
+            const title = toolApprovalTitle(approval, m);
             const detail = [checkout, provider].join(" · ");
             return (
               <SettingsRow
-                key={codexMcpToolApprovalKey(approval)}
-                title={approval.tool}
+                key={toolApprovalKey(approval)}
+                title={title}
                 description={detail}
                 control={
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={!canWriteSettings}
-                    aria-label={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
+                    aria-label={`${gt`Revoke approval for ${{ tool: title }}`} · ${detail}`}
                     onClick={() =>
                       void updateSettings({
                         environmentId,
-                        input: { patch: { revokeCodexMcpToolApprovals: [approval] } },
+                        input: { patch: revokeToolApprovalsPatch([approval]) },
                       })
                     }
                   >
@@ -370,7 +409,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
               onClick={() =>
                 void updateSettings({
                   environmentId,
-                  input: { patch: { revokeCodexMcpToolApprovals: rememberedApprovals } },
+                  input: { patch: revokeToolApprovalsPatch(rememberedApprovals) },
                 })
               }
             >

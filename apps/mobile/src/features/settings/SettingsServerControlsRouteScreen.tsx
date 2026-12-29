@@ -8,7 +8,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
-  codexMcpToolApprovalKey,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type AgentFeedbackMode,
   type ResponseStreamingMode,
@@ -54,6 +53,8 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
   T3_TOOLS_TITLE,
+  toolApprovalKey,
+  toolApprovalTitle,
   alwaysAllowedCount,
   projectToolApprovals,
   revokeToolApprovalWrites,
@@ -479,18 +480,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       <>
                         {rememberedApprovals.map((entry) => {
                           const { approval, environmentId, detail } = entry;
+                          const title = toolApprovalTitle(approval, m);
                           const disabled = !writableEnvironments.has(environmentId);
                           return (
                             <View
-                              key={JSON.stringify([
-                                environmentId,
-                                codexMcpToolApprovalKey(approval),
-                              ])}
+                              key={JSON.stringify([environmentId, toolApprovalKey(approval)])}
                               className="min-h-16 flex-row items-center gap-2 border-t border-border-subtle ps-4 pe-1"
                             >
                               <View className="min-w-0 flex-1 gap-1 py-3">
                                 <Text textRole="body" className="text-foreground">
-                                  {approval.tool}
+                                  {title}
                                 </Text>
                                 <Text textRole="footnote" className="text-foreground-muted">
                                   {detail}
@@ -498,7 +497,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                               </View>
                               <Pressable
                                 accessibilityRole="button"
-                                accessibilityLabel={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
+                                accessibilityLabel={`${gt`Revoke approval for ${{ tool: title }}`} · ${detail}`}
                                 className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
                                 disabled={disabled}
                                 onPress={() =>

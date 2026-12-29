@@ -243,6 +243,7 @@ vi.mock(import("../speech/readAloud"), async () => {
 
 import ChatMarkdown from "./ChatMarkdown";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
+import { FileLinkOpenerContext } from "./files/fileLinkOpener";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
@@ -916,6 +917,32 @@ describe("ChatMarkdown workspace file opens", () => {
         undefined,
       ),
     );
+  });
+
+  it("opens a file link in the side panel on shift-click, at its line", async () => {
+    setup();
+    const openInDialog = vi.fn();
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await render(
+      <FileLinkOpenerContext value={openInDialog}>
+        <ChatMarkdown text="`/repo/docs/plan.md:603`" cwd="/repo" threadRef={threadRef} />
+      </FileLinkOpenerContext>,
+    );
+    const link = screen.container.querySelector("a")!;
+    const press = (type: string, shiftKey: boolean) =>
+      link.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, shiftKey }));
+
+    await act(async () => void press("click", false));
+    await vi.waitFor(() => expect(openInDialog).toHaveBeenCalledOnce());
+    expect(openFile).not.toHaveBeenCalled();
+
+    // The browser would extend the text selection to the link.
+    expect(press("mousedown", true)).toBe(false);
+    await act(async () => void press("click", true));
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(openInDialog.mock.lastCall?.slice(1));
+    expect(openFile.mock.lastCall?.[2]).toBe(603);
+    expect(openInDialog).toHaveBeenCalledOnce();
   });
 
   // regression: #59716, a side chat's panel is its parent's, which reads relative paths elsewhere

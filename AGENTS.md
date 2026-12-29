@@ -90,7 +90,6 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Pull requests
 
-- Never make a PR unless the developer explicitly asks you to do so.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. In Verification, list your proof (including ephemeral repro output or captures); `Tests kept: none` is normal when a fix does not clear the keep bar. End with the model and harness that did the work.
@@ -168,4 +167,4 @@ This checkout is `batchema/sanucode`, a personal fork of T3 Code that runs as Sa
 - A PR that finishes an issue says `Closes #N`; one that finishes part of it says `Part of #N`.
 - Call it Sanu Code in text people and agents read: agent prompts, fork docs, and the app's name. Code identifiers and tool names (`t3_*`, `mcp__t3-code__*`) keep upstream's names so syncs stay clean.
 - The web icons in `apps/web/public` and `assets/dev/blueprint-web-*` are Sanu Code's, drawn from `apps/web/public/icon.svg`. `vp run icons:export` would overwrite them with T3's from the Icon Composer projects, so put them back after running it.
-- Sanu Code runs beside an installed T3 Code, with its own data in `~/.sanucode`. `scripts/sanucode install` adds the `sanucode` and `sn` commands; `sn help` lists what they do. [Sanu Code](docs/operations/sanu-code.md) covers moving over from T3 Code and connecting devices.
+- Sanu Code runs beside an installed T3 Code, with its own data in `~/.sanucode`. `scripts/sanucode link` adds the `sanucode` and `sn` commands; `sn help` lists what they do. [Sanu Code](docs/operations/sanu-code.md) covers moving over from T3 Code and connecting devices.

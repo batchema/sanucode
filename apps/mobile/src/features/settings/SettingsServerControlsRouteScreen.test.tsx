@@ -270,13 +270,20 @@ describe("SettingsServerControlsRouteScreen", () => {
       { ...delegate, projectId: ProjectId.make("another-project") },
     ];
     remote.serverConfig.settings.codexMcpToolApprovals = [schedule];
+    const hooks = {
+      projectId: delegate.projectId,
+      instanceId: delegate.instanceId,
+      digest: "abcd12345678",
+    };
+    remote.serverConfig.settings.pushHookApprovals = [hooks];
     mocks.targets = [local, remote];
     mocks.projectSelected = true;
     act(() => root.render(<SettingsThreadsRouteScreen />));
     const header = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="T3 Code tools, 3 always allowed"]',
+      'button[aria-label="T3 Code tools, 4 always allowed"]',
     )!;
     act(() => header.click());
+    expect(container.textContent).toContain("Push hooks approval · abcd1234");
     const reset = container.querySelector<HTMLButtonElement>('button[aria-label="Reset all"]')!;
     await act(async () => reset.click());
     expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
@@ -286,7 +293,9 @@ describe("SettingsServerControlsRouteScreen", () => {
     });
     expect(mocks.updateSettings).toHaveBeenCalledWith({
       environmentId: "remote",
-      input: { patch: { revokeCodexMcpToolApprovals: [schedule] } },
+      input: {
+        patch: { revokeCodexMcpToolApprovals: [schedule], revokePushHookApprovals: [hooks] },
+      },
     });
   });
 });

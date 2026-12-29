@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
+import { splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -80,6 +81,38 @@ export function fileQuotePreview(record: ReviewCommentContextRecord) {
       ? null
       : lines.map((line) => line.text).join("\n"),
   };
+}
+
+export const quoteWriterPassage = (path: string, markdown: string) =>
+  `${path}\n${markdown.replace(/^/gm, "> ")}`;
+
+/** Writer appends a path immediately followed by quoted lines. Keep comments in place between quotes. */
+export function splitWriterPassages(source: string) {
+  if (!source.includes("\n> ")) return null;
+  // Only split at Markdown boundaries. An example in a fence must stay in the fence.
+  const text = source.replaceAll("\r\n", "\n");
+  const blocks = splitMarkdownBlocks(text);
+  if (!blocks) return null;
+
+  const parts: { start: number; path?: string; markdown: string }[] = [];
+  let cursor = 0;
+  const appendComment = (end: number) => {
+    const markdown = text.slice(cursor, end).replace(/^\n+/, "").trimEnd();
+    if (markdown) parts.push({ start: cursor, markdown });
+  };
+  let start = 0;
+  for (const block of blocks) {
+    const match = /^([^\s<>:][^\n<>:]*)\n(> .*(?:\n> .*)*)(?=\n\n|\n?$)/.exec(block);
+    if (match && filePreviewKind({ name: match[1]! }) === "markdown") {
+      appendComment(start);
+      parts.push({ start, path: match[1]!, markdown: match[2]!.replace(/^> /gm, "") });
+      cursor = start + match[0].length;
+    }
+    start += block.length;
+  }
+  if (!parts.length) return null;
+  appendComment(text.length);
+  return parts;
 }
 
 export function splitUserMessageFileQuotes(

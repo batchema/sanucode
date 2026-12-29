@@ -755,6 +755,12 @@ function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs"
   return projection.runs.reduce((max, run) => Math.max(max, run.ordinal), 0) + 1;
 }
 
+function isUnattendedMessage(message: OrchestrationV2ConversationMessage) {
+  return (
+    (message.createdBy !== "user" && !message.queuedByUser) || message.scheduledTaskId !== undefined
+  );
+}
+
 /**
  * Stamp at wake start; queued prompts lack start times and delegated results jump the queue.
  * Auto-drained agent messages continue active work; explicit queue starts reset it.
@@ -4209,11 +4215,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const { messages } = projection;
-    const unattended = new Set(
-      messages
-        .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
-        .map((message) => message.id),
-    );
+    const unattended = new Set(messages.filter(isUnattendedMessage).map((message) => message.id));
     const now = yield* DateTime.now;
     const released = held.filter((run) => unattended.has(run.userMessageId));
     if (released.length === 0) return;
@@ -5793,8 +5795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .filter(
             (message) =>
               message.role === "user" &&
-              (message.createdBy !== "user" ||
-                message.scheduledTaskId !== undefined ||
+              (isUnattendedMessage(message) ||
                 message.notification !== undefined ||
                 message.delegatedCompletion !== undefined),
           )
@@ -15119,6 +15120,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
+    // An agent rewrite must not inherit the original sender's client privileges.
+    const author = command.editedByAgent
+      ? ({ createdBy: "agent", creationSource: "mcp" } as const)
+      : {};
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
     yield* emitEvent({
       type: "message.updated",
@@ -15129,6 +15134,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: withoutGuestAttribution({
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+        ...author,
+        ...(command.editedByAgent && !isUnattendedMessage(queuedMessage)
+          ? { queuedByUser: true as const }
+          : {}),
         text: command.text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
@@ -15145,6 +15154,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: withoutGuestAttribution({
           ...queuedTurnItem,
+          ...author,
           text: command.text,
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),

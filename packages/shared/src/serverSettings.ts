@@ -23,6 +23,7 @@ import {
   type ProjectScopedServerSettingKey,
   type ServerSettingsPatch,
   codexMcpToolApprovalKey,
+  pushHookApprovalKey,
   globalIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
@@ -456,6 +457,8 @@ export function applyServerSettingsPatch(
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
     setProjectMcpServer: projectMcpServer,
+    rememberPushHookApproval,
+    revokePushHookApprovals,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
@@ -467,6 +470,19 @@ export function applyServerSettingsPatch(
     projectScriptOverrides: _legacyScripts,
     ...patchForMerge
   } = patch;
+  let pushHookApprovals = current.pushHookApprovals;
+  if (rememberPushHookApproval !== undefined) {
+    const key = pushHookApprovalKey(rememberPushHookApproval);
+    if (!pushHookApprovals.some((approval) => pushHookApprovalKey(approval) === key)) {
+      pushHookApprovals = [...pushHookApprovals, rememberPushHookApproval];
+    }
+  }
+  if (revokePushHookApprovals !== undefined) {
+    const revoked = new Set(revokePushHookApprovals.map(pushHookApprovalKey));
+    pushHookApprovals = pushHookApprovals.filter(
+      (approval) => !revoked.has(pushHookApprovalKey(approval)),
+    );
+  }
   let codexMcpToolApprovals = current.codexMcpToolApprovals;
   if (rememberCodexMcpToolApproval !== undefined) {
     const key = codexMcpToolApprovalKey(rememberCodexMcpToolApproval);
@@ -758,6 +774,7 @@ export function applyServerSettingsPatch(
   );
   const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
+    pushHookApprovals,
     codexMcpToolApprovals,
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,

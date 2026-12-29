@@ -4,7 +4,7 @@ import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
 } from "@t3tools/contracts/providerPolicy";
-import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-requests";
+import { visibleApprovalOptions } from "@t3tools/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
@@ -57,17 +57,15 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   // Provider options carry server-authored labels; only the built-in defaults are translated.
-  const options: ReadonlyArray<ProviderApprovalOption> =
+  const offered: ReadonlyArray<ProviderApprovalOption> =
     providerOptions ??
     DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
+  const options = visibleApprovalOptions(offered, canRememberApproval, m);
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );
   const moreOptions = options.filter(
-    (option) =>
-      option.decision !== "decline" &&
-      option.decision !== "accept" &&
-      (option.scope !== "project" || canRememberApproval),
+    (option) => option.decision !== "decline" && option.decision !== "accept",
   );
 
   return (
@@ -127,9 +125,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                   }}
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
-                  <span className="min-w-0 whitespace-normal wrap-break-word">
-                    {option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-                  </span>
+                  <span className="min-w-0 whitespace-normal wrap-break-word">{option.label}</span>
                 </MenuItem>
               );
               return option.warning ? (

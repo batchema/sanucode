@@ -36,9 +36,6 @@ export function removeWriterRequest(documentKey: string, id: string) {
   }));
 }
 
-export const quotePassage = (path: string, markdown: string) =>
-  `${path}\n${markdown.replace(/^/gm, "> ")}`;
-
 const fenceTag = (id: string) => `sanu-edit-${id}`;
 
 /** The fence is longer than any in the passage, so code inside a replacement can't close it. */

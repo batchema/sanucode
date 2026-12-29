@@ -1,3 +1,4 @@
+import { quoteWriterPassage } from "@t3tools/client-runtime/user-message";
 import { useGT } from "gt-react";
 import {
   BoldIcon,
@@ -12,7 +13,8 @@ import {
   Undo2Icon,
   MessageCircleIcon,
 } from "lucide-react";
-import { useContext, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { mountEditor, type DocumentHandle } from "virtual:document-editor";
@@ -39,41 +41,46 @@ import {
   type FilePendingListener,
   type FileSaveTarget,
 } from "./fileSaveSessions";
-import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
+import { GoToLineControl } from "./GoToLineControl";
+import { markdownPlaces } from "./previewPosition";
 import { setProjectFileQueryData } from "./projectFilesQueryState";
 import { DocumentAssistant } from "./DocumentAssistant";
 import { WriterReview } from "./WriterReview";
 import { WriterSelection, type WriterSelectionHandle } from "./WriterSelection";
-import {
-  addWriterRequest,
-  quotePassage,
-  replacementFence,
-  useWriterRequests,
-} from "./WriterSuggestions";
+import { addWriterRequest, replacementFence, useWriterRequests } from "./WriterSuggestions";
 
 const VIM = "Vim";
 const DocumentWidth = Schema.Literals(["comfortable", "wide", "full"]);
 
 type Props = FileSaveTarget & {
   contents: string;
+  readOnly: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   /** The thread whose replies can propose edits. A draft target can't name it. */
   threadRef?: ScopedThreadRef | undefined;
   onPendingChange: FilePendingListener;
   onUnavailable: () => void;
+  /** Names the file in the place memory it shares with the source view. */
+  positionKey: string | null;
+  /** The line a link opened, marked while it is the one being read. */
+  linkedLine: number | null;
+  toolbarSlot: HTMLElement | null;
   readSelection: React.Ref<() => string>;
   insertQuote: React.Ref<(quote: string) => void>;
 };
 
-// Writer's own scroll element inside the editor module's mount.
-const WRITER_SCROLLER = ".document-scroll";
-const writerScrolls = createPositionMemory<number>();
-
 export default function DocumentEditor(props: Props) {
-  const { environmentId, cwd, relativePath, contents, composerDraftTarget, onPendingChange } =
-    props;
+  const {
+    environmentId,
+    cwd,
+    relativePath,
+    contents,
+    readOnly,
+    composerDraftTarget,
+    onPendingChange,
+    positionKey,
+  } = props;
   const gt = useGT();
-  const positionKey = useContext(PreviewPositionKey);
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<DocumentHandle | null>(null);
   const last = useRef(contents);
@@ -123,12 +130,21 @@ export default function DocumentEditor(props: Props) {
   };
   const [chat, setChat] = useState<"closed" | "open" | "hidden">("closed");
   const [version, setVersion] = useState(0);
+  const [canGoToLine, setCanGoToLine] = useState(false);
   const [rewriting, setRewriting] = useState<"chat" | "review" | null>(null);
   const selectionActions = useRef<WriterSelectionHandle>(null);
   const composerHandle = useComposerHandleContext();
-  useFileSaveSession({ environmentId, cwd, relativePath }, onPendingChange);
+  useFileSaveSession({ environmentId, cwd, relativePath }, readOnly ? undefined : onPendingChange);
   const onUnavailable = useStableCallback(props.onUnavailable);
+  const warnReadOnly = useStableCallback(() => {
+    toastManager.add({
+      id: "writer-read-only",
+      type: "warning",
+      title: gt`This file is read-only.`,
+    });
+  });
   const persist = useStableCallback((markdown: string) => {
+    if (readOnly) return warnReadOnly();
     setProjectFileQueryData(environmentId, cwd, relativePath, markdown, last.current);
     last.current = markdown;
     changeFileSaveSession({ environmentId, cwd, relativePath }, markdown);
@@ -152,6 +168,22 @@ export default function DocumentEditor(props: Props) {
       },
     });
   });
+  const rememberPlace = useStableCallback(() => {
+    if (!container.current?.offsetHeight) return;
+    const place = handle.current?.place?.();
+    if (place) markdownPlaces.set(positionKey, { ...place, from: "writer" });
+  });
+  const restorePlace = useStableCallback(() => {
+    const { linkedLine } = props;
+    const place =
+      markdownPlaces.get(positionKey) ??
+      (linkedLine === null ? null : { line: linkedLine, offset: null });
+    if (!place) return;
+    handle.current?.goToLine?.(place.line, {
+      ...(place.offset === null ? {} : { offset: place.offset }),
+      mark: place.line === linkedLine,
+    });
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize external file replacements, keeping the editor and its undo history for local save echoes
   useLayoutEffect(() => {
     const element = container.current;
@@ -160,10 +192,8 @@ export default function DocumentEditor(props: Props) {
       handle.current.setVim(vim);
       return;
     }
-    const restoreTop = handle.current
-      ? (element.querySelector<HTMLElement>(WRITER_SCROLLER)?.scrollTop ?? 0)
-      : (writerScrolls.get(positionKey) ?? 0);
     if (handle.current) {
+      rememberPlace();
       const draft = handle.current.destroy({ discard: true });
       if (draft !== null && draft !== contents) recover(draft);
       setSelected(false);
@@ -173,33 +203,38 @@ export default function DocumentEditor(props: Props) {
     handle.current = mountEditor(element, {
       markdown: contents,
       vim,
+      readOnly,
+      onReadOnlyAttempt: warnReadOnly,
       onChange: persist,
       onSelection: setSelected,
       onQuote: (quote) => selectionActions.current?.quote(quote),
     });
-    if (!handle.current) {
-      onUnavailable();
-      return;
+    if (readOnly && handle.current && !handle.current.readOnly) {
+      handle.current.destroy({ discard: true });
+      handle.current = null;
     }
-    const scroller = element.querySelector<HTMLElement>(WRITER_SCROLLER);
-    if (!scroller) return;
-    // Saved as it scrolls: by unmount, a hidden panel can already report the top.
-    scroller.addEventListener("scroll", () => writerScrolls.set(positionKey, scroller.scrollTop), {
-      passive: true,
-    });
-    scroller.scrollTop = restoreTop;
-    // Images can grow the page after mount, so restore again once it has laid out.
-    requestAnimationFrame(() => {
-      if (scroller.isConnected && scroller.scrollTop < restoreTop) scroller.scrollTop = restoreTop;
-    });
-  }, [contents, persist, onUnavailable, recover, vim, positionKey]);
+    setCanGoToLine(handle.current?.goToLine !== undefined);
+    if (handle.current) restorePlace();
+    else onUnavailable();
+  }, [
+    contents,
+    persist,
+    onUnavailable,
+    readOnly,
+    recover,
+    rememberPlace,
+    restorePlace,
+    vim,
+    warnReadOnly,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flush the editor before the passive save lease releases on view or file changes
   useLayoutEffect(
     () => () => {
+      rememberPlace();
       handle.current?.destroy();
       handle.current = null;
     },
-    [],
+    [rememberPlace],
   );
 
   const ownerKey = JSON.stringify(["document", environmentId, cwd, relativePath]);
@@ -260,60 +295,77 @@ export default function DocumentEditor(props: Props) {
     ["bulletedList", gt`Bulleted list`, ListIcon],
     ["checklist", gt`Checklist`, ListChecksIcon],
   ] as const;
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border/60 px-2 py-1">
-        {actions.map(([name, label, Icon]) => (
+  const toolbar = (
+    <>
+      {readOnly ? (
+        <span className="px-1.5 text-xs text-muted-foreground">{gt`Read-only`}</span>
+      ) : (
+        actions.map(([name, label, Icon]) => (
           <FileSurfaceAction key={name} label={label} onPress={() => handle.current?.command(name)}>
             <Icon className="size-3.5" />
           </FileSurfaceAction>
-        ))}
-        <FileSurfaceAction
-          label={VIM}
-          pressed={vim}
-          onPress={() => {
-            setVim(!vim);
+        ))
+      )}
+      <FileSurfaceAction
+        label={VIM}
+        pressed={vim}
+        onPress={() => {
+          setVim(!vim);
+        }}
+      >
+        <span className="font-mono text-2xs">{VIM}</span>
+      </FileSurfaceAction>
+      <div className="flex flex-1 items-center justify-end">
+        {selected ? (
+          <FileSurfaceAction
+            label={gt`Quote selection in composer`}
+            onPress={() => selectionActions.current?.quote()}
+          >
+            <QuoteIcon className="size-3.5" />
+          </FileSurfaceAction>
+        ) : null}
+        {canGoToLine ? (
+          <GoToLineControl
+            lineCount={contents.split("\n").length}
+            onGo={(line) => handle.current?.goToLine?.(line, { mark: true })}
+            // An empty insert returns focus to the text without changing it.
+            onDone={() => handle.current?.insert("")}
+          />
+        ) : null}
+        <Select
+          value={width}
+          onValueChange={(value) => {
+            if (value !== null) setWidth(value);
           }}
         >
-          <span className="font-mono text-2xs">{VIM}</span>
-        </FileSurfaceAction>
-        <div className="flex flex-1 items-center justify-end">
-          {selected ? (
-            <FileSurfaceAction
-              label={gt`Quote selection in composer`}
-              onPress={() => selectionActions.current?.quote()}
-            >
-              <QuoteIcon className="size-3.5" />
-            </FileSurfaceAction>
-          ) : null}
-          <Select
-            value={width}
-            onValueChange={(value) => {
-              if (value !== null) setWidth(value);
-            }}
-          >
-            <SelectTrigger size="compact" variant="ghost" aria-label={gt`Document width`}>
-              <MoveHorizontalIcon />
-              <SelectValue>{widthLabels[width]}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false} matchTriggerWidth={false}>
-              {DocumentWidth.literals.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {widthLabels[value]}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+          <SelectTrigger size="compact" variant="ghost" aria-label={gt`Document width`}>
+            <MoveHorizontalIcon />
+            <SelectValue>{widthLabels[width]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false} matchTriggerWidth={false}>
+            {DocumentWidth.literals.map((value) => (
+              <SelectItem key={value} value={value}>
+                {widthLabels[value]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+        {!readOnly ? (
           <TextFieldSpeechControls speech={{ ...speech, ownerKey, shortcutLabel: null }} />
-          <FileSurfaceAction
-            label={gt`Document chat`}
-            pressed={chat === "open"}
-            onPress={() => setChat(chat === "open" ? "hidden" : "open")}
-          >
-            <MessageCircleIcon className="size-3.5" />
-          </FileSurfaceAction>
-        </div>
+        ) : null}
+        <FileSurfaceAction
+          label={gt`Document chat`}
+          pressed={chat === "open"}
+          onPress={() => setChat(chat === "open" ? "hidden" : "open")}
+        >
+          <MessageCircleIcon className="size-3.5" />
+        </FileSurfaceAction>
       </div>
+    </>
+  );
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {props.toolbarSlot ? createPortal(toolbar, props.toolbarSlot) : null}
       <div
         ref={container}
         className={cn(
@@ -328,10 +380,11 @@ export default function DocumentEditor(props: Props) {
         editor={handle}
         container={container}
         disabled={rewriting !== null}
+        readOnly={readOnly}
         environmentId={environmentId}
         documentKey={ownerKey}
         onQuote={(passage, comment, action) => {
-          const parts = [quotePassage(relativePath, passage.markdown)];
+          const parts = [quoteWriterPassage(relativePath, passage.markdown)];
           if (comment) parts.push(comment);
           const request = action === "edit" ? { ...passage, id: randomUUID().slice(0, 8) } : null;
           if (request) {
@@ -345,7 +398,7 @@ export default function DocumentEditor(props: Props) {
           return true;
         }}
       />
-      {requests.length > 0 ? (
+      {!readOnly && requests.length > 0 ? (
         <WriterReview
           key={`review-${version}-${reviewKey}`}
           requests={requests}
@@ -364,7 +417,7 @@ export default function DocumentEditor(props: Props) {
           ownerKey={ownerKey}
           environmentId={environmentId}
           editor={handle}
-          selected={selected}
+          selected={selected && !readOnly}
           rewriteBlocked={rewriting === "review"}
           onRewritingChange={(active) => setRewriting(active ? "chat" : null)}
         />

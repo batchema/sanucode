@@ -1,6 +1,8 @@
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
+  toolApprovalKey,
+  toolApprovalTitle,
   alwaysAllowedCount,
   projectToolApprovals,
   revokeToolApprovalWrites,
@@ -18,7 +20,6 @@ import {
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
-  codexMcpToolApprovalKey,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -844,10 +845,11 @@ export function ServerSettingsScreen() {
             {approvalsOpen
               ? rememberedApprovals.map((entry) => {
                   const { approval, environmentId, detail } = entry;
+                  const title = toolApprovalTitle(approval, m);
                   return (
                     <GroupedRow
-                      key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
-                      title={approval.tool}
+                      key={JSON.stringify([environmentId, toolApprovalKey(approval)])}
+                      title={title}
                       subtitle={detail}
                       accessory={
                         <Button

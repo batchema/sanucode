@@ -147,9 +147,13 @@ import {
   MarkdownEditorSelect,
   useMarkdownEditorPreference,
   type MarkdownEditor,
+  type WriterView,
+  WriterViewSwitch,
 } from "./MarkdownEditorSelect";
 import {
   createPositionMemory,
+  markdownPlaces,
+  type MarkdownPlace,
   NotebookPracticeTarget,
   PreviewPositionKey,
   ReferencePane,
@@ -190,7 +194,7 @@ import {
 import LargeFilePreview from "./LargeFilePreview";
 import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
-import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
+import { readSourcePlace, resolveFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
@@ -224,7 +228,7 @@ const NO_FILE_REVISION_ATOM = Atom.make(null);
 /** File tabs belong to the checkout, so every thread there shares a file's scroll position. */
 const FILE_TAB_SCOPE = "workspace";
 
-type MarkdownView = MarkdownEditor | "sanu-writer-source";
+type MarkdownView = MarkdownEditor | WriterView;
 
 interface FilePreviewPanelProps {
   explorerSide?: "left" | "right" | undefined;
@@ -835,9 +839,14 @@ interface FileRevealState {
   scrollTop: number;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
-  /** Where CodeView settled on the revealed line, while the view is still there. */
-  revealedScrollTop: number | null;
+  /** The place read in Writer, until this view has scrolled to it. */
+  place: RevealTarget | null;
+  /** Where CodeView settled on its target, while the view is still there. */
+  revealed: { target: RevealTarget; scrollTop: number } | null;
 }
+
+/** `offset` is null for a linked line, which goes to the middle of the view. */
+type RevealTarget = Pick<MarkdownPlace, "line" | "offset">;
 
 const codeScrollPositions = createPositionMemory<number>();
 
@@ -846,6 +855,7 @@ function useFileLineReveal(
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
+  readCaretLine: () => number | null,
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
 
@@ -862,7 +872,8 @@ function useFileLineReveal(
       scrollTop: codeScrollPositions.get(positionKey) ?? 0,
       scrollContainer: null,
       restoreFrameId: null,
-      revealedScrollTop: null,
+      place: null,
+      revealed: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
 
@@ -884,14 +895,27 @@ function useFileLineReveal(
       // A view torn down before its restore ran never showed the saved offset, so keep it.
       const restorePending = state.restoreFrameId !== null;
       cancelPendingReveal();
+      if (scrollContainer && isMarkdownPreviewFile(relativePath)) {
+        const linkPending = revealLine !== null && state.handledRequestId !== revealRequestId;
+        const place =
+          state.place ??
+          (linkPending
+            ? { line: revealLine, offset: null }
+            : readSourcePlace(fileContainer.shadowRoot ?? fileContainer, scrollContainer, [
+                revealLine,
+                readCaretLine(),
+              ]));
+        if (place) markdownPlaces.set(positionKey, { ...place, from: "source" });
+      }
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
       codeScrollPositions.set(positionKey, state.scrollTop);
       // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
-      if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
-        state.handledRequestId = null;
+      if (state.revealed?.scrollTop === state.scrollTop) {
+        if (state.revealed.target.offset === null) state.handledRequestId = null;
+        else state.place = state.revealed.target;
       }
-      state.revealedScrollTop = null;
+      state.revealed = null;
       state.scrollContainer = null;
       return;
     }
@@ -902,18 +926,26 @@ function useFileLineReveal(
 
     if (!(instance instanceof VirtualizedFile)) return;
 
+    const linkIsNew = revealLine !== null && state.latestRequestId !== revealRequestId;
     if (state.latestRequestId !== revealRequestId) {
       cancelPendingReveal();
       state.latestRequestId = revealRequestId;
       state.handledRequestId = null;
+      state.place = null;
     }
 
     if (scrollContainer && state.scrollContainer !== scrollContainer) {
       state.scrollContainer = scrollContainer;
+      const readElsewhere = markdownPlaces.get(positionKey);
+      if (readElsewhere?.from === "writer" && !linkIsNew) {
+        state.place = readElsewhere;
+        state.handledRequestId = revealRequestId;
+      }
       const savedScrollTop = state.scrollTop;
       // A pending line reveal owns the scroll position.
       if (
         savedScrollTop > 0 &&
+        state.place === null &&
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
         const restoreScroll = (attempt: number) => {
@@ -934,7 +966,12 @@ function useFileLineReveal(
       }
     }
 
-    if (revealLine === null) {
+    const target =
+      state.place ??
+      (revealLine === null || state.handledRequestId === revealRequestId
+        ? null
+        : { line: revealLine, offset: null });
+    if (revealLine === null && target === null) {
       fileContainer.style.minHeight = "";
       return;
     }
@@ -947,10 +984,14 @@ function useFileLineReveal(
       )}px`;
     }
 
-    if (state.handledRequestId === revealRequestId || state.frameId !== null) {
+    if (target === null || state.frameId !== null) return;
+    if (
+      contents !== undefined &&
+      complete === false &&
+      resolveRevealLine(contents, target.line, complete) === null
+    ) {
       return;
     }
-    if (targetLine === null && contents !== undefined && complete === false) return;
 
     const resolveScrollTarget = (line: number): number | null => {
       const linePosition = instance.getLinePosition(line);
@@ -965,13 +1006,14 @@ function useFileLineReveal(
       const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
       const renderedLineRect = renderedLineElement?.getBoundingClientRect();
 
-      return resolveCenteredFileLineScrollTop({
+      return resolveFileLineScrollTop({
         scrollTop: scrollContainer.scrollTop,
         scrollHeight: scrollContainer.scrollHeight,
         viewportTop: scrollContainerRect.top,
         viewportHeight: scrollContainer.clientHeight,
         fileTop,
         estimatedLine: linePosition,
+        offset: target.offset,
         ...(renderedLineRect && renderedLineRect.height > 0
           ? {
               renderedLine: {
@@ -1026,7 +1068,9 @@ function useFileLineReveal(
         ) {
           scrollContainer.scrollTop = targetTop;
         }
-        if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+        if (scroller === "codeView") {
+          state.revealed = { target, scrollTop: scrollContainer.scrollTop };
+        }
         guardFrameId = requestAnimationFrame(holdTarget);
       };
       guardFrameId = requestAnimationFrame(holdTarget);
@@ -1043,22 +1087,26 @@ function useFileLineReveal(
         // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
         // handled.
         const currentContents = instance.file?.contents;
-        const line = resolveRevealLine(currentContents, revealLine, complete);
+        const line = resolveRevealLine(currentContents, target.line, complete);
         if (line === null && currentContents !== undefined && complete === false) return;
         const targetTop = line === null ? null : resolveScrollTarget(line);
         if (line === null || targetTop === null) {
           if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
           return;
         }
-        updateFileLinkReveal(fileContainer, line);
+        updateFileLinkReveal(
+          fileContainer,
+          resolveRevealLine(currentContents, revealLine, complete),
+        );
 
         state.handledRequestId = revealRequestId;
+        state.place = null;
         if (scroller === "codeView") {
           // That window's geometry cannot place the line, so the viewer scrolls to it.
           // It centers its estimate of the line, and rows it mounts on arrival can still move it.
           instance.scrollToLine(line, "center", (result) => {
             if (result !== "settled") return;
-            state.revealedScrollTop = scrollContainer.scrollTop;
+            state.revealed = { target, scrollTop: scrollContainer.scrollTop };
             guardScrollTarget(line);
           });
           return;
@@ -1954,6 +2002,7 @@ function FilePreviewPanelContent({
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
+  const [writerToolbarSlot, setWriterToolbarSlot] = useState<HTMLElement | null>(null);
   const showExplorer =
     !referenceActions &&
     shouldShowFileExplorer({
@@ -2036,23 +2085,26 @@ function FilePreviewPanelContent({
     openSource: openSource ?? null,
   });
   const insertQuote = useRef<((quote: string) => void) | null>(null);
-  const canWriteDocument =
+  const readOnly = isHostFile || !canWriteFiles || file.data?.readOnly === true;
+  const canOpenWriter =
     DocumentEditor !== null &&
     previewPath !== null &&
     markdownRenderable &&
     !/\.mdx$/i.test(previewPath) &&
     positionKey !== null &&
-    !isHostFile &&
-    canWriteFiles &&
+    !referenceActions &&
     !file.error &&
     file.data !== null &&
-    !file.data.readOnly &&
     !file.data.truncated &&
     (writingThisFile || file.data.byteLength <= 128 * 1024);
+  // A line link opens the source, in the preferred editor.
   const markdownView =
-    currentChoice?.editor ?? (revealLine === null ? preferredEditor : "t3-viewer");
-  const writerSelected = canWriteDocument && markdownView !== "t3-viewer";
-  const editingDocument = writerSelected && markdownView === "sanu-writer";
+    currentChoice?.editor ??
+    (revealLine !== null && preferredEditor === "sanu-writer"
+      ? "sanu-writer-source"
+      : preferredEditor);
+  const writerSelected = canOpenWriter && markdownView !== "t3-viewer";
+  const showingWriter = writerSelected && markdownView === "sanu-writer";
   // The same Writer session can grow past the entry limit in either view.
   if (writerSelected && !writingThisFile) {
     setWriting({ key: positionKey, reveal: revealRequestId });
@@ -2097,7 +2149,7 @@ function FilePreviewPanelContent({
     previewPath !== null &&
     !isMedia &&
     file.data !== null &&
-    !editingDocument &&
+    !showingWriter &&
     !(isMarkdown && renderMarkdown) &&
     !renderMermaid &&
     !(tableDelimiter && renderTable) &&
@@ -2105,16 +2157,14 @@ function FilePreviewPanelContent({
     !isDocument;
   const mayOpenEditor =
     previewPath !== null &&
-    !isHostFile &&
-    canWriteFiles &&
+    !readOnly &&
     file.error === null &&
     !file.data?.truncated &&
-    !file.data?.readOnly &&
     !isMedia &&
     !isDocument &&
     !renderBrowserFile &&
     !renderMermaid &&
-    !editingDocument &&
+    !showingWriter &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
   const copyableContents =
@@ -2194,7 +2244,7 @@ function FilePreviewPanelContent({
   const rendered = isMermaid
     ? renderMermaid
     : isMarkdown
-      ? editingDocument || renderMarkdown
+      ? renderMarkdown
       : tableDelimiter
         ? renderTable
         : renderBrowserFile;
@@ -2233,7 +2283,16 @@ function FilePreviewPanelContent({
     downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
       ? () => downloadFile(cwd, absolutePath)
       : null;
-  const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
+  const fileLineReveal = useFileLineReveal(
+    relativePath,
+    positionKey,
+    revealLine,
+    revealRequestId,
+    () => {
+      const selection = fileEditorRef.current?.getViewState().selections?.at(-1);
+      return selection ? selection.start.line + 1 : null;
+    },
+  );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -2424,22 +2483,18 @@ function FilePreviewPanelContent({
               <Columns2Icon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {canWriteDocument ? (
+          {canOpenWriter ? (
             <MarkdownEditorSelect
               compact
               value={writerSelected ? "sanu-writer" : "t3-viewer"}
               onChange={selectEditor}
             />
           ) : null}
-          {canToggleRendered && renderedMode ? (
+          {canToggleRendered && renderedMode && !writerSelected ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
               pressed={rendered}
               onPress={() => {
-                if (writerSelected) {
-                  selectEditor(editingDocument ? "sanu-writer-source" : "sanu-writer");
-                  return;
-                }
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
                 setHandledReveal(
@@ -2584,7 +2639,9 @@ function FilePreviewPanelContent({
               <ReferenceSelection
                 key={referenceName}
                 path={referenceName}
-                onInsert={editingDocument ? (quote) => insertQuote.current?.(quote) : undefined}
+                onInsert={
+                  showingWriter && !readOnly ? (quote) => insertQuote.current?.(quote) : undefined
+                }
                 onQuote={quoteInChat}
                 onSaveEvidence={evidence.enabled ? evidence.save : undefined}
               >
@@ -2622,6 +2679,12 @@ function FilePreviewPanelContent({
               </KeptWorkspaceDocument>
             );
           })}
+          {writerSelected ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border/60 px-2 py-1">
+              <WriterViewSwitch rendered={showingWriter} onChange={selectEditor} />
+              <div ref={setWriterToolbarSlot} className="contents" />
+            </div>
+          ) : null}
           {mayOpenEditor ? (
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
             // 1px box workspace focus needs, and clips it so clicks in the file never reach it.
@@ -2798,10 +2861,14 @@ function FilePreviewPanelContent({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
-            ) : editingDocument && DocumentEditor ? (
+            ) : showingWriter && DocumentEditor ? (
               <Suspense fallback={<FileSurfaceLoading />}>
                 <DocumentEditor
-                  key={positionKey}
+                  key={JSON.stringify([positionKey, readOnly])}
+                  readOnly={readOnly}
+                  positionKey={positionKey}
+                  linkedLine={revealLine}
+                  toolbarSlot={writerToolbarSlot}
                   insertQuote={insertQuote}
                   threadRef={threadRef}
                   readSelection={readSelection}
@@ -2833,9 +2900,7 @@ function FilePreviewPanelContent({
                 contents={file.data.contents}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
-                readOnly={
-                  file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
-                }
+                readOnly={file.data.truncated || readOnly}
                 onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
@@ -2846,10 +2911,7 @@ function FilePreviewPanelContent({
                 truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
-            ) : file.data.truncated ||
-              file.data.readOnly === true ||
-              isHostFile ||
-              !canWriteFiles ? (
+            ) : file.data.truncated || readOnly ? (
               <WorkspaceSourcePreview
                 key={relativePath}
                 cwd={cwd}
@@ -2884,9 +2946,7 @@ function FilePreviewPanelContent({
               key={positionKey}
               evidence={evidence}
               draftText={file.data && !file.data.truncated ? file.data.contents : null}
-              readDraftSelection={
-                editingDocument ? () => readSelection.current?.() ?? "" : undefined
-              }
+              readDraftSelection={showingWriter ? () => readSelection.current?.() ?? "" : undefined}
               onOpenSource={onOpenSource}
               canSave={Boolean(side)}
             />

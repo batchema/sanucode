@@ -89,6 +89,7 @@ export function WriterSelection({
   editor,
   container,
   disabled,
+  readOnly,
   environmentId,
   documentKey,
   onQuote,
@@ -97,6 +98,7 @@ export function WriterSelection({
   editor: RefObject<DocumentHandle | null>;
   container: RefObject<HTMLDivElement | null>;
   disabled: boolean;
+  readOnly: boolean;
   environmentId: EnvironmentId;
   documentKey: string;
   onQuote: (passage: WriterPassage, comment: string, action: "save" | "send" | "edit") => boolean;
@@ -201,7 +203,7 @@ export function WriterSelection({
             onCancel={close}
             onSubmit={(text) => submit(text, "save")}
             onSubmitAndSend={(text) => submit(text, "send")}
-            onRequestEdit={(text) => submit(text, "edit")}
+            {...(!readOnly ? { onRequestEdit: (text: string) => submit(text, "edit") } : {})}
           />
         </div>
       </FloatingSurface>

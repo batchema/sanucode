@@ -6021,6 +6021,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
 
         const firstAsked = yield* sessions.recordApprovalRequest(h.threadId, {
           message,
+          canRememberHooks: true,
           pushHooks,
         });
         const first = yield* h.claude.requestElicitation(own).pipe(Effect.forkScoped);
@@ -6033,22 +6034,17 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         assert.deepInclude(card1.turnItem, {
           prompt: message,
           pushHooks,
-          options: [
-            { decision: "cancel", label: "Cancel" },
-            { decision: "decline", label: "Decline" },
-            { decision: "accept", label: "Approve" },
-          ],
+          options: McpProviderSessions.pushHookApprovalOptions,
         });
         assert.notProperty(card1.turnItem, "appName");
 
-        // Even if a client answers acceptForSession, T3 Code asks again next time.
         yield* h.runtime.respondToRuntimeRequest({
           requestId: req1.id,
-          decision: "acceptForSession",
+          decision: "acceptAlways",
         });
         assert.deepEqual(yield* Fiber.join(first), { action: "accept", content: {} });
         assert.deepInclude(yield* sessions.takeApprovalRequest(h.threadId, firstAsked), {
-          approved: true,
+          approved: "always",
         });
 
         const secondAsked = yield* sessions.recordApprovalRequest(h.threadId, {

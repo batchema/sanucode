@@ -102,6 +102,7 @@ describe("decodePreferences", () => {
           projectEnvironmentId: EnvironmentId.make("env-1"),
         },
       ],
+      clientControlEnvironments: ["env-1"],
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
       labsWarningAccepted: true,
