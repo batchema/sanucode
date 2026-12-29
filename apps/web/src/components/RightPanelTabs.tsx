@@ -149,6 +149,10 @@ export interface RightPanelTabsProps {
   defaultWidth?: number;
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
+  /** Leads the tab bar, before the tabs. */
+  leadingControls?: ReactNode;
+  /** The window's title bar controls sit over this tab bar's end, past its own controls. */
+  titlebarInset?: boolean;
   selectionScope?: string | null;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
@@ -1765,7 +1769,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          props.mode === "inline" && (!props.layoutControls || props.titlebarInset)
+            ? "pr-28"
+            : "pr-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && !props.primary && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -1784,7 +1790,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             }}
           />
         ) : null}
-        <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
+        {props.leadingControls}
+        <div
+          ref={attachTabStrip}
+          className={cn(
+            "flex h-full min-w-0 flex-1 items-center gap-1",
+            props.leadingControls && "min-w-28",
+          )}
+        >
           <ScrollArea
             radius="none"
             hideScrollbars
@@ -2006,7 +2019,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           ) : null}
         </div>
         {props.layoutControls}
-        {ownsDesktopTitleBar && !props.layoutControls ? (
+        {ownsDesktopTitleBar && (!props.layoutControls || props.titlebarInset) ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
         ) : null}
         {ownsDesktopTitleBar ? (

@@ -20,6 +20,7 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { selectWorkspaceOfThread, useRightPanelStore } from "../rightPanelStore";
 import { isElectron } from "../env";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
@@ -132,6 +133,17 @@ export function ThreadRouteView({
   if (nextHandoffKey !== handoffKey) {
     setHandoffKey(nextHandoffKey);
   }
+  const routeChatRef = draftSession
+    ? { environmentId: draftSession.environmentId, threadId: draftSession.threadId }
+    : (draftRedirect ?? serverThreadRef);
+  // A workspace's chats share one view, so switching between them, drafts too, keeps its layout.
+  const workspaceViewKey = useRightPanelStore((state) => {
+    const entry =
+      routeChatRef === null
+        ? null
+        : selectWorkspaceOfThread(state.workspacesByCheckout, scopedThreadKey(routeChatRef));
+    return entry === null ? undefined : `workspace:${entry.checkout}`;
+  });
   // Until the shell lists the thread, its own load (HTTP, then the socket)
   // decides whether it exists. Read only then: once listed, ChatView keeps
   // this stream open and its updates need not re-render the route.
@@ -209,7 +221,7 @@ export function ThreadRouteView({
     } else if (draftSession) {
       view = (
         <ChatView
-          key={target.draftId}
+          key={workspaceViewKey ?? target.draftId}
           draftId={target.draftId}
           environmentId={draftSession.environmentId}
           threadId={draftSession.threadId}
@@ -233,7 +245,7 @@ export function ThreadRouteView({
       // Same slot and key as the server route renders, so the swap keeps this instance.
       view = (
         <ChatView
-          key={target.draftId}
+          key={workspaceViewKey ?? target.draftId}
           environmentId={draftRedirect.environmentId}
           threadId={draftRedirect.threadId}
           routeKind="server"
@@ -268,7 +280,7 @@ export function ThreadRouteView({
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
-        key={nextHandoffKey?.key}
+        key={workspaceViewKey ?? nextHandoffKey?.key}
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"

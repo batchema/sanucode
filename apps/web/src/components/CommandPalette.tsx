@@ -212,10 +212,12 @@ import {
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
+  selectWorkspaceOfThread,
   selectActiveRightPanel,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { requestNewWorkspace } from "../newWorkspaceDialogStore";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -984,6 +986,20 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
+  const activeCheckout = useRightPanelStore(
+    (state) =>
+      selectWorkspaceOfThread(
+        state.workspacesByCheckout,
+        activeThread
+          ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
+          : activeDraftThread
+            ? scopedThreadKey(
+                scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId),
+              )
+            : null,
+      )?.checkout ?? null,
+  );
+  const inWorkspace = activeCheckout !== null;
   const workspaceMode = useRightPanelStore((state) => {
     const panel = selectThreadRightPanelState(state.byThreadKey, previewPanelThreadRef);
     return panel.isOpen && panel.panelPrimary === true;
@@ -2042,7 +2058,13 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
-  if (previewPanelThreadRef && !poppedOut && activeCopyProject?.workspaceRoot && !panelsStack) {
+  if (
+    previewPanelThreadRef &&
+    !poppedOut &&
+    activeCopyProject?.workspaceRoot &&
+    !panelsStack &&
+    !inWorkspace
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:swap-panels",
@@ -2056,6 +2078,38 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         useRightPanelStore.getState().swapPanels(previewPanelThreadRef);
         dockFloatingPreviewInPanel(previewPanelThreadRef);
+      },
+    });
+  }
+
+  if (inWorkspace && activeCheckout !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:close-workspace",
+      searchTerms: ["close workspace", "workspace", "leave workspace"],
+      title: gt`Close workspace`,
+      icon: <PanelsLeftRightIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().closeWorkspace(activeCheckout);
+      },
+    });
+  }
+
+  if (projects.length > 0) {
+    actionItems.push({
+      kind: "action",
+      value: "action:new-workspace",
+      searchTerms: ["new workspace", "workspace", "start workspace", "documents", "worktree"],
+      title: activeCopyProject
+        ? gt`New workspace in ${{ project: activeCopyProject.title }}`
+        : gt`New workspace`,
+      icon: <PanelsLeftRightIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        requestNewWorkspace(
+          activeCopyProject
+            ? scopeProjectRef(activeCopyProject.environmentId, activeCopyProject.id)
+            : null,
+        );
       },
     });
   }

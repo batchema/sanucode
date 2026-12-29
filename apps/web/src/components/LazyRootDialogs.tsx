@@ -2,11 +2,18 @@ import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useEffect } from "react";
 
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
+import { finishNewWorkspace, useNewWorkspaceRequest } from "../newWorkspaceDialogStore";
 import { DialogWindow } from "./DialogWindow";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
 
 const LazyCustomSnoozeDialog = lazy(() =>
   import("./CustomSnoozeDialog").then((module) => ({ default: module.CustomSnoozeDialog })),
+);
+const LazyNewWorkspaceDialog = lazy(() =>
+  import("./NewWorkspaceDialog").then((module) => ({ default: module.NewWorkspaceDialog })),
+);
+const LazyRenameWorkspaceDialog = lazy(() =>
+  import("./NewWorkspaceDialog").then((module) => ({ default: module.RenameWorkspaceDialog })),
 );
 const LazyUseInAnotherAppDialog = lazy(() =>
   import("./mcp/UseInAnotherAppDialog").then((module) => ({
@@ -36,5 +43,27 @@ export function UseInAnotherAppDialogHost() {
     <Suspense fallback={null}>
       <LazyUseInAnotherAppDialog requested={request.environmentId} />
     </Suspense>
+  );
+}
+
+export function NewWorkspaceDialogHost() {
+  const request = useNewWorkspaceRequest((state) => state.request);
+  if (!request) return null;
+  return (
+    <DialogWindow onWindowClosed={finishNewWorkspace}>
+      <Suspense fallback={null}>
+        {request.kind === "rename" ? (
+          <LazyRenameWorkspaceDialog checkout={request.checkout} />
+        ) : (
+          <LazyNewWorkspaceDialog
+            initialProjectKey={
+              request.projectRef
+                ? `${request.projectRef.environmentId}:${request.projectRef.projectId}`
+                : null
+            }
+          />
+        )}
+      </Suspense>
+    </DialogWindow>
   );
 }

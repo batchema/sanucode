@@ -50,7 +50,10 @@ import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 interface RightPanelActionsInput {
+  /** The thread whose panel the view shows: a workspace's panel chat, or the open thread. */
   readonly activeThreadRef: ScopedThreadRef | null;
+  /** The open thread, whose details panel the view shows. */
+  readonly detailsThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly serverSettings: ServerSettings | null;
@@ -93,6 +96,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const m = useMessages();
   const {
     activeThreadRef,
+    detailsThreadRef,
     activeProject,
     activeRightPanelSurface,
     serverSettings,
@@ -284,11 +288,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
   const toggleThreadPanel = () => {
-    if (!activeThreadRef) return;
+    if (!detailsThreadRef) return;
     const store = useRightPanelStore.getState();
     const open = selectThreadPanelOpen(
       store.threadPanelVisibilityByThreadKey,
-      activeThreadRef,
+      detailsThreadRef,
       threadPanelPresentation,
       getClientSettings().threadDetailsOpenByDefault,
     );
@@ -297,19 +301,18 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       else if (view.document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus(view.document);
     }
-    store.setThreadPanelOpen(activeThreadRef, threadPanelPresentation, !open);
+    store.setThreadPanelOpen(detailsThreadRef, threadPanelPresentation, !open);
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
     if (!activeThreadRef) return;
-    if (!rightPanelOpen) {
+    if (!canMaximizeRightPanel) {
       // A closed panel opens straight into maximized.
       requestWorkspaceFocus({ area: "panel" }, view.document);
       useRightPanelStore.getState().requestMaximize(activeThreadRef);
       toggleRightPanel();
       return;
     }
-    if (!canMaximizeRightPanel) return;
     if (!rightPanelMaximized) requestWorkspaceFocus({ area: "panel" }, view.document);
     useRightPanelStore.getState().setMaximized(activeThreadRef, !rightPanelMaximized);
   };

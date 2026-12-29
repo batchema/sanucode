@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -11,6 +11,7 @@ import {
   openPanelInPlace,
   pullRequestSurface,
   pullRequestSurfaceId,
+  rightPanelCheckoutKey,
   withPullRequestUrlHost,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
@@ -30,6 +31,7 @@ beforeEach(() => {
     byThreadKey: {},
     fileTabsByCheckout: {},
     checkoutByThreadKey: {},
+    workspacesByCheckout: {},
     threadPanelVisibilityByThreadKey: {},
     terminalObservationsByThreadKey: {},
     userActionRevisionByThreadKey: {},
@@ -111,6 +113,59 @@ describe("rightPanelStore", () => {
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
     ).toMatchObject({ isOpen: true, activeSurfaceId: "files", panelPrimary: true });
+  });
+
+  it("gives a workspace's chats one panel, with files in main and the rest beside", () => {
+    const store = useRightPanelStore.getState();
+    const panel = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    const checkout = rightPanelCheckoutKey("env-1", "/repo");
+    store.reconcileFileSurfaces(refA, checkout);
+    store.openFile(refA, "memo.md");
+    store.openFile(refA, "notes.md");
+    store.startWorkspace({
+      environmentId: EnvironmentId.make("env-1"),
+      projectId: ProjectId.make("project-1"),
+      cwd: "/repo",
+      name: "Memo",
+    });
+    store.addWorkspaceChat(checkout, refA);
+    store.addWorkspaceChat(checkout, refB);
+
+    // Any chat acts on the workspace's panel.
+    store.activateSurface(refB, "file:memo.md");
+    expect(panel(refA).activeSurfaceId).toBe("file:memo.md");
+
+    // A side chat opens the side panel and leaves the document in main.
+    store.openThread(refB, ThreadId.make("side-chat"));
+    expect(panel(refA)).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "file:memo.md",
+      sideSurfaceId: "thread:side-chat",
+    });
+    store.closeSurface(refB, "thread:side-chat");
+    expect(panel(refA)).toMatchObject({ isOpen: false, activeSurfaceId: "file:memo.md" });
+    expect(panel(refA).sideSurfaceId).toBeUndefined();
+
+    // Showing the chat again while main is maximized restores the whole layout.
+    store.toggleChat(refB);
+    expect(panel(refA).chatHidden).toBe(true);
+    store.setMaximized(refA, true);
+    store.toggleChat(refB);
+    expect(panel(refA).chatHidden).toBeUndefined();
+    expect(panel(refA).maximized).toBeUndefined();
+
+    // The panel stays with the workspace when the chat that held it leaves.
+    store.releaseWorkspaceChat(refA);
+    expect(useRightPanelStore.getState().workspacesByCheckout[checkout]?.panelKey).toBe(
+      scopedThreadKey(refB),
+    );
+    expect(panel(refB).activeSurfaceId).toBe("file:memo.md");
+
+    // Outside a workspace, a side chat is a tab again.
+    store.closeWorkspace(checkout);
+    store.openThread(refB, ThreadId.make("other-chat"));
+    expect(panel(refB)).toMatchObject({ activeSurfaceId: "thread:other-chat" });
   });
 
   it("keeps the checkout's files when a terminal ends in a thread that is not shown", () => {

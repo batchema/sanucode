@@ -4,7 +4,7 @@ import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { useThreadPreviewState } from "../../previewStateStore";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
-import { useSecondaryWidth } from "./ChatPanelSplit";
+import { useSecondaryWidth, useSidePanelWidth } from "./ChatPanelSplit";
 
 type ChatRightPanelProps = Omit<
   RightPanelTabsProps,
@@ -27,6 +27,10 @@ type ChatRightPanelProps = Omit<
   readonly footer: ReactNode;
   readonly sheetAnimationDurationMs: number;
   readonly onCloseSheet: () => void;
+  /** A workspace's side panel, sized on its own rather than as the secondary column. */
+  readonly sideWidth?: boolean;
+  /** Tab bar controls that replace `primaryControls`, as a workspace's main has. */
+  readonly controls?: ReactNode;
 };
 
 /** The panel, inline beside the chat column or as a sheet on narrow layouts. */
@@ -41,9 +45,13 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     onCloseSheet,
     maximized,
     layoutControls,
+    sideWidth = false,
+    controls,
     ...tabs
   } = props;
-  const inlineSize = useSecondaryWidth();
+  const secondaryInlineSize = useSecondaryWidth();
+  const sideInlineSize = useSidePanelWidth();
+  const inlineSize = sideWidth ? sideInlineSize : secondaryInlineSize;
   const previewState = useThreadPreviewState(threadRef);
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
@@ -52,7 +60,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     const leads = primary && tabs.open === true;
     return (
       <div
-        className={leads ? "order-first flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}
+        className={leads ? "order-first flex min-h-0 min-w-80 flex-1 flex-col" : "contents"}
         data-primary-panel={leads ? "" : undefined}
       >
         <RightPanelTabs
@@ -64,7 +72,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
           previewSessions={previewState.sessions}
           desktopByTabId={previewState.desktopByTabId}
           previewRuntimeTabId={resolvePreviewRuntimeTabId}
-          layoutControls={besideChat ? primaryControls : undefined}
+          layoutControls={controls ?? (besideChat ? primaryControls : undefined)}
         />
         {footer}
       </div>

@@ -58,6 +58,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
+import { rightPanelCheckoutKey, useRightPanelStore } from "../rightPanelStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
@@ -119,6 +120,8 @@ export function createNewThreadHandler(router: AnyRouter) {
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
        */
       group?: ThreadGroup;
+      /** The checkout key of the workspace the new chat belongs to. */
+      workspace?: string;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -138,6 +141,13 @@ export function createNewThreadHandler(router: AnyRouter) {
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
+    // A workspace's chat joins it; any other new thread leaves a reused empty draft no workspace's.
+    const claimForWorkspace = (threadId: ThreadId) => {
+      const ref = scopeThreadRef(projectRef.environmentId, threadId);
+      const store = useRightPanelStore.getState();
+      if (options?.workspace !== undefined) store.addWorkspaceChat(options.workspace, ref);
+      else store.releaseWorkspaceChat(ref);
+    };
     const hasContent = (id: DraftId) =>
       hasPendingKeys(id) ||
       countPreparingComposerImages(id) > 0 ||
@@ -214,27 +224,36 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
+    // The project folder belongs to its workspace, so threads outside it get their own worktree.
+    const projectRootIsWorkspace =
+      project !== undefined &&
+      useRightPanelStore.getState().workspacesByCheckout[
+        rightPanelCheckoutKey(project.environmentId, project.workspaceRoot)
+      ] !== undefined;
     const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
-      resolveNewThreadEnvMode({
-        projectSettings: resolveProjectSettings(
-          targetServerSettings,
-          project?.id ?? null,
-          project,
-          projectFile,
-        ),
-        workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: environmentServerConfigs.get(projectRef.environmentId)?.newProjectsRoot,
-        projectHasThreads:
-          readThreadShells().some(
-            (thread) =>
-              thread.environmentId === projectRef.environmentId &&
-              thread.projectId === projectRef.projectId,
-          ) ||
-          readUnloadedThreadCount(
-            [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
-            [],
-          ) > 0,
-      });
+      projectRootIsWorkspace
+        ? "worktree"
+        : resolveNewThreadEnvMode({
+            projectSettings: resolveProjectSettings(
+              targetServerSettings,
+              project?.id ?? null,
+              project,
+              projectFile,
+            ),
+            workspaceRoot: project?.workspaceRoot ?? null,
+            newProjectsRoot: environmentServerConfigs.get(projectRef.environmentId)
+              ?.newProjectsRoot,
+            projectHasThreads:
+              readThreadShells().some(
+                (thread) =>
+                  thread.environmentId === projectRef.environmentId &&
+                  thread.projectId === projectRef.projectId,
+              ) ||
+              readUnloadedThreadCount(
+                [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
+                [],
+              ) > 0,
+          });
     const startFromOriginFor = (envMode: DraftThreadEnvMode) =>
       resolveNewDraftStartFromOrigin({
         envMode,
@@ -364,6 +383,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         };
         seedPrompt(emptyStoredDraftThread.draftId);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
+        claimForWorkspace(emptyStoredDraftThread.threadId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
           routeTargetAfterWrites?.kind === "draft" &&
@@ -405,6 +425,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...pickExplicitWorkspaceOptions(options),
       });
       seedPrompt(currentRouteTarget.draftId);
+      claimForWorkspace(latestActiveDraftThread.threadId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
@@ -438,6 +459,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
+      claimForWorkspace(threadId);
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },

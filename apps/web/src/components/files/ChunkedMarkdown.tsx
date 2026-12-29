@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   decodeMarkdownFragmentId,
@@ -25,7 +25,7 @@ import {
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
@@ -480,12 +480,15 @@ export function ChunkedMarkdown(props: {
     configAtom,
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
-  const positionKey = previewPositionKey(
-    props.threadRef.environmentId,
-    props.threadRef.threadId,
-    props.cwd,
-    props.relativePath,
-  );
+  // A workspace file shares its place across the folder's threads, like the other viewers.
+  const positionKey =
+    useContext(PreviewPositionKey) ??
+    previewPositionKey(
+      props.threadRef.environmentId,
+      props.threadRef.threadId,
+      props.cwd,
+      props.relativePath,
+    );
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;

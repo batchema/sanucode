@@ -12,7 +12,7 @@ import {
   Undo2Icon,
   MessageCircleIcon,
 } from "lucide-react";
-import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { mountEditor, type DocumentHandle } from "virtual:document-editor";
@@ -39,6 +39,7 @@ import {
   type FilePendingListener,
   type FileSaveTarget,
 } from "./fileSaveSessions";
+import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import { setProjectFileQueryData } from "./projectFilesQueryState";
 import { DocumentAssistant } from "./DocumentAssistant";
 import { WriterReview } from "./WriterReview";
@@ -64,10 +65,15 @@ type Props = FileSaveTarget & {
   insertQuote: React.Ref<(quote: string) => void>;
 };
 
+// Writer's own scroll element inside the editor module's mount.
+const WRITER_SCROLLER = ".document-scroll";
+const writerScrolls = createPositionMemory<number>();
+
 export default function DocumentEditor(props: Props) {
   const { environmentId, cwd, relativePath, contents, composerDraftTarget, onPendingChange } =
     props;
   const gt = useGT();
+  const positionKey = useContext(PreviewPositionKey);
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<DocumentHandle | null>(null);
   const last = useRef(contents);
@@ -154,6 +160,9 @@ export default function DocumentEditor(props: Props) {
       handle.current.setVim(vim);
       return;
     }
+    const restoreTop = handle.current
+      ? (element.querySelector<HTMLElement>(WRITER_SCROLLER)?.scrollTop ?? 0)
+      : (writerScrolls.get(positionKey) ?? 0);
     if (handle.current) {
       const draft = handle.current.destroy({ discard: true });
       if (draft !== null && draft !== contents) recover(draft);
@@ -168,8 +177,22 @@ export default function DocumentEditor(props: Props) {
       onSelection: setSelected,
       onQuote: (quote) => selectionActions.current?.quote(quote),
     });
-    if (!handle.current) onUnavailable();
-  }, [contents, persist, onUnavailable, recover, vim]);
+    if (!handle.current) {
+      onUnavailable();
+      return;
+    }
+    const scroller = element.querySelector<HTMLElement>(WRITER_SCROLLER);
+    if (!scroller) return;
+    // Saved as it scrolls: by unmount, a hidden panel can already report the top.
+    scroller.addEventListener("scroll", () => writerScrolls.set(positionKey, scroller.scrollTop), {
+      passive: true,
+    });
+    scroller.scrollTop = restoreTop;
+    // Images can grow the page after mount, so restore again once it has laid out.
+    requestAnimationFrame(() => {
+      if (scroller.isConnected && scroller.scrollTop < restoreTop) scroller.scrollTop = restoreTop;
+    });
+  }, [contents, persist, onUnavailable, recover, vim, positionKey]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flush the editor before the passive save lease releases on view or file changes
   useLayoutEffect(
     () => () => {

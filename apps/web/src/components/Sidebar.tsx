@@ -303,6 +303,10 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import { SidebarWorkspaceBlock } from "./sidebar/SidebarWorkspaceBlock";
+import { openWorkspace, startWorkspaceChat, workspaceChatKeys } from "../lib/workspaces";
+import { requestNewWorkspace } from "../newWorkspaceDialogStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -1242,10 +1246,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
-  const threads =
+  const environmentThreads =
     excludedEnvironmentIds.size === 0
       ? allThreads
       : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
+  const workspaces = useRightPanelStore((state) => state.workspacesByCheckout);
+  const chatKeys = workspaceChatKeys(workspaces);
+  const threads =
+    chatKeys.size === 0
+      ? environmentThreads
+      : environmentThreads.filter((thread) => !chatKeys.has(threadShellKey(thread)));
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3867,6 +3877,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
+              onNewWorkspace={() => requestNewWorkspace(newThreadContext.defaultProjectRef ?? null)}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
@@ -4223,6 +4234,46 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
+                      <SidebarWorkspaceBlock
+                        key="workspaces"
+                        threads={environmentThreads}
+                        projectByKey={projectByKey}
+                        projectDisplayNameByKey={projectDisplayNameByKey}
+                        routeThreadKey={
+                          routeThreadKey ??
+                          (routeDraftThread
+                            ? scopedThreadKey(
+                                scopeThreadRef(
+                                  routeDraftThread.environmentId,
+                                  routeDraftThread.threadId,
+                                ),
+                              )
+                            : null)
+                        }
+                        onOpenWorkspace={(checkout, workspace) =>
+                          void openWorkspace({
+                            router,
+                            handleNewThread,
+                            checkout,
+                            workspace,
+                            project: projectByKey.get(
+                              `${workspace.environmentId}:${workspace.projectId}`,
+                            ),
+                            threads: environmentThreads,
+                          })
+                        }
+                        onNewChat={(checkout, workspace) =>
+                          void startWorkspaceChat(
+                            handleNewThread,
+                            checkout,
+                            workspace,
+                            projectByKey.get(`${workspace.environmentId}:${workspace.projectId}`),
+                          )
+                        }
+                        onNewWorkspace={() =>
+                          requestNewWorkspace(newThreadContext.defaultProjectRef ?? null)
+                        }
+                      />,
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}
