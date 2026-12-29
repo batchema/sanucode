@@ -52,6 +52,7 @@ export function ThreadHeader(props: {
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
+  readonly tabItems?: readonly AppBarMenuItem[];
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -81,7 +82,7 @@ export function ThreadHeader(props: {
   const menu = thread && threadTitleActions(thread, now);
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
-  const titleMenu: AppBarMenuItem[] = [];
+  const titleMenu: AppBarMenuItem[] = [...(props.tabItems ?? [])];
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
     titleMenu.push({
@@ -160,7 +161,7 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
-  if (props.hasThreadCwd) {
+  if (props.hasThreadCwd && !props.tabItems) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
       icon: "folder",
@@ -194,7 +195,50 @@ export function ThreadHeader(props: {
     gitMenu && props.activityMenu
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
       : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  const menus: AppBarMenu[] = props.tabItems
+    ? [
+        {
+          title: gt`More actions`,
+          icon: "ellipsis",
+          items: [
+            ...(gitMenu
+              ? [
+                  {
+                    id: "thread-git",
+                    title: gitMenu.title,
+                    icon: "arrow.triangle.branch",
+                    items: gitMenu.items,
+                  },
+                ]
+              : []),
+            ...(terminalMenu
+              ? [
+                  {
+                    id: "thread-terminal",
+                    title: terminalMenu.title,
+                    icon: "terminal",
+                    items: terminalMenu.items,
+                  },
+                ]
+              : []),
+            ...(props.hasThreadCwd
+              ? [
+                  {
+                    id: "thread-files",
+                    title: filesVisible ? gt`Close files` : gt`Open files`,
+                    icon: "folder",
+                    selected: filesVisible,
+                    disabled: !props.gitControls.canOpenFiles,
+                    onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+                  },
+                ]
+              : []),
+            ...props.tabItems,
+            ...(props.activityMenu?.items ?? []),
+          ],
+        },
+      ]
+    : [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
 
   const bar = (
     <AppBar

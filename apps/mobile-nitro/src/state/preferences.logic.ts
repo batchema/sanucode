@@ -1,3 +1,4 @@
+import { ThreadTabLayout } from "@t3tools/client-runtime/mobile-thread-tabs";
 import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
@@ -238,6 +239,7 @@ const ThreadRowLayoutSchema = Schema.Record(Schema.String, Schema.Array(Schema.S
 const Preferences = Schema.Struct({
   /** The client `language` setting: a locale code or "system", as apps/mobile saves it. */
   language: Schema.String,
+  threadTabLayout: ThreadTabLayout,
   theme: ThemePreference,
   lightThemeId: ThemeId,
   darkThemeId: ThemeId,
@@ -317,6 +319,7 @@ export type Preferences = typeof Preferences.Type;
 /** The RN app's defaults, so both clients start out alike. */
 export const DEFAULT_PREFERENCES: Preferences = {
   language: "en",
+  threadTabLayout: "grouped",
   theme: "auto",
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
@@ -451,6 +454,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       : null;
   return {
     language: stringOr(record.language, DEFAULT_PREFERENCES.language),
+    threadTabLayout: fieldOr(ThreadTabLayout, record.threadTabLayout, "grouped"),
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
     lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
     darkThemeId: fieldOr(ThemeId, record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),

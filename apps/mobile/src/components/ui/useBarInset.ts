@@ -1,5 +1,5 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { use, useLayoutEffect } from "react";
+import { createContext, use, useLayoutEffect } from "react";
 import { Platform } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
@@ -14,6 +14,8 @@ import { useScreenOptionsWriter } from "../../native/StackHeader";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
 
+export const BarInsetConsumed = createContext(false);
+
 /**
  * How far below the screen's top edge its AppBar ends: where content that scrolls under a
  * translucent bar starts, and where an overlay pinned under the bar goes. Measured by the native
@@ -24,6 +26,7 @@ export function useBarInset(): number {
   const columnMetrics = useNativeColumnLayoutMetrics();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
+  if (use(BarInsetConsumed)) return 0;
   if (Platform.OS === "android") {
     return toolbar.paddingTop + toolbar.height + toolbar.paddingBottom;
   }
@@ -58,6 +61,7 @@ export function usePreventHeaderMinimization() {
 export function useContentTopInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
+  if (use(BarInsetConsumed)) return 0;
   return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
 }
 

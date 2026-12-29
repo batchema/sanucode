@@ -1,3 +1,4 @@
+import { SideRecipient, ThreadTabBar, useThreadTabs } from "./ThreadTabs.tsx";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -506,7 +507,27 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
+  const threadTitleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
+  const tabs = useThreadTabs(threadRef);
+  const tabItems = [tabs.menuItem, ...tabs.choices.items];
+  const titleMenu = inspectorPreview
+    ? undefined
+    : {
+        items: [
+          ...tabItems.map((item) => ({
+            id: item.id,
+            title: item.title,
+            group: "tabs",
+            on: "selected" in item && item.selected === true,
+          })),
+          ...(threadTitleMenu?.items ?? []),
+        ],
+        onSelect: (id: string) => {
+          const item = tabItems.find((option) => option.id === id);
+          if (item) item.onPress();
+          else void threadTitleMenu?.onSelect(id);
+        },
+      };
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -809,6 +830,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
+    ...tabItems,
     ...activityMenuItems,
     ...(workspace === null
       ? []
@@ -1210,25 +1232,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(cwd === null || inspectorPreview !== undefined
-      ? []
-      : [
-          { id: "files", title: m(msg("Files")), systemImage: "folder" },
-          ...(Platform.OS === "android"
-            ? [
-                {
-                  id: "git",
-                  title: m(msg({ context: "screen title" })`Git`),
-                  systemImage: "arrow.triangle.branch",
-                },
-                {
-                  id: "terminal",
-                  title: m(msg({ context: "screen title" })`Terminal`),
-                  systemImage: "terminal",
-                },
-              ]
-            : []),
-        ]),
     ...(canUseInspectorColumn && cwd === null
       ? [{ id: "inspector", title: m(msg("Toggle inspector")), systemImage: "sidebar.right" }]
       : []),
@@ -1284,12 +1287,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : projectTitle);
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
-      ? iosThreadMenuTitle(
-          title,
-          subtitle,
-          contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
-        )
+      ? iosThreadMenuTitle(title, subtitle, contentSides.contentWidth, headerActions.length + 1)
       : { title, subtitle };
 
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
@@ -1408,37 +1406,71 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       value={canUseInspectorColumn ? openInspectorPreview : null}
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
+      {inspectorPreview ? null : <ThreadTabBar tabs={tabs} />}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
       <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
           minimization="automatic"
           title={{
-            text: header.title,
-            subtitle: header.subtitle,
+            text:
+              !inspectorPreview && tabs.model.child && !tabs.choices.collapsed
+                ? (tabs.parent?.title ?? header.title)
+                : header.title,
+            subtitle:
+              !inspectorPreview &&
+              tabs.model.child &&
+              tabs.choices.collapsed &&
+              !syncingMessages &&
+              !gitMenu.busy
+                ? (tabs.parent?.title ?? header.subtitle)
+                : header.subtitle,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
-          {...(inspectorPreview !== undefined
-            ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
-            : {
-                menus: [
-                  {
-                    id: "git",
-                    title: gitMenu.title,
-                    icon: "point.topleft.down.curvedto.point.bottomright.up",
-                    items: [...gitMenu.items, ...threadMenuItems],
-                  },
-                  ...(terminalMenuItems.length === 0
+          menu={{
+            title: m(msg("More actions")),
+            items: inspectorPreview
+              ? activityMenuItems
+              : [
+                  ...(cwd === null
                     ? []
                     : [
                         {
-                          id: "terminal",
-                          title: m(msg("Terminal")),
-                          icon: "terminal",
-                          items: terminalMenuItems,
+                          id: "files",
+                          title: m(msg("Files")),
+                          icon: "folder",
+                          onPress: () =>
+                            canUseInspector
+                              ? toggleInspectorMode("files")
+                              : navigation.push("ThreadFiles", threadRef),
                         },
+                        {
+                          id: "git",
+                          title: m(msg({ context: "screen title" })`Git`),
+                          icon: "arrow.triangle.branch",
+                          onPress: () =>
+                            canUseInspector
+                              ? toggleInspectorMode("git")
+                              : navigation.push("GitOverview", threadRef),
+                        },
+                        ...(terminalMenuItems.length
+                          ? [
+                              {
+                                id: "terminal",
+                                title: m(msg({ context: "screen title" })`Terminal`),
+                                icon: "terminal",
+                                onPress: () =>
+                                  canUseInspectorColumn
+                                    ? toggleInspectorMode("terminal")
+                                    : navigation.push("ThreadTerminal", threadRef),
+                              },
+                            ]
+                          : []),
                       ]),
+                  ...threadMenuItems,
+                  ...gitMenu.items,
+                  ...terminalMenuItems,
                 ],
-              })}
+          }}
           {...(headerActions.length === 0
             ? {}
             : {
@@ -1455,17 +1487,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       openDevicePreview();
                     } else if (id === "browser") {
                       openBrowserPreview();
-                    } else if (id === "git") {
-                      if (canUseInspector) toggleInspectorMode("git");
-                      else navigation.push("GitOverview", { environmentId, threadId });
-                    } else if (id === "terminal") {
-                      if (canUseInspectorColumn) toggleInspectorMode("terminal");
-                      else navigation.push("ThreadTerminal", { environmentId, threadId });
                     } else if (id === "inspector") {
                       toggleInspectorMode(activeInspectorMode);
-                    } else if (id === "files") {
-                      if (canUseInspector) toggleInspectorMode("files");
-                      else navigation.push("ThreadFiles", { environmentId, threadId });
                     }
                   },
                 },
@@ -1564,7 +1587,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             bottomInset={bottomInset}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
-            accessory={composerAccessory}
+            sideChat={!!tabs.model.child}
+            accessory={
+              inspectorPreview || !tabs.model.child ? (
+                composerAccessory
+              ) : (
+                <>
+                  {composerAccessory}
+                  <SideRecipient tabs={tabs} />
+                </>
+              )
+            }
           />
         )}
       </KeyboardInset>

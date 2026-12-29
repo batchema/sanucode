@@ -46,6 +46,7 @@ describe("decodePreferences", () => {
   it("round-trips what it writes", () => {
     const preferences = {
       language: "de",
+      threadTabLayout: "collapsed-single",
       theme: "light",
       lightThemeId: "grove",
       darkThemeId: "material-you",

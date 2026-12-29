@@ -1,3 +1,4 @@
+import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -363,7 +364,11 @@ function SendButton(props: {
 }
 
 /** apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */
-function ComposerSurface(props: { readonly radius: number; readonly children: React.ReactNode }) {
+function ComposerSurface(props: {
+  readonly sideChat?: boolean;
+  readonly radius: number;
+  readonly children: React.ReactNode;
+}) {
   const theme = useTheme();
   return (
     <View
@@ -391,6 +396,12 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
             layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
           />
         )}
+        {props.sideChat ? (
+          <View
+            layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+            style={{ background: themeColorWithAlpha(theme.input, 0.08) }}
+          />
+        ) : null}
         {props.children}
       </View>
     </View>
@@ -619,6 +630,7 @@ export const Composer = memo(function Composer(props: {
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
+  readonly sideChat?: boolean;
   readonly accessory?: React.ReactNode;
   readonly onFocusChange?: (focused: boolean) => void;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
@@ -2007,7 +2019,7 @@ export const Composer = memo(function Composer(props: {
           {message}
         </Text>
       )}
-      <ComposerSurface radius={pillRadius}>
+      <ComposerSurface radius={pillRadius} sideChat={props.sideChat === true}>
         {showAttachmentStrip ? (
           <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
             <AttachmentStrip
