@@ -1,3 +1,8 @@
+import {
+  forgetTerminalTab,
+  resolvedTabTerminalId,
+} from "@t3tools/client-runtime/mobile-thread-tabs";
+import { ThreadToolTabs } from "../threads/ThreadTabs";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
@@ -18,7 +23,7 @@ import { type KnownTerminalSession } from "@t3tools/client-runtime/state/termina
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
-import { useContentTopInset } from "../../components/ui/useBarInset";
+
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtomMount } from "@effect/atom-react";
 import { type M, msg, T, useGT, useMessages } from "gt-react-native";
@@ -429,7 +434,7 @@ function ThreadTerminal(props: {
   } = props.knownSessions;
   const insets = useSafeAreaInsets();
   const nativeColumnMetrics = useNativeColumnLayoutMetrics();
-  const contentTopInset = useContentTopInset();
+
   const navigation = useNavigation();
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const clearTerminal = useAtomCommand(terminalEnvironment.clear, "terminal clear");
@@ -494,6 +499,15 @@ function ThreadTerminal(props: {
         exitedTerminalId: terminalId,
       }),
   });
+  function terminalExited() {
+    forgetTerminalTab(
+      appAtomRegistry,
+      { environmentId: selectedThread.environmentId, threadId: selectedThread.id },
+      selectedThread,
+      terminalId,
+    );
+    exitNavigation.exited();
+  }
   const [terminalSessionDriver] = useState(() =>
     terminalEnvironment.createSession({
       target: {
@@ -505,7 +519,7 @@ function ThreadTerminal(props: {
       initialInput: pendingLaunch?.initialInput,
       canOperate: () =>
         readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope),
-      onExit: exitNavigation.exited,
+      onExit: terminalExited,
       onLiveChange: (live) => {
         if (live) exitNavigation.restarted();
         pasteSession.reset(live);
@@ -772,7 +786,7 @@ function ThreadTerminal(props: {
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id, terminalId, deleteHistory: true },
         });
-        if (AsyncResult.isSuccess(result)) exitNavigation.exited();
+        if (AsyncResult.isSuccess(result)) terminalExited();
         else Dialog.alert(gt`Couldn't close terminal`, gt`Check the connection and try again.`);
       },
     });
@@ -914,6 +928,15 @@ function ThreadTerminal(props: {
         onSelectTerminal={handleSelectTerminal}
       />
 
+      <ThreadToolTabs
+        terminalId={resolvedTabTerminalId(
+          terminalId,
+          props.hasExplicitTerminalId,
+          props.knownSessions,
+          terminalSession.data !== null || terminalSession.error !== null,
+          canReadTerminal,
+        )}
+      />
       <ScreenContent>
         <View
           className="flex-1"
@@ -922,8 +945,7 @@ function ThreadTerminal(props: {
               Platform.OS === "android"
                 ? themeVariables["--color-card-alt"]
                 : terminalTheme.background,
-            // Measured top reservation is zero when UIKit already inset the body or moved the bar.
-            paddingTop: contentTopInset,
+
             paddingBottom: Platform.OS === "android" && !isKeyboardVisible ? insets.bottom : 0,
           }}
         >

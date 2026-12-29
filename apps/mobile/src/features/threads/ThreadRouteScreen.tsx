@@ -1,3 +1,5 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadTabBar, useThreadTabs } from "./ThreadTabs";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -713,6 +715,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 
 function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
+    readonly tabRef: ScopedThreadRef;
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
     readonly statusAccent: boolean;
@@ -723,8 +726,16 @@ function ThreadRouteHeader(
   const m = useMessages();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
+  const tabs = useThreadTabs(props.tabRef);
+  const {
+    tabRef: _tabRef,
+    project,
+    statusLabel,
+    statusAccent,
+    environmentLabel,
+    originLabel,
+    ...headerProps
+  } = props;
   const projectTitle = project
     ? (scratchProjectDefaultLabel(project, m) ??
       resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
@@ -732,11 +743,24 @@ function ThreadRouteHeader(
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
   return (
-    <ThreadHeader
-      {...headerProps}
-      subtitle={subtitle}
-      subtitleAccent={statusLabel !== null && statusAccent}
-    />
+    <>
+      <ThreadHeader
+        {...headerProps}
+        title={
+          tabs.model.child && !tabs.choices.collapsed
+            ? (tabs.parent?.title ?? props.title)
+            : props.title
+        }
+        tabItems={[tabs.menuItem, ...tabs.choices.items]}
+        subtitle={
+          tabs.model.child && tabs.choices.collapsed && !statusLabel
+            ? (tabs.parent?.title ?? subtitle)
+            : subtitle
+        }
+        subtitleAccent={statusLabel !== null && statusAccent}
+      />
+      <ThreadTabBar tabs={tabs} />
+    </>
   );
 }
 
@@ -1672,6 +1696,7 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
+              tabRef={{ environmentId, threadId: selectedThread.id }}
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
               project={selectedThreadProject}
@@ -1762,6 +1787,7 @@ function ThreadRouteContent(
         }
         dispatchingMessageId={composer.dispatchingQueuedMessageId}
         layoutVariant={layout.variant}
+        hasThreadTabs={!props.inspectorPresentation}
         usesAutomaticContentInsets={usesNativeHeaderGlass}
         onOpenConnectionEditor={handleOpenConnectionEditor}
         onChangeDraftMessage={composer.onChangeDraftMessage}
