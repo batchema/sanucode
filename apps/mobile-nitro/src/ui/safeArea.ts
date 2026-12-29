@@ -1,6 +1,8 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { createContext, use, useMemo, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { type EdgeInsets, useRootContext } from "nitro-ui-renderer";
+
+export const TopInsetConsumed = createContext(false);
 
 type Edge = keyof EdgeInsets;
 type ViewController = ReturnType<typeof useRootContext>;
@@ -87,7 +89,8 @@ function createSafeAreaStore(viewController: ViewController, edges: ReadonlyArra
  * Unread edges are 0. The bottom comes from ./bottomInsets.ts, which knows the app's bottom chrome.
  */
 export function useSafeArea(...edges: ReadonlyArray<Exclude<Edge, "bottom">>): EdgeInsets {
-  return useSafeAreaEdges(edges);
+  const consumed = use(TopInsetConsumed);
+  return useSafeAreaEdges(consumed ? edges.filter((edge) => edge !== "top") : edges);
 }
 
 /** Only for ./bottomInsets.ts. */

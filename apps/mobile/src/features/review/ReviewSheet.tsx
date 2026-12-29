@@ -1,3 +1,4 @@
+import { ThreadToolTabs } from "../threads/ThreadTabs";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -21,7 +22,7 @@ import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } fr
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useReduceMotionEnabled } from "../../lib/appState";
-import { useContentTopInset, useSheetContentBottomInset } from "../../components/ui/useBarInset";
+import { useSheetContentBottomInset } from "../../components/ui/useBarInset";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -510,7 +511,6 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
   const reviewCache = useReviewCacheForThread({ environmentId, threadId });
   const { selectedThreadCwd } = useSelectedThreadWorktree();
-  const topContentInset = useContentTopInset();
   const bottomContentInset = useSheetContentBottomInset();
 
   const {
@@ -586,15 +586,6 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const isRefreshing = isPullRefreshing || isSelectedSectionPending || areFilePatchesPending;
   const isFallbackLoadingStatus =
     selectedSection?.isLoading === true && selectedSection.diff === null && !error;
-  // A refresh that starts programmatically adds its height to the native top inset and
-  // subtracts it when it ends. If topContentInset changes in between, the inset ends up
-  // short and the content sits under the header, so the fallback ScrollView starts over.
-  const [fallbackInset, setFallbackInset] = useState(topContentInset);
-  const [fallbackScrollViewKey, setFallbackScrollViewKey] = useState(0);
-  if (fallbackInset !== topContentInset) {
-    setFallbackInset(topContentInset);
-    if (isRefreshing) setFallbackScrollViewKey((key) => key + 1);
-  }
   const reviewFileNavigatorRef = useRef<ReviewFileNavigatorHandle>(null);
   const initialFileId =
     initialFilePath === undefined
@@ -858,10 +849,11 @@ export function ReviewSheet(props: ReviewSheetProps) {
         onReturnToThread={handleReturnToThread}
       />
 
+      <ThreadToolTabs />
       <ScreenContent>
         <View className="flex-1 bg-sheet">
           {showConnectionNotice ? (
-            <View className="flex-1" style={{ paddingTop: topContentInset }}>
+            <View className="flex-1">
               <EnvironmentConnectionNotice
                 environmentLabel={
                   environment.presentation?.entry.target.label ??
@@ -888,10 +880,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
                 backgroundColor: nativeBridge.theme.background,
               }}
             >
-              <View
-                className="min-w-0 flex-1"
-                style={listHeader ? { paddingTop: topContentInset } : undefined}
-              >
+              <View className="min-w-0 flex-1">
                 {listHeader}
                 <View className="min-w-0 flex-1" collapsable={false}>
                   {/* oxlint-disable-next-line react/static-components -- The resolver returns a cached native component with stable identity. */}
@@ -914,7 +903,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
                     contentResetKey={`${reviewCache.threadKey}:${reviewContentKey}`}
                     initialFileId={initialFileId ?? ""}
                     contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
-                    contentInsetTop={listHeader ? 0 : topContentInset}
+                    contentInsetTop={0}
                     contentInsetBottom={effectiveBottomContentInset}
                     nativeViewRef={nativeReviewDiffViewRef}
                     rowHeight={nativeReviewDiffStyle.rowHeight}
@@ -937,17 +926,15 @@ export function ReviewSheet(props: ReviewSheetProps) {
             </View>
           ) : (
             <ScrollView
-              key={fallbackScrollViewKey}
               contentContainerStyle={
                 parsedDiff.kind === "empty" || !selectedSection
                   ? contentStatusContainerStyle
                   : undefined
               }
               contentInsetAdjustmentBehavior="never"
-              contentInset={{ top: topContentInset, bottom: effectiveBottomContentInset }}
-              contentOffset={{ x: 0, y: -topContentInset }}
+              contentInset={{ top: 0, bottom: effectiveBottomContentInset }}
               automaticallyAdjustsScrollIndicatorInsets={false}
-              scrollIndicatorInsets={{ top: topContentInset, bottom: effectiveBottomContentInset }}
+              scrollIndicatorInsets={{ top: 0, bottom: effectiveBottomContentInset }}
               showsVerticalScrollIndicator={false}
               className="flex-1"
               refreshControl={

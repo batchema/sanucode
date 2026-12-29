@@ -1,3 +1,8 @@
+import {
+  forgetTerminalTab,
+  resolvedTabTerminalId,
+} from "@t3tools/client-runtime/mobile-thread-tabs";
+import { ThreadToolTabs } from "../thread/ThreadTabs.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   createTerminalPasteSession,
@@ -182,16 +187,29 @@ export function ThreadTerminalScreen(props?: {
   const explicitTerminalId = requestedTerminalId ?? bootstrapTerminalId;
   const terminalId = explicitTerminalId ?? DEFAULT_TERMINAL_ID;
   return (
-    <ThreadTerminal
-      key={`${environmentId}:${threadId}:${terminalId}`}
-      environmentId={environmentId}
-      threadId={threadId}
-      terminalId={terminalId}
-      hasExplicitTerminalId={explicitTerminalId !== null}
-      access={access}
-      knownSessions={knownSessions}
-      inspector={inspector}
-    />
+    <>
+      {inspector ? null : (
+        <ThreadToolTabs
+          terminalId={resolvedTabTerminalId(
+            terminalId,
+            explicitTerminalId !== null,
+            knownSessions,
+            access.checked,
+            access.canRead,
+          )}
+        />
+      )}
+      <ThreadTerminal
+        key={`${environmentId}:${threadId}:${terminalId}`}
+        environmentId={environmentId}
+        threadId={threadId}
+        terminalId={terminalId}
+        hasExplicitTerminalId={explicitTerminalId !== null}
+        access={access}
+        knownSessions={knownSessions}
+        inspector={inspector}
+      />
+    </>
   );
 }
 
@@ -286,13 +304,23 @@ function ThreadTerminal(props: {
     onSwitchTerminal: props.inspector?.onSelectTerminalId,
     onClose: props.inspector?.onClose,
   });
+  function terminalExited() {
+    const ref = { environmentId, threadId };
+    forgetTerminalTab(
+      appAtomRegistry,
+      ref,
+      appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)),
+      terminalId,
+    );
+    exitNavigation.exited();
+  }
   const [terminalSessionDriver] = useState(() =>
     terminalEnvironment.createSession({
       target: { environmentId, threadId, terminalId },
       gridSize: initialAttachGridSize,
       initialInput: pendingLaunch?.initialInput,
       canOperate: () => readEnvironmentScope(environmentId, AuthTerminalOperateScope),
-      onExit: exitNavigation.exited,
+      onExit: terminalExited,
       onLiveChange: (live) => {
         if (live) exitNavigation.restarted();
         pasteSession.reset(live);
@@ -510,7 +538,7 @@ function ThreadTerminal(props: {
       environmentId,
       input: { threadId, terminalId, deleteHistory: true },
     });
-    if (result._tag === "Success") exitNavigation.exited();
+    if (result._tag === "Success") terminalExited();
     else alert(m(msg("Couldn't close terminal")), m(msg("Check the connection and try again.")));
   };
 

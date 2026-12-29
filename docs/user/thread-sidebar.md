@@ -174,6 +174,9 @@ Ask a quick side question about a thread without polluting its history. A side c
 - **Start** (web/desktop): Send `/side <question>` or `/btw <question>`, or choose **Side chat** from the right panel's **+** menu.
 - **Ask about a passage** (web/desktop): Select text in an assistant message or an HTML preview in the chat and click **Ask in side chat**. A new side chat opens with the selection quoted in its composer. Nothing is sent until you send it, and the parent thread's draft stays as it is. The action shows once the thread's worktree is set up, and needs a server that supports side chats.
 - Side chats stay in their original project. To continue in another project, choose **Fork from this response** under a reply, then move the new thread. On web and desktop, **Context from** links back to the thread that supplied the side chat's context.
-- **Find later**: Listed under **Side chats** in thread details (web/desktop) or above the composer (mobile); hidden from the main sidebar.
+- On web and desktop, find side chats under **Side chats** in thread details. They stay out of the main sidebar.
+- On mobile, tap **Side** to return to your last side chat or tool. Scroll the tabs to switch chats, or tap **+** to open a file, review changes or use a terminal. To start a side chat, send `/side <question>` from **Main**.
+- Choose **Main & Side**, **Single row** or **Collapse tabs** from the thread menu. Tap the thread title and choose **Expand tabs** to restore your layout. Even with tabs hidden, the label above the input names the side chat. Tap **Main** beside it to switch back without moving your draft.
+- To move unsent plain text, choose **Open in Side** and then **Move draft to Main**. It appends the text to any draft in Main and leaves it for you to send.
 - **Bring results back**: Click **Add to chat** in the side chat, or `@`-mention its title in the parent composer (not readable by external OpenCode servers).
 - **Lifecycle**: Closing an unused side chat deletes it. Deleting or archiving the parent thread deletes or archives its side chats.

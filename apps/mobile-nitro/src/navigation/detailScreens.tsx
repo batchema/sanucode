@@ -1,3 +1,4 @@
+import { ThreadToolTabs } from "../features/thread/ThreadTabs.tsx";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -57,10 +58,26 @@ import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
+import { TopInsetConsumed } from "../ui/safeArea.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
 
 const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
-const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
+function withTabs(Screen: React.ComponentType) {
+  return function TabbedScreen() {
+    return (
+      <>
+        <ThreadToolTabs />
+        <TopInsetConsumed value={true}>
+          <Screen />
+        </TopInsetConsumed>
+      </>
+    );
+  };
+}
+const SideSafeThreadReview = withTabs(sideSafe(ThreadReviewScreen));
+const TabbedFiles = withTabs(ThreadFilesScreen);
+const TabbedFile = withTabs(ThreadFileScreen);
+
 function StandaloneWorkflowsScreen() {
   return <WorkflowsScreen standalone />;
 }
@@ -220,12 +237,12 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="ThreadFiles"
-        component={ThreadFilesScreen}
+        component={TabbedFiles}
         options={{ title: m(msg("Files")) }}
       />
       <DetailStack.Screen
         name="ThreadFile"
-        component={ThreadFileScreen}
+        component={TabbedFile}
         options={({ route }) => ({
           title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
         })}

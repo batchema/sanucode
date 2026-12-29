@@ -1,3 +1,4 @@
+import { SideRecipient, useTabLayout } from "./ThreadTabs";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -358,6 +359,7 @@ export interface ThreadDetailScreenProps {
   readonly dispatchingMessageId: MessageId | null;
   readonly serverConfig: T3ServerConfig | null;
   readonly layoutVariant?: LayoutVariant;
+  readonly hasThreadTabs?: boolean;
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onOpenConnectionEditor: () => void;
@@ -689,7 +691,11 @@ function ThreadDetailBody(
     }
   };
   const windowHeight = useWindowDimensions().height;
-  const navigationHeaderHeight = useBarOverlap();
+  const tabLayout = useTabLayout();
+  const insetConsumed =
+    props.hasThreadTabs === true && (tabLayout === "grouped" || tabLayout === "single");
+  const barOverlap = useBarOverlap();
+  const navigationHeaderHeight = insetConsumed ? 0 : barOverlap;
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
@@ -1924,7 +1930,8 @@ function ThreadDetailBody(
     historyControls: props.historyControls,
     contentSideInsets: deriveContentSideInsets(nativeMetrics),
     layoutVariant,
-    usesAutomaticContentInsets: props.usesAutomaticContentInsets,
+    insetConsumed,
+    usesAutomaticContentInsets: !insetConsumed && props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
@@ -2350,6 +2357,17 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {props.hasThreadTabs &&
+                      props.selectedThread.lineage.sideChat &&
+                      props.selectedThread.lineage.parentThreadId ? (
+                        <SideRecipient
+                          main={{
+                            environmentId: props.environmentId,
+                            threadId: props.selectedThread.lineage.parentThreadId,
+                          }}
+                          title={props.selectedThread.title}
+                        />
+                      ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}

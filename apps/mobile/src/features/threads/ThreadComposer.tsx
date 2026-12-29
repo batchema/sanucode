@@ -1087,6 +1087,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
 
         <ComposerSurface
+          tone={props.selectedThread.lineage.sideChat ? "side" : undefined}
           animateLayout={false}
           style={{
             borderRadius: usesLargeControls ? 31 : 27,
