@@ -5,7 +5,7 @@ import type { ProjectEntry } from "@t3tools/contracts/project";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { Menu } from "../../components/ui/Menu";
@@ -179,6 +179,8 @@ export function FileTreeBrowser(props: {
   /** Long-press actions that change entries; absent when this tree cannot change them. */
   readonly entryActions?: ProjectEntryActions | null;
   readonly bottomPadding?: number;
+  /** Scrolls above the files. Hidden while a search narrows them. */
+  readonly header?: ReactNode;
 }) {
   const { expandedPaths, setExpandedPaths } = props;
   const gt = useGT();
@@ -333,6 +335,7 @@ export function FileTreeBrowser(props: {
       renderItem={renderItem}
       ListHeaderComponent={
         <>
+          {props.searchQuery.trim() === "" ? props.header : null}
           {props.error && props.entries.length > 0 ? (
             <Text accessibilityRole="alert" className="mx-4 my-2 text-xs text-foreground-muted">
               {props.error}

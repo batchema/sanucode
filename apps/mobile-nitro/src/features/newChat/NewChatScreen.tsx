@@ -60,6 +60,7 @@ import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
+import { WORKSPACE_ICON } from "../workspaces/workspaceActions.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -173,14 +174,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     fallbackProject,
     project,
     projectLabel,
+    workspace,
   } = context;
+  // A workspace's chat runs in its folder, so the draft shows where but offers no other place.
+  const fixed = draft.workspace !== undefined;
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
-  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
+  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, context.cwd, navigation);
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.
@@ -370,6 +374,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  const placeLabel = workspace?.name ?? projectLabel ?? project?.title ?? "";
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
   const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
@@ -413,6 +418,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 
   const environmentControl = (
     <Pressable
+      disabled={fixed}
       onPress={chooseEnvironment}
       layout={{
         flexDirection: "row",
@@ -435,19 +441,22 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       >
         {m(msg`on ${{ label: environmentLabel }}`)}
       </Text>
-      <Icon name="chevron.right" size={11} color={theme.iconMuted} />
+      {fixed ? null : <Icon name="chevron.right" size={11} color={theme.iconMuted} />}
       {offlineDot}
     </Pressable>
   );
 
   const contextControls = (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <InlineControl icon="folder" label={contextProjectLabel} onPress={chooseProject} chevron />
+      <InlineControl
+        icon="folder"
+        label={contextProjectLabel}
+        {...(fixed ? {} : { onPress: chooseProject, chevron: true })}
+      />
       <InlineControl
         icon={machineIcon}
         label={environmentLabel}
-        onPress={chooseEnvironment}
-        chevron
+        {...(fixed ? {} : { onPress: chooseEnvironment, chevron: true })}
         suffix={offlineDot}
       />
     </View>
@@ -455,8 +464,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const workspaceControls = (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
       <InlineControl
-        icon={<WorkspaceIcon worktree={worktree} />}
-        label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
+        icon={fixed ? WORKSPACE_ICON : <WorkspaceIcon worktree={worktree} />}
+        label={fixed ? placeLabel : worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
         {...(context.canWorktree
           ? {
               onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
@@ -512,6 +521,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       style={{ background: theme.screen }}
     >
       <NavigationBar
+        {...(draft?.workspace === undefined ? {} : { title: { text: m(msg("New chat")) } })}
         {...(project !== null && canReadFiles && project.workspaceRoot !== ""
           ? {
               actions: {
@@ -608,11 +618,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               <Text {...headingText}>{headingFirstLine}</Text>
               <View layout={{ flexDirection: "row", alignItems: "center" }}>
                 <Text {...headingText}>{headingLead}</Text>
-                <Pressable onPress={chooseProject} layout={{ maxWidth: 250, flexShrink: 1 }}>
+                <Pressable
+                  disabled={fixed}
+                  onPress={chooseProject}
+                  layout={{ maxWidth: 250, flexShrink: 1 }}
+                >
                   <Text {...headingText} numberOfLines={1} iosRenderer="label" ellipsizeMode="tail">
-                    {projectLabel ?? project.title}
+                    {placeLabel}
                   </Text>
-                  <View layout={{ height: 1 }} style={{ background: theme.muted }} />
+                  {fixed ? null : (
+                    <View layout={{ height: 1 }} style={{ background: theme.muted }} />
+                  )}
                 </Pressable>
                 <Text {...headingText}>{headingAfter}</Text>
               </View>

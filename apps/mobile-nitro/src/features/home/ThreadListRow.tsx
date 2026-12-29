@@ -615,6 +615,11 @@ function threadCardStatus(
   };
 }
 
+/** The state a thread's row names, or undefined while it is idle and read. */
+export const threadStatusEntry = (thread: StatusThread) =>
+  STATUS_BY_STATUS[resolveThreadListRowStatus(thread)] ??
+  (threadHasUnseenCompletion(thread) ? DONE_STATUS : undefined);
+
 function Duration(props: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: string | null;

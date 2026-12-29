@@ -54,6 +54,7 @@ import {
   useProjects,
   useQuietThreadShell,
 } from "../../state/entities";
+import { chatWorkspacesAtom, useCanCreateChatWorkspace } from "../../state/chatWorkspaces";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -84,6 +85,7 @@ import {
   type CommandPaletteResult,
 } from "./commandPaletteItems";
 import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
+import { CHAT_WORKSPACE_ICON, chatWorkspaceKey } from "../chat-workspaces/chatWorkspaceParams";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
@@ -104,6 +106,7 @@ const ROW_MIN_HEIGHT = 50;
 const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
+  newWorkspace: CHAT_WORKSPACE_ICON,
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
@@ -120,6 +123,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
   if (item.kind === "thread") return "text.bubble";
+  if (item.kind === "workspace") return CHAT_WORKSPACE_ICON;
   return ACTION_ICONS[item.key] ?? "ellipsis";
 }
 
@@ -320,6 +324,8 @@ export function CommandPalette(props: {
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
+  const workspaces = useAtomValue(chatWorkspacesAtom);
+  const canCreateWorkspace = useCanCreateChatWorkspace();
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
@@ -415,6 +421,15 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
+    if (canCreateWorkspace) {
+      actions.push({
+        key: "newWorkspace",
+        kind: "action",
+        title: gt`New workspace`,
+        searchTerms: ["workspace", "documents", "write", "worktree", "create"],
+        run: () => navigation.navigate("NewChatWorkspace"),
+      });
+    }
     if (boringSidebarEnabled !== null) {
       actions.push({
         key: "toggleBoringSidebar",
@@ -528,6 +543,23 @@ export function CommandPalette(props: {
         });
       }
     }
+    const workspaceItems = workspaces.map(
+      ({ environmentId, id, name, projectId }): CommandPaletteItem => {
+        const project = projectByKey.get(scopedProjectKey(environmentId, projectId));
+        return {
+          key: `workspace:${chatWorkspaceKey(environmentId, id)}`,
+          kind: "workspace",
+          title: name,
+          detail: project ? gt`Workspace · ${{ project: project.title }}` : gt`Workspace`,
+          searchTerms: ["workspace", ...(project ? [project.title] : [])],
+          run: () =>
+            selectDetail({
+              name: "ChatWorkspace",
+              params: { environmentId: String(environmentId), workspaceId: String(id) },
+            }),
+        };
+      },
+    );
     const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
       .filter((project) => project.archivedAt == null)
       .map((project) => {
@@ -589,7 +621,7 @@ export function CommandPalette(props: {
         (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
         (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
     );
-    return [...actions, ...projectItems, ...threadItems];
+    return [...actions, ...workspaceItems, ...projectItems, ...threadItems];
   }, [
     selectTab,
     activeThread,
@@ -597,6 +629,7 @@ export function CommandPalette(props: {
     boringSidebarEnabled,
     savePreferences,
     environments.length,
+    canCreateWorkspace,
     canTriage,
     canShareWithGuest,
     canMoveThreads,
@@ -610,6 +643,7 @@ export function CommandPalette(props: {
     startTriage,
     threads,
     triageEnvironmentId,
+    workspaces,
     gt,
   ]);
   const rankedMessageKeys = useMemo(() => {

@@ -1,8 +1,10 @@
 import { useRef } from "react";
+import type { ChatWorkspaceListItem } from "../chat-workspaces/ChatWorkspaceListItems";
 import type { ThreadListRowItem } from "./threadList";
 import type { ThreadListShelfSpacerItem } from "./thread-list-shelf-anchor";
 
 type ScrollAnchorItem =
+  | ChatWorkspaceListItem
   | ThreadListRowItem
   | ThreadListShelfSpacerItem
   | { readonly type: "list-show-more"; readonly key: string };
@@ -58,6 +60,9 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
       }
       if ("expanded" in old && "expanded" in item && old.expanded !== item.expanded) return false;
       if (
+        item.type !== "list-workspaces-header" &&
+        item.type !== "list-workspace" &&
+        item.type !== "list-threads-header" &&
         item.type !== "list-thread" &&
         item.type !== "list-group" &&
         item.type !== "list-pending" &&

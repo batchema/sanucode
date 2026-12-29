@@ -83,6 +83,7 @@ import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
+import { chatWorkspacesAtom } from "../../state/chatWorkspaces";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -113,6 +114,13 @@ import {
   useThreadListShelfAnchor,
   type ThreadListShelfSpacerItem,
 } from "../threads/thread-list-shelf-anchor";
+import {
+  type ChatWorkspaceListItem,
+  ChatWorkspaceListItemRow,
+  chatWorkspaceListItemsAreEqual,
+  isChatWorkspaceListItem,
+  useChatWorkspaceListItems,
+} from "../chat-workspaces/ChatWorkspaceListItems";
 import { useThreadListScrollAnchor } from "../threads/thread-list-scroll-anchor";
 import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
@@ -171,6 +179,7 @@ interface HomeScreenProps {
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
+  readonly onNewWorkspace?: (() => void) | undefined;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
@@ -201,7 +210,7 @@ interface HomeScreenProps {
 
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 
-type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
+type HomeListItem = ChatWorkspaceListItem | ThreadListRowItem | ThreadListShelfSpacerItem;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -599,8 +608,22 @@ export function HomeScreen(props: HomeScreenProps) {
     actions: props.bulkActions,
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
-  const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const workspaceItems = useChatWorkspaceListItems({
+    hidden: hasSearchQuery || selectionMode,
+    environmentId: props.selectedEnvironmentId,
+    projectRefs: scopedProjectGroup?.projectRefs ?? null,
+    projectByKey,
+    projectDisplayNameByKey,
+    selectedWorkspaceKey: primaryColumn?.selectedChatWorkspaceKey ?? null,
+    selectedThreadKey,
+    hasThreadRows: threadListItems.length > 0,
+  });
+  const hasWorkspaces = useAtomValue(chatWorkspacesAtom, (workspaces) => workspaces.length > 0);
+  const threadRows = insertThreadListShelfSpacer(threadListItems);
+  const homeListItems: ReadonlyArray<HomeListItem> =
+    workspaceItems.length === 0 ? threadRows : [...workspaceItems, ...threadRows];
   const hasAnyThreads =
+    hasWorkspaces ||
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
@@ -616,7 +639,7 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);
+  const listMounted = hasAnyThreads && (Platform.OS !== "android" || homeListItems.length > 0);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -635,7 +658,7 @@ export function HomeScreen(props: HomeScreenProps) {
     estimatedItemSize: ESTIMATED_THREAD_LIST_ROW_HEIGHT,
     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
-    hasShelves: homeListItems !== threadListItems,
+    hasShelves: threadRows !== threadListItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     homeListItems,
@@ -664,6 +687,9 @@ export function HomeScreen(props: HomeScreenProps) {
     if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
       return true;
     }
+    if (isChatWorkspaceListItem(previous) && isChatWorkspaceListItem(item)) {
+      return chatWorkspaceListItemsAreEqual(previous, item);
+    }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
       return threadListRowsAreEqual(previous, item);
     }
@@ -684,6 +710,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const renderRow = (item: HomeListItem) => {
     if (item.type === "list-shelf-spacer") {
       return <ThreadListShelfSpacer store={shelfAnchor.store} />;
+    }
+    if (isChatWorkspaceListItem(item)) {
+      return <ChatWorkspaceListItemRow item={item} pane={sidebarSurface ? "sidebar" : "screen"} />;
     }
     if (item.type === "list-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -924,7 +953,7 @@ export function HomeScreen(props: HomeScreenProps) {
   };
 
   // A hidden list gets no layout, so it never reports its rows as laid out.
-  const hasRowsToLayOut = props.visible && hasAnyThreads && threadListItems.length > 0;
+  const hasRowsToLayOut = props.visible && hasAnyThreads && homeListItems.length > 0;
   // Until the sidebar column measures itself, Home lays out with the screen's insets (the unfolded
   // Duo's bar edge), then jumps. The column reports presented only after that, so check the tab.
   const awaitsColumnInsets =
@@ -1054,6 +1083,8 @@ export function HomeScreen(props: HomeScreenProps) {
               ? () => (selectionMode ? cancelSelection() : startSelection())
               : undefined
           }
+          // The section's own + takes over once there is a workspace.
+          onNewWorkspace={hasWorkspaces ? undefined : props.onNewWorkspace}
         />
       ) : null}
     </>
@@ -1098,7 +1129,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListItems.length === 0) {
+  if (Platform.OS === "android" && homeListItems.length === 0) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">

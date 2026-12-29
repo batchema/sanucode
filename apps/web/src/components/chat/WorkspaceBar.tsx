@@ -16,9 +16,9 @@ import {
 import { useState } from "react";
 
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import { startWorkspaceChat, workspaceChats } from "../../lib/workspaces";
+import { closeWorkspace, startWorkspaceChat, workspaceChats } from "../../lib/workspaces";
 import { requestRenameWorkspace } from "../../newWorkspaceDialogStore";
-import { type PanelWorkspace, useRightPanelStore } from "../../rightPanelStore";
+import type { PanelWorkspace } from "../../rightPanelStore";
 import { readVisibleThreadShells } from "../../state/entities";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -55,7 +55,7 @@ export function WorkspaceBar(props: {
             <T>Rename</T>
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onClick={() => useRightPanelStore.getState().closeWorkspace(checkout)}>
+          <MenuItem onClick={() => void closeWorkspace(workspace)}>
             <XIcon />
             <T>Close workspace</T>
           </MenuItem>

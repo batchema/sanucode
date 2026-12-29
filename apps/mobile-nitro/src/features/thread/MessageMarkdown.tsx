@@ -53,7 +53,7 @@ import {
   openUrl,
   subscribeClipboardWriteStart,
 } from "../../platform/native.ts";
-import type { DetailRoutes } from "../../routes.ts";
+import type { DetailRoutes, FolderRef } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -77,6 +77,7 @@ import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import { workspaceFolderAtom } from "../files/threadWorkspace.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
@@ -240,13 +241,14 @@ async function findReplyFile(
 
 /** Starts `findReplyFile` for a file link, or `null` when the link's path needs no lookup. */
 function startReplyFileLookup(
-  threadRef: ScopedThreadRef,
+  threadRef: FolderRef,
   reply: MessageReply | undefined,
   path: string,
   directory: string | null,
   workspaceRoot: string | null,
 ): Promise<string | null> | null {
   return reply === undefined ||
+    threadRef.threadId === undefined ||
     directory !== null ||
     workspaceRoot === null ||
     isAbsolutePath(path) ||
@@ -255,7 +257,10 @@ function startReplyFileLookup(
     : findReplyFile(threadRef, reply, path, workspaceRoot).catch(() => null);
 }
 
-function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
+function threadWorkspaceRoot(threadRef: FolderRef): string | null {
+  if (threadRef.threadId === undefined) {
+    return appAtomRegistry.get(workspaceFolderAtom(threadRef)).cwd;
+  }
   const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection
     .thread.projectId;
   return (
@@ -277,11 +282,16 @@ function linkedThreadRef(link: ThreadLink, messageEnvironmentId: EnvironmentId):
   });
 }
 
+const folderProjectId = (ref: FolderRef) =>
+  ref.threadId === undefined
+    ? appAtomRegistry.get(workspaceFolderAtom(ref)).workspace?.projectId
+    : appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread.projectId;
+
 /**
  * apps/mobile's useOpenThreadLink: the thread a link names opens in place where this app is
  * connected to its environment, else read-only through the linking thread's environment.
  */
-export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
+export function openThreadLink(navigation: Navigation, via: FolderRef, link: ThreadLink) {
   const ref = linkedThreadRef(link, via.environmentId);
   const state = navigation.getState();
   const step = threadLinkStep(state.routes, state.index, ref);
@@ -410,7 +420,7 @@ function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<
  */
 function openMessageLink(
   navigation: Navigation,
-  threadRef: ScopedThreadRef,
+  threadRef: FolderRef,
   href: string,
   directory: string | null,
   openInspectorPreview: ((target: ThreadInspectorPreviewTarget) => void) | null,
@@ -437,12 +447,11 @@ function openMessageLink(
           url: target.url,
         });
       } else {
-        openLocalPreview(navigation, threadRef, target.url);
+        openLocalPreview(navigation, { environmentId: threadRef.environmentId }, target.url);
       }
       return;
     case "web": {
-      const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))
-        ?.projection.thread.projectId;
+      const projectId = folderProjectId(threadRef);
       if (projectId == null) openUrl(target.url);
       else {
         openThreadPullRequest(
@@ -494,7 +503,7 @@ function openMessageLink(
  * `directory` is where relative file links start, for a markdown file's own links.
  */
 export function useThreadLinkPress(
-  threadRef: ScopedThreadRef,
+  threadRef: FolderRef,
   directory: string | null = null,
   reply?: MessageReply,
 ) {
@@ -579,7 +588,7 @@ function latestTurnChangingLinkedFile(
  */
 function threadLinkMenusJson(
   markdown: string,
-  threadRef: ScopedThreadRef,
+  threadRef: FolderRef,
   directory: string | null,
   workspaceRoot: string | null,
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
@@ -625,10 +634,10 @@ function threadLinkMenusJson(
 function runLinkMenuAction(
   id: string,
   url: string,
-  threadRef: ScopedThreadRef,
+  threadRef: FolderRef,
   directory: string | null,
   open: (url: string) => void,
-  diffRef: ScopedThreadRef,
+  diffRef: ScopedThreadRef | null,
   openDiff: (turnCount: number, path: string) => void,
   reply: MessageReply | undefined,
 ) {
@@ -652,6 +661,7 @@ function runLinkMenuAction(
       open(url);
       return;
     case "open-in-diff": {
+      if (diffRef === null) return;
       const found = latestTurnChangingLinkedFile(
         fileLinkPaths(
           target,
@@ -706,18 +716,20 @@ function runLinkMenuAction(
       return;
     }
     case "save": {
+      const workspaceRoot = threadWorkspaceRoot(threadRef);
       const fullPath = fileLinkPaths(
         target,
         directory,
-        threadWorkspaceRoot(threadRef),
+        workspaceRoot,
         environmentHomeDirectory(threadRef.environmentId),
       )?.fullPath;
-      if (fullPath == null) return;
-      void refreshAssetUrl(threadRef.environmentId, {
-        _tag: "media-file",
-        threadId: threadRef.threadId,
-        path: fullPath,
-      })
+      if (fullPath == null || workspaceRoot === null) return;
+      void refreshAssetUrl(
+        threadRef.environmentId,
+        threadRef.threadId === undefined
+          ? { _tag: "draft-workspace-file", cwd: workspaceRoot, path: fullPath }
+          : { _tag: "media-file", threadId: threadRef.threadId, path: fullPath },
+      )
         .then(async (url) => {
           if (url === null) return;
           // The file itself, not its link: a share target wants the document.
@@ -743,13 +755,19 @@ function runLinkMenuAction(
   }
 }
 
-function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const project = useAtomValue(
-    projectAtomOrNone(threadRef.environmentId, thread?.projection.thread.projectId),
+function useThreadWorkspaceRoot(ref: FolderRef): string | null {
+  const threadRef = ref.threadId === undefined ? null : ref;
+  const workspace = useOptionalAtomValue(
+    ref.threadId === undefined ? workspaceFolderAtom(ref) : null,
   );
-  return worktreePath ?? project?.workspaceRoot ?? null;
+  const thread = useOptionalAtomValue(threadRef && environmentThreadDetails.threadAtom(threadRef));
+  const worktreePath = useOptionalAtomValue(
+    threadRef && environmentThreadDetails.worktreePathAtom(threadRef),
+  );
+  const project = useAtomValue(
+    projectAtomOrNone(ref.environmentId, thread?.projection.thread.projectId),
+  );
+  return workspace?.cwd ?? worktreePath ?? project?.workspaceRoot ?? null;
 }
 
 function openImageInPreview(
@@ -884,7 +902,8 @@ function InlineResolvedMarkdown(props: {
 
 interface MessageMarkdownProps {
   readonly onCite?: ((text: string, start: number, end: number) => void) | undefined;
-  readonly threadRef: ScopedThreadRef;
+  /** The message's thread, or the workspace a markdown file was opened from. */
+  readonly threadRef: FolderRef;
   readonly text: string;
   readonly streaming?: boolean;
   readonly directory?: string | null;
@@ -1066,12 +1085,17 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
   const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
   const diffRef = useMemo(
-    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
+    () =>
+      diffThreadId === undefined
+        ? null
+        : { environmentId: threadRef.environmentId, threadId: diffThreadId },
     [threadRef.environmentId, diffThreadId],
   );
   // A turn's checkpoint lands after its reply, so a file link's Open diff follows it.
   const checkpoints = useOptionalAtomValue(
-    hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(diffRef) : null,
+    hasLinkMenus && diffRef !== null
+      ? environmentThreadDetails.checkpointSummariesAtom(diffRef)
+      : null,
   );
   const linkMenusJson = useMemo(() => {
     const links = hasLinkMenus
@@ -1101,7 +1125,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         directory,
         onLinkPress,
         diffRef,
-        (turnCount, path) => navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
+        (turnCount, path) => {
+          if (diffRef !== null) navigation.push("ThreadReview", { ...diffRef, turnCount, path });
+        },
         props.reply,
       );
     },
@@ -1259,7 +1285,7 @@ function ImageUnavailableBox(props: {
 
 /** apps/mobile's message image: left aligned, at most 480 pt, caption, tapping opens gallery preview. */
 function MessageImage(props: {
-  readonly threadRef: ScopedThreadRef;
+  readonly threadRef: FolderRef;
   readonly mediaContext: MessageImageContext;
   readonly image: MarkdownImage;
   readonly storedSize: { readonly width: number; readonly height: number } | undefined;

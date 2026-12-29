@@ -5,6 +5,7 @@ import { Chip } from "../../components/ui/Chip";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { CHAT_WORKSPACE_ICON } from "../chat-workspaces/chatWorkspaceParams";
 import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
@@ -19,6 +20,7 @@ export function ThreadListFilters(props: {
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
+  readonly onNewWorkspace?: (() => void) | undefined;
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
@@ -116,6 +118,15 @@ export function ThreadListFilters(props: {
           glass
           colorScheme={themeAppearance}
           onPress={props.onToggleSelectionMode}
+        />
+      ) : null}
+      {props.onNewWorkspace ? (
+        <Chip
+          label={gt`New workspace`}
+          icon={CHAT_WORKSPACE_ICON}
+          glass
+          colorScheme={themeAppearance}
+          onPress={props.onNewWorkspace}
         />
       ) : null}
     </ScrollView>

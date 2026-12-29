@@ -214,11 +214,13 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
   // every render, so read its fields first: the compiler then memoizes this
   // object on them, instead of on initialProjectRef.
   const { environmentId, projectId, cloning } = initialProjectRef;
+  const { workspaceId } = params;
   const preparedProjectRef = {
     environmentId,
     projectId,
     branch: preparedBranch,
     worktreePath: preparedWorktreePath,
+    workspaceId,
     cloning,
   };
   const preparingBranch = checkoutPending || (needsPreparation && result?._tag !== "Success");

@@ -3,7 +3,13 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, type ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type ChatWorkspaceId,
+  EnvironmentId,
+  type ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -148,7 +154,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 20;
+const RIGHT_PANEL_STORAGE_VERSION = 21;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -201,12 +207,13 @@ export interface ThreadPanelVisibility {
  * panel. They stay out of the thread inbox.
  */
 export interface PanelWorkspace {
+  readonly id: ChatWorkspaceId;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly cwd: string;
   readonly name: string;
   readonly createdAt: string;
-  /** `scopedThreadKey`s of the threads started in the workspace. */
+  /** `scopedThreadKey`s of its chats. */
   readonly chatKeys: readonly string[];
   /**
    * The chat whose panel every chat here shows. A browser tab belongs to one thread on the
@@ -214,6 +221,8 @@ export interface PanelWorkspace {
    */
   readonly panelKey?: string;
 }
+
+type SyncedWorkspace = Omit<PanelWorkspace, "panelKey">;
 
 /** The thread whose panel `threadKey` shows: its workspace's panel chat, or itself. */
 function workspacePanelKey(
@@ -248,7 +257,10 @@ export function selectWorkspaceOfThread(
 
 interface RightPanelStoreState {
   byThreadKey: Record<string, ThreadRightPanelState>;
-  /** Keyed by `rightPanelCheckoutKey`, like the file tabs the workspace's threads share. */
+  /**
+   * The servers' workspaces, as `syncWorkspaces` last had them, with this browser's panel owner.
+   * Keyed by `rightPanelCheckoutKey`, like the file tabs the workspace's threads share.
+   */
   workspacesByCheckout: Record<string, PanelWorkspace>;
   /** The open workspace files of each checkout, which every thread working there shows as tabs. */
   fileTabsByCheckout: Record<string, readonly FileSurface[]>;
@@ -391,15 +403,12 @@ interface RightPanelStoreState {
   toggleChat: (ref: ScopedThreadRef) => void;
   /** Exchanges the chat and the panel. A closed panel opens as the primary one. */
   swapPanels: (ref: ScopedThreadRef, inPopout?: boolean) => void;
-  /** Returns the workspace's checkout key; a folder holds one workspace. */
-  startWorkspace: (
-    workspace: Pick<PanelWorkspace, "environmentId" | "projectId" | "cwd" | "name">,
-  ) => string;
+  /** Replaces what an environment's server says its workspaces are. */
+  syncWorkspaces: (environmentId: EnvironmentId, workspaces: readonly SyncedWorkspace[]) => void;
+  /** Shows a workspace the server just made, before its list arrives. Returns its checkout key. */
+  startWorkspace: (workspace: SyncedWorkspace) => string;
   addWorkspaceChat: (checkout: string, ref: ScopedThreadRef) => void;
   releaseWorkspaceChat: (ref: ScopedThreadRef) => void;
-  renameWorkspace: (checkout: string, name: string) => void;
-  /** Its chats go back to being threads. */
-  closeWorkspace: (checkout: string) => void;
   setOmitsOpenFile: (ref: ScopedThreadRef, omits: boolean) => void;
   /** Keeps a draft's arrangement when it moves to another environment. */
   moveArrangement: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
@@ -735,6 +744,40 @@ const workspaceOf = (state: RightPanelStoreData, threadKey: string): PanelWorksp
   const workspace = checkout === undefined ? undefined : state.workspacesByCheckout[checkout];
   return workspace?.chatKeys.includes(threadKey) ? workspace : undefined;
 };
+
+/**
+ * Takes the workspace as given. When its panel's chat is no longer in it, the panel goes with the
+ * workspace to its next chat, and the leaving one starts empty.
+ */
+function putWorkspace<S extends Pick<RightPanelStoreData, "workspacesByCheckout" | "byThreadKey">>(
+  state: S,
+  next: SyncedWorkspace,
+): S {
+  const checkout = rightPanelCheckoutKey(next.environmentId, next.cwd);
+  const owner = state.workspacesByCheckout[checkout]?.panelKey;
+  const panelKey = owner !== undefined && next.chatKeys.includes(owner) ? owner : next.chatKeys[0];
+  const workspace: PanelWorkspace = {
+    id: next.id,
+    environmentId: next.environmentId,
+    projectId: next.projectId,
+    cwd: next.cwd,
+    name: next.name,
+    createdAt: next.createdAt,
+    chatKeys: next.chatKeys,
+    ...(panelKey === undefined ? {} : { panelKey }),
+  };
+  const workspacesByCheckout = { ...state.workspacesByCheckout, [checkout]: workspace };
+  if (owner === undefined || owner === panelKey) return { ...state, workspacesByCheckout };
+  const { [owner]: panel, ...byThreadKey } = state.byThreadKey;
+  return {
+    ...state,
+    workspacesByCheckout,
+    byThreadKey:
+      panelKey === undefined || panel === undefined
+        ? byThreadKey
+        : { ...byThreadKey, [panelKey]: panel },
+  };
+}
 
 /** A workspace's main column holds its files; everything else opens in its side panel. */
 export function isWorkspaceMainSurface(surface: RightPanelSurface): boolean {
@@ -1339,19 +1382,8 @@ export function migratePersistedRightPanelState(
     threadPanelVisibilityByThreadKey,
     fileTabsByCheckout: saved.fileTabsByCheckout ?? {},
     checkoutByThreadKey: saved.checkoutByThreadKey ?? {},
-    workspacesByCheckout: Object.fromEntries(
-      Object.entries(saved.workspacesByCheckout ?? {}).map(([checkout, workspace]) => [
-        checkout,
-        {
-          ...workspace,
-          name: workspace.name ?? workspace.cwd.split("/").at(-1) ?? workspace.cwd,
-          chatKeys: workspace.chatKeys ?? [],
-          ...((workspace.panelKey ?? workspace.chatKeys?.[0])
-            ? { panelKey: workspace.panelKey ?? workspace.chatKeys?.[0] }
-            : {}),
-        },
-      ]),
-    ),
+    // Version 21 moved workspaces to the server, whose ids earlier ones lack.
+    workspacesByCheckout: version < 21 ? {} : (saved.workspacesByCheckout ?? {}),
   };
 }
 
@@ -2155,86 +2187,42 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...opened, panelPrimary: true };
           }),
         ),
-      startWorkspace: ({ environmentId, projectId, cwd, name }) => {
-        const checkout = rightPanelCheckoutKey(environmentId, cwd);
+      syncWorkspaces: (environmentId, workspaces) =>
         set((state) => {
-          if (state.workspacesByCheckout[checkout]) return state;
-          const workspace: PanelWorkspace = {
-            environmentId,
-            projectId,
-            cwd,
-            name,
-            createdAt: new Date().toISOString(),
-            chatKeys: [],
-          };
-          return { workspacesByCheckout: { ...state.workspacesByCheckout, [checkout]: workspace } };
-        });
-        return checkout;
+          const checkouts = new Set(
+            workspaces.map(({ cwd }) => rightPanelCheckoutKey(environmentId, cwd)),
+          );
+          const kept = Object.fromEntries(
+            Object.entries(state.workspacesByCheckout).filter(
+              ([checkout, workspace]) =>
+                workspace.environmentId !== environmentId || checkouts.has(checkout),
+            ),
+          );
+          return workspaces.reduce(putWorkspace, { ...state, workspacesByCheckout: kept });
+        }),
+      startWorkspace: (workspace) => {
+        set((state) => putWorkspace(state, workspace));
+        return rightPanelCheckoutKey(workspace.environmentId, workspace.cwd);
       },
       addWorkspaceChat: (checkout, ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
           const workspace = state.workspacesByCheckout[checkout];
           if (!workspace || workspace.chatKeys.includes(threadKey)) return state;
-          return {
-            workspacesByCheckout: {
-              ...state.workspacesByCheckout,
-              [checkout]: {
-                ...workspace,
-                chatKeys: [...workspace.chatKeys, threadKey],
-                panelKey: workspace.panelKey ?? threadKey,
-              },
-            },
-          };
+          return putWorkspace(state, {
+            ...workspace,
+            chatKeys: [...workspace.chatKeys, threadKey],
+          });
         }),
       releaseWorkspaceChat: (ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
           const owner = selectWorkspaceOfThread(state.workspacesByCheckout, threadKey);
           if (!owner) return state;
-          const chatKeys = owner.workspace.chatKeys.filter((key) => key !== threadKey);
-          if (owner.workspace.panelKey !== threadKey) {
-            return {
-              workspacesByCheckout: {
-                ...state.workspacesByCheckout,
-                [owner.checkout]: { ...owner.workspace, chatKeys },
-              },
-            };
-          }
-          // The panel goes with the workspace to its next chat, and the leaving one starts empty.
-          const { panelKey: _leaving, ...workspace } = owner.workspace;
-          const panelKey = chatKeys[0];
-          const { [threadKey]: panel, ...byThreadKey } = state.byThreadKey;
-          return {
-            workspacesByCheckout: {
-              ...state.workspacesByCheckout,
-              [owner.checkout]:
-                panelKey === undefined
-                  ? { ...workspace, chatKeys }
-                  : { ...workspace, chatKeys, panelKey },
-            },
-            byThreadKey:
-              panelKey === undefined || panel === undefined
-                ? byThreadKey
-                : { ...byThreadKey, [panelKey]: panel },
-          };
-        }),
-      renameWorkspace: (checkout, name) =>
-        set((state) => {
-          const workspace = state.workspacesByCheckout[checkout];
-          if (!workspace || workspace.name === name) return state;
-          return {
-            workspacesByCheckout: {
-              ...state.workspacesByCheckout,
-              [checkout]: { ...workspace, name },
-            },
-          };
-        }),
-      closeWorkspace: (checkout) =>
-        set((state) => {
-          if (!state.workspacesByCheckout[checkout]) return state;
-          const { [checkout]: _closed, ...workspacesByCheckout } = state.workspacesByCheckout;
-          return { workspacesByCheckout };
+          return putWorkspace(state, {
+            ...owner.workspace,
+            chatKeys: owner.workspace.chatKeys.filter((key) => key !== threadKey),
+          });
         }),
       setOmitsOpenFile: (ref, omits) =>
         set((state) =>

@@ -35,6 +35,8 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   NativeChildWork: sheet(0.65),
   ThreadGroupEdit: sheet(0.75),
   ThreadArrangement: modal,
+  // The keyboard opens with it, so it takes full height.
+  NewWorkspace: { presentation: "formSheet", sheetDetents: [1] },
   LinkedThread: sheet(0.9),
   GitOverview: sheet(0.55),
   ThreadPullRequests: sheet(0.55),

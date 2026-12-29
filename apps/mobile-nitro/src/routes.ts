@@ -3,6 +3,7 @@ import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
+  ChatWorkspaceId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -59,6 +60,12 @@ export type AddProjectRoutes = {
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
 };
 
+/** Whose folder a files screen shows: a thread's, or a workspace's, which needs no thread. */
+export type FolderRef = { readonly environmentId: EnvironmentId } & (
+  | { readonly threadId: ThreadId; readonly workspaceId?: undefined }
+  | { readonly threadId?: undefined; readonly workspaceId: ChatWorkspaceId }
+);
+
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
@@ -74,6 +81,11 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly title: string;
     readonly subtitle: string;
   };
+  /** A workspace: its chats, then the files of its folder. */
+  Workspace: { readonly environmentId: EnvironmentId; readonly workspaceId: ChatWorkspaceId };
+  NewWorkspace: undefined;
+  /** The base branch of the new workspace's worktree. */
+  NewWorkspaceBranch: undefined;
   PullRequest: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -192,16 +204,10 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadLocalPreview: { readonly environmentId: EnvironmentId; readonly url: string };
   /** apps/mobile's review comment sheet for the line selection the review screen holds. */
   ThreadReviewComment: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-  /** A folder of the thread's workspace; `directory` is relative to it, the root when absent. */
-  ThreadFiles: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly directory?: string;
-  };
-  /** A file of the thread's workspace, relative to it or absolute. */
-  ThreadFile: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
+  /** `directory` is relative to the folder, its root when absent. */
+  ThreadFiles: FolderRef & { readonly directory?: string };
+  /** A file of the folder, relative to it or absolute. */
+  ThreadFile: FolderRef & {
     readonly path: string;
     /** A 1-based line the source opens at, selected, as a markdown file link names it. */
     readonly line?: number;

@@ -1597,6 +1597,75 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "workspace-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Listed workspaces ${{ count }} time`,
+                other: part`Listed workspaces ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to list workspaces ${{ count }} time`,
+                other: part`Tried to list workspaces ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "workspace-create": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Created a workspace ${{ count }} time`,
+                other: part`Created workspaces ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to create a workspace ${{ count }} time`,
+                other: part`Tried to create workspaces ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "workspace-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated a workspace ${{ count }} time`,
+                other: part`Updated workspaces ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update a workspace ${{ count }} time`,
+                other: part`Tried to update workspaces ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "widget-set": {
       const count = selected.length;
       label = done

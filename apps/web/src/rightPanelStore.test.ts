@@ -1,5 +1,11 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ChatWorkspaceId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -124,10 +130,13 @@ describe("rightPanelStore", () => {
     store.openFile(refA, "memo.md");
     store.openFile(refA, "notes.md");
     store.startWorkspace({
+      id: ChatWorkspaceId.make("workspace-1"),
       environmentId: EnvironmentId.make("env-1"),
       projectId: ProjectId.make("project-1"),
       cwd: "/repo",
       name: "Memo",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      chatKeys: [],
     });
     store.addWorkspaceChat(checkout, refA);
     store.addWorkspaceChat(checkout, refB);
@@ -163,7 +172,7 @@ describe("rightPanelStore", () => {
     expect(panel(refB).activeSurfaceId).toBe("file:memo.md");
 
     // Outside a workspace, a side chat is a tab again.
-    store.closeWorkspace(checkout);
+    store.syncWorkspaces(EnvironmentId.make("env-1"), []);
     store.openThread(refB, ThreadId.make("other-chat"));
     expect(panel(refB)).toMatchObject({ activeSurfaceId: "thread:other-chat" });
   });

@@ -98,7 +98,7 @@ export function SidebarThreadHeader({
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New workspace`}
-          tooltip={gt`New workspace: documents and this project's threads side by side`}
+          tooltip={gt`New workspace`}
           disabled={newThreadDisabled}
           onClick={onNewWorkspace}
         >

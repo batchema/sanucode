@@ -514,6 +514,16 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  ChatWorkspaceCloseInput,
+  ChatWorkspaceCreateInput,
+  ChatWorkspaceCreateResult,
+  ChatWorkspaceError,
+  ChatWorkspaceListResult,
+  ChatWorkspaceMutationResult,
+  ChatWorkspaceRenameInput,
+  ChatWorkspaceSetChatInput,
+} from "./chatWorkspace.ts";
+import {
   HomeWidgetApplyEditsInput,
   HomeWidgetApplyEditsResult,
   HomeWidgetDeleteInput,
@@ -744,6 +754,11 @@ export const WS_METHODS = {
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  chatWorkspacesSubscribe: "chatWorkspaces.subscribe",
+  chatWorkspacesCreate: "chatWorkspaces.create",
+  chatWorkspacesRename: "chatWorkspaces.rename",
+  chatWorkspacesClose: "chatWorkspaces.close",
+  chatWorkspacesSetChat: "chatWorkspaces.setChat",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
@@ -2788,6 +2803,37 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const WsChatWorkspacesSubscribeRpc = Rpc.make(WS_METHODS.chatWorkspacesSubscribe, {
+  payload: Schema.Struct({}),
+  success: ChatWorkspaceListResult,
+  error: Schema.Union([ChatWorkspaceError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsChatWorkspacesCreateRpc = Rpc.make(WS_METHODS.chatWorkspacesCreate, {
+  payload: ChatWorkspaceCreateInput,
+  success: ChatWorkspaceCreateResult,
+  error: Schema.Union([ChatWorkspaceError, EnvironmentAuthorizationError]),
+});
+
+const WsChatWorkspacesRenameRpc = Rpc.make(WS_METHODS.chatWorkspacesRename, {
+  payload: ChatWorkspaceRenameInput,
+  success: ChatWorkspaceMutationResult,
+  error: Schema.Union([ChatWorkspaceError, EnvironmentAuthorizationError]),
+});
+
+const WsChatWorkspacesCloseRpc = Rpc.make(WS_METHODS.chatWorkspacesClose, {
+  payload: ChatWorkspaceCloseInput,
+  success: ChatWorkspaceMutationResult,
+  error: Schema.Union([ChatWorkspaceError, EnvironmentAuthorizationError]),
+});
+
+const WsChatWorkspacesSetChatRpc = Rpc.make(WS_METHODS.chatWorkspacesSetChat, {
+  payload: ChatWorkspaceSetChatInput,
+  success: ChatWorkspaceMutationResult,
+  error: Schema.Union([ChatWorkspaceError, EnvironmentAuthorizationError]),
+});
+
 const WsHomeWidgetsSubscribeRpc = Rpc.make(WS_METHODS.homeWidgetsSubscribe, {
   payload: HomeWidgetListInput,
   success: HomeWidgetListResult,
@@ -2969,6 +3015,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
+  WsChatWorkspacesSubscribeRpc,
+  WsChatWorkspacesCreateRpc,
+  WsChatWorkspacesRenameRpc,
+  WsChatWorkspacesCloseRpc,
+  WsChatWorkspacesSetChatRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,

@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { workspaceOfFolder } from "@t3tools/client-runtime/state/chat-workspaces";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -9,6 +11,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 
 import { useMessages } from "gt-react-native";
 
+import { chatWorkspaceEnvironment } from "../../state/chatWorkspaces";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { useProjectHasThreads } from "../../state/project-has-threads";
@@ -66,16 +69,31 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     t3ProjectFile,
   );
   const projectHasThreads = useProjectHasThreads(project);
+  // The project folder belongs to its workspace, so other threads start beside it.
+  const projectRootIsWorkspace =
+    useAtomValue(
+      chatWorkspaceEnvironment.workspacesAtom,
+      (workspaces) =>
+        project !== null &&
+        workspaceOfFolder(workspaces, {
+          environmentId: project.environmentId,
+          projectId: project.id,
+          worktreePath: null,
+        }) !== null,
+    ) && !isScratch;
   const defaultWorkspaceMode = isScratch
     ? "local"
-    : resolveNewThreadEnvMode({
-        projectSettings,
-        workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: serverConfig?.newProjectsRoot,
-        projectHasThreads,
-      });
+    : projectRootIsWorkspace
+      ? "worktree"
+      : resolveNewThreadEnvMode({
+          projectSettings,
+          workspaceRoot: project?.workspaceRoot ?? null,
+          newProjectsRoot: serverConfig?.newProjectsRoot,
+          projectHasThreads,
+        });
   // While t3.json loads, the environment default is provisional; t3.json may replace it.
   const defaultWorkspaceModeSettled =
+    projectRootIsWorkspace ||
     projectSettings.sources.defaultThreadEnvMode !== "environment" ||
     (!t3ProjectFileQuery.isPending && !fileAccessPending);
   const retryFailedProjectFile = () => {

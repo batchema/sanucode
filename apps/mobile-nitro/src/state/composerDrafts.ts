@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  ChatWorkspaceId,
   ForwardCompatibleArray,
   EnvironmentId,
   ProjectId,
@@ -40,6 +41,13 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 const DRAFTS_FILE = "composer-drafts.json";
 const SAVE_DELAY_MS = 300;
 
+/** The workspace a new thread is a chat of, and its folder: null for the project's own. */
+export const NewChatWorkspace = Schema.Struct({
+  id: ChatWorkspaceId,
+  worktreePath: Schema.NullOr(Schema.String),
+});
+export type NewChatWorkspace = typeof NewChatWorkspace.Type;
+
 const NewChat = Schema.Struct({
   threadId: ThreadId,
   environmentId: EnvironmentId,
@@ -49,6 +57,7 @@ const NewChat = Schema.Struct({
   startFromOrigin: Schema.NullOr(Schema.Boolean),
   repositories: Schema.NullOr(Schema.Array(Schema.String)),
   pullRequestReference: Schema.optionalKey(Schema.String),
+  workspace: Schema.optionalKey(NewChatWorkspace),
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,

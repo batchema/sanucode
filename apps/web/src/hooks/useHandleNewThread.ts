@@ -46,6 +46,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
+import { claimForWorkspace as claimWorkspaceChat } from "../lib/workspaces";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -142,12 +143,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       setPrompt,
     } = useComposerDraftStore.getState();
     // A workspace's chat joins it; any other new thread leaves a reused empty draft no workspace's.
-    const claimForWorkspace = (threadId: ThreadId) => {
-      const ref = scopeThreadRef(projectRef.environmentId, threadId);
-      const store = useRightPanelStore.getState();
-      if (options?.workspace !== undefined) store.addWorkspaceChat(options.workspace, ref);
-      else store.releaseWorkspaceChat(ref);
-    };
+    const claimForWorkspace = (threadId: ThreadId) =>
+      claimWorkspaceChat(scopeThreadRef(projectRef.environmentId, threadId), options?.workspace);
     const hasContent = (id: DraftId) =>
       hasPendingKeys(id) ||
       countPreparingComposerImages(id) > 0 ||

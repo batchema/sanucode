@@ -70,6 +70,7 @@ import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state
 import { environmentShell } from "./state/shell";
 import { startAppControl } from "./lib/appControl";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
+import { startChatWorkspaceSync } from "./state/chatWorkspaces";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
@@ -356,6 +357,7 @@ export function startAppServices(): AppRouter {
   installIdleThreadPages();
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
+  startChatWorkspaceSync();
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
 

@@ -13,6 +13,8 @@ export function DraftEnvironmentControl(props: {
   readonly connectionState: EnvironmentConnectionPhase;
   readonly machineKind: EnvironmentMachineKind;
   readonly disabled: boolean;
+  /** The machine is part of where the draft belongs, so there is nothing to choose. */
+  readonly fixed: boolean;
   readonly onChooseEnvironment: () => void;
 }) {
   const gt = useGT();
@@ -39,7 +41,9 @@ export function DraftEnvironmentControl(props: {
           on <Var>{props.label}</Var>
         </T>
       </Text>
-      <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+      {props.fixed ? null : (
+        <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+      )}
       {disconnected ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
     </Pressable>
   );

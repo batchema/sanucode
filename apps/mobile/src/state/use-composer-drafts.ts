@@ -6,10 +6,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
 
 import {
+  ChatWorkspaceId as ChatWorkspaceIdSchema,
   EnvironmentId as EnvironmentIdSchema,
   ForwardCompatibleArray,
   ForwardCompatibleOptional,
   ProjectId as ProjectIdSchema,
+  type ChatWorkspaceId,
   type EnvironmentId,
   type ProjectId,
   type ThreadId,
@@ -570,6 +572,8 @@ export interface ComposerDraftWorkspaceSelection {
    * server's default applies.
    */
   readonly repositories?: ReadonlyArray<string>;
+  /** The workspace the draft was started in; its folder is the draft's. */
+  readonly workspaceId?: ChatWorkspaceId;
 }
 
 export type ComposerDraftSettingsUpdate = Pick<
@@ -590,6 +594,7 @@ const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   followsCurrentCheckout: Schema.optional(Schema.Boolean),
   repositories: Schema.optional(Schema.Array(Schema.String)),
+  workspaceId: Schema.optional(ChatWorkspaceIdSchema),
 });
 
 const ComposerDraftProjectSchema = Schema.Struct({

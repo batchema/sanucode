@@ -1,4 +1,6 @@
 import { useThreadPopout } from "../threadPopoutStore";
+import { closeWorkspace } from "../lib/workspaces";
+import { chatWorkspaceEnvironment } from "../state/chatWorkspaces";
 import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 import { dockFloatingPreviewInPanel } from "./preview/agentOpenedPreviews";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -986,7 +988,7 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
-  const activeCheckout = useRightPanelStore(
+  const activeWorkspace = useRightPanelStore(
     (state) =>
       selectWorkspaceOfThread(
         state.workspacesByCheckout,
@@ -997,9 +999,12 @@ function OpenCommandPaletteDialog(props: {
                 scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId),
               )
             : null,
-      )?.checkout ?? null,
+      )?.workspace ?? null,
   );
-  const inWorkspace = activeCheckout !== null;
+  const inWorkspace = activeWorkspace !== null;
+  const manageableWorkspaceEnvironmentIds = useAtomValue(
+    chatWorkspaceEnvironment.manageableEnvironmentIdsAtom,
+  );
   const workspaceMode = useRightPanelStore((state) => {
     const panel = selectThreadRightPanelState(state.byThreadKey, previewPanelThreadRef);
     return panel.isOpen && panel.panelPrimary === true;
@@ -2082,20 +2087,21 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (inWorkspace && activeCheckout !== null) {
+  if (
+    activeWorkspace !== null &&
+    manageableWorkspaceEnvironmentIds.has(activeWorkspace.environmentId)
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:close-workspace",
       searchTerms: ["close workspace", "workspace", "leave workspace"],
       title: gt`Close workspace`,
       icon: <PanelsLeftRightIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        useRightPanelStore.getState().closeWorkspace(activeCheckout);
-      },
+      run: () => closeWorkspace(activeWorkspace),
     });
   }
 
-  if (projects.length > 0) {
+  if (projects.some((entry) => manageableWorkspaceEnvironmentIds.has(entry.environmentId))) {
     actionItems.push({
       kind: "action",
       value: "action:new-workspace",

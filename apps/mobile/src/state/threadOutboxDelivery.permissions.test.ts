@@ -1,5 +1,6 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
+  ChatWorkspaceId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -29,6 +30,7 @@ const state = vi.hoisted(() => ({
   interaction: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
+  claim: vi.fn(),
   removeStoredMessage: vi.fn(async () => {}),
   pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
   // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
@@ -125,6 +127,11 @@ vi.mock("./threads", async () => {
 vi.mock("./git", async () => ({
   gitEnvironment: {
     preparePullRequestThread: state.command(await import("effect/Effect"), state.checkout),
+  },
+}));
+vi.mock("./chatWorkspaces", async () => ({
+  chatWorkspaceEnvironment: {
+    setChat: state.command(await import("effect/Effect"), state.claim),
   },
 }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
@@ -279,6 +286,7 @@ beforeEach(() => {
     state.runtime,
     state.interaction,
     state.checkout,
+    state.claim,
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
@@ -395,6 +403,51 @@ describe("queued PR checkout", () => {
     expect(
       Object.values(outcomes).find(({ message }) => message.messageId === queued.messageId)?.kind,
     ).toBeUndefined();
+  });
+});
+
+describe("queued workspace chat", () => {
+  const queuedChat = () =>
+    message({
+      threadId: ThreadId.make("new-chat"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      creation: {
+        projectId: ProjectId.make("project"),
+        projectCwd: "/repo",
+        workspaceMode: "local",
+        branch: "docs",
+        worktreePath: "/repo-docs",
+        workspaceId: ChatWorkspaceId.make("workspace"),
+      },
+    });
+
+  it("joins its workspace before the thread exists, so the inbox never shows it", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queuedChat());
+    state.claim.mockImplementationOnce(() => {
+      expect(state.start).not.toHaveBeenCalled();
+      return AsyncResult.success(undefined);
+    });
+    await runDrain();
+    expect(state.claim).toHaveBeenCalledWith({
+      environmentId: "secondary",
+      input: { threadId: "new-chat", id: "workspace" },
+    });
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+  });
+
+  it.each([
+    { reason: "Socket is not connected", starts: 0 },
+    { reason: "This workspace is closed.", starts: 1 },
+  ])("starts the thread $starts times when the claim fails with $reason", async (failure) => {
+    setOperateGrant("secondary", true);
+    const queued = queuedChat();
+    await state.manager.enqueue(queued);
+    state.claim.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error(failure.reason))));
+    await runDrain();
+    expect(state.start).toHaveBeenCalledTimes(failure.starts);
+    expect(remaining()).toEqual(failure.starts === 0 ? [queued] : []);
   });
 });
 afterEach(() => {

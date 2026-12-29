@@ -17,6 +17,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { inboxThreadShellsAtom } from "../../state/chatWorkspaces";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
@@ -24,7 +25,6 @@ import { clearComposerDraft } from "../../state/use-composer-drafts";
 import {
   environmentThreadShells,
   showLatestThreadRows,
-  steadyNavigationThreadShellsAtom,
   steadyShellsHoldingAtom,
   threadEnvironment,
 } from "../../state/threads";
@@ -834,7 +834,7 @@ export function useThreadListActions(): {
     // first shows the latest rows. A replay still holds rows until it is live; then it waits.
     if (appAtomRegistry.get(steadyShellsHoldingAtom)) showLatestThreadRows();
     if (appAtomRegistry.get(steadyShellsHoldingAtom)) return false;
-    const shells = appAtomRegistry.get(steadyNavigationThreadShellsAtom);
+    const shells = appAtomRegistry.get(inboxThreadShellsAtom);
     const current = shells.find(
       (row) => row.id === thread.id && row.environmentId === thread.environmentId,
     );

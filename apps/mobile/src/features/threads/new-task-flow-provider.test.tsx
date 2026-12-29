@@ -67,6 +67,10 @@ vi.mock("../../state/presentation", () => ({
   useEnvironmentConnection: mocks.presentation,
 }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("../../state/chatWorkspaces", () => ({
+  chatWorkspaceEnvironment: { workspacesAtom: Atom.make([]) },
+  useChatWorkspace: () => ({ workspace: null }),
+}));
 vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
 vi.mock("../../state/project-grouping", () => ({

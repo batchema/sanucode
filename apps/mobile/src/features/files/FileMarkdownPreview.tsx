@@ -98,6 +98,7 @@ export function FileMarkdownPreview(props: {
   readonly markdown: string;
   readonly relativePath: string;
   readonly threadId: ThreadId | null;
+  readonly workspaceId?: string | null;
   readonly onRefresh?: () => Promise<void> | void;
 }) {
   const navigation = useNavigation();
@@ -228,6 +229,8 @@ export function FileMarkdownPreview(props: {
       };
       if (props.threadId) {
         navigation.navigate("ThreadFile", { ...params, threadId: String(props.threadId) });
+      } else if (props.workspaceId) {
+        navigation.navigate("ChatWorkspaceFile", { ...params, workspaceId: props.workspaceId });
       } else {
         navigation.dispatch(StackActions.push("NewTaskFile", { ...params, cwd: props.cwd }));
       }

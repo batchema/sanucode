@@ -71,6 +71,11 @@ import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
+import { ChatWorkspaceScreen } from "./features/chat-workspaces/ChatWorkspaceScreen";
+import {
+  NewChatWorkspaceBranchScreen,
+  NewChatWorkspaceSheet,
+} from "./features/chat-workspaces/NewChatWorkspaceSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
@@ -553,6 +558,7 @@ const SETTINGS_SCREENS = {
 
 // iOS 26 header morphing requires one UINavigationBar; nested stacks make the whole screen slide.
 const THREAD_LINKING_PREFIX = "threads/:environmentId/:threadId";
+const CHAT_WORKSPACE_LINKING_PATH = "workspaces/:environmentId/:workspaceId";
 
 export function workspaceLocationFromState(state: NavigationState) {
   const routes = state.routes.filter((route) => !isWorkspaceOverlayRoute(route.name));
@@ -762,6 +768,24 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     IssueFilterSearch: createNativeStackScreen({
       screen: IssueFilterSearchScreen,
+      options: SEARCH_SHEET_ROUTE,
+    }),
+    ChatWorkspace: createNativeStackScreen({
+      screen: ChatWorkspaceScreen,
+      linking: CHAT_WORKSPACE_LINKING_PATH,
+      options: pageRoute({ duoMinimize: "never" }),
+    }),
+    ChatWorkspaceFile: createNativeStackScreen({
+      screen: ThreadFileScreen,
+      linking: `${CHAT_WORKSPACE_LINKING_PATH}/files/${FILE_PATH_LINK_PARAM}`,
+      options: pageRoute(),
+    }),
+    NewChatWorkspace: createNativeStackScreen({
+      screen: NewChatWorkspaceSheet,
+      options: sheetRoute({ detent: 0.75, android: "card", itemStyle: "editor" }),
+    }),
+    NewChatWorkspaceBranch: createNativeStackScreen({
+      screen: NewChatWorkspaceBranchScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
     Thread: createNativeStackScreen({

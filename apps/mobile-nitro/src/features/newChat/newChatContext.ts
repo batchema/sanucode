@@ -13,11 +13,13 @@ import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { chatWorkspaceAtom, chatWorkspaceEnvironment } from "../../state/chatWorkspaces.ts";
 import { composerDraftsAtom } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
 import { newChatFallbackProject } from "../../state/newThreadProject.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -149,12 +151,17 @@ export function useNewChatContext(draft: NewChatDraft) {
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
   const scratchReady = scratchOffered && target?.connected === true;
 
+  const workspaces = useAtomValue(chatWorkspaceEnvironment.workspacesAtom);
+  const workspace = useOptionalAtomValue(
+    environmentId !== null && draft.workspace !== undefined
+      ? chatWorkspaceAtom({ environmentId, workspaceId: draft.workspace.id })
+      : null,
+  );
+  // The checkout the draft reads: the project's folder, or its workspace's.
+  const cwd = draft.workspace?.worktreePath ?? (project?.workspaceRoot || null);
   const branchesResult = useAtomValue(
-    environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
-      ? vcsEnvironment.listRefs({
-          environmentId,
-          input: { cwd: project.workspaceRoot, limit: 100 },
-        })
+    environmentId !== null && cwd !== null && !isScratchDraft
+      ? vcsEnvironment.listRefs({ environmentId, input: { cwd, limit: 100 } })
       : NO_RESULT,
   );
   const branchList = AsyncResult.getOrElse(branchesResult, () => null);
@@ -165,9 +172,12 @@ export function useNewChatContext(draft: NewChatDraft) {
   const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
-  const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
+  const canWorktree =
+    !isScratchDraft &&
+    draft.workspace === undefined &&
+    (isGitRepo || repositories.tracksGitRepositories);
   const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project, workspaces))
     : "local";
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
@@ -192,6 +202,8 @@ export function useNewChatContext(draft: NewChatDraft) {
     fallbackProject,
     project,
     projectLabel,
+    workspace,
+    cwd,
     branchesResult,
     branchList,
     isGitRepo,

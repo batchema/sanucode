@@ -52,6 +52,11 @@ import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
+import {
+  NewWorkspaceBranchScreen,
+  NewWorkspaceScreen,
+} from "../features/workspaces/NewWorkspaceScreens.tsx";
+import { WorkspaceScreen } from "../features/workspaces/WorkspaceScreen.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
@@ -102,6 +107,22 @@ export function detailScreens(m: MessageResolver) {
         component={ThreadScreen}
         getId={({ params }) => `${params.environmentId}:${params.threadId}`}
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="Workspace"
+        component={WorkspaceScreen}
+        getId={({ params }) => `${params.environmentId}:${params.workspaceId}`}
+        options={{ title: "" }}
+      />
+      <DetailStack.Screen
+        name="NewWorkspace"
+        component={NewWorkspaceScreen}
+        options={{ title: m(msg("New workspace")) }}
+      />
+      <DetailStack.Screen
+        name="NewWorkspaceBranch"
+        component={NewWorkspaceBranchScreen}
+        options={{ title: m(msg("Base branch")) }}
       />
       <DetailStack.Screen
         name="PullRequest"

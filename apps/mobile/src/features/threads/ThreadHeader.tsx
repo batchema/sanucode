@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -14,6 +15,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { chatWorkspaceEnvironment, useWorkspaceOfThread } from "../../state/chatWorkspaces";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import {
@@ -23,6 +25,8 @@ import {
 } from "../../state/session";
 import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { newWorkspaceChatParams } from "../chat-workspaces/chatWorkspaceActions";
+import { CHAT_WORKSPACE_ICON } from "../chat-workspaces/chatWorkspaceParams";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -35,6 +39,7 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   threadTerminalMenu,
   useThreadGitMenuDefinition,
@@ -57,6 +62,8 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
+  const selectDetail = useSelectWorkspaceDetail();
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -123,6 +130,31 @@ export function ThreadHeader(props: {
             }
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+  }
+  const workspace = useWorkspaceOfThread(
+    props.thread ? { environmentId, threadId: props.thread.id } : null,
+  );
+  const canManageWorkspaces = useAtomValue(chatWorkspaceEnvironment.canManageAtom(environmentId));
+  if (workspace) {
+    titleMenu.push({
+      id: "open-workspace",
+      title: gt`Open workspace`,
+      icon: CHAT_WORKSPACE_ICON,
+      onPress: () =>
+        selectDetail({
+          name: "ChatWorkspace",
+          params: { environmentId: String(environmentId), workspaceId: String(workspace.id) },
+        }),
+    });
+    if (canManageWorkspaces) {
+      titleMenu.push({
+        id: "new-workspace-chat",
+        title: gt`New chat in ${{ name: workspace.name }}`,
+        icon: "square.and.pencil",
+        onPress: () =>
+          navigation.dispatch(StackActions.push("Thread", newWorkspaceChatParams(workspace))),
+      });
+    }
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });

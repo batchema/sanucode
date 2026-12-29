@@ -65,6 +65,7 @@ import {
 } from "../../lib/layout";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { chatWorkspacesAtom } from "../../state/chatWorkspaces";
 import { useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentThreadShells } from "../../state/threads";
@@ -75,6 +76,7 @@ import {
   DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
   resolveMobileProjectGroupingSettings,
 } from "../../state/project-grouping";
+import type { ChatWorkspaceParams } from "../chat-workspaces/chatWorkspaceParams";
 import {
   parseActiveThreadPath,
   useHardwareKeyboardCommand,
@@ -629,17 +631,27 @@ function AdaptiveWorkspaceLayoutContent(
         : undefined;
     const first = (value: string | string[] | undefined) =>
       Array.isArray(value) ? value[0] : value;
-    const environmentId = first(params?.environmentId);
+    const chatWorkspacePage =
+      currentRoute?.name === "ChatWorkspace" || currentRoute?.name === "ChatWorkspaceFile"
+        ? (currentRoute.params as ChatWorkspaceParams)
+        : undefined;
+    const environmentId = chatWorkspacePage?.environmentId ?? first(params?.environmentId);
     const threadId = first(params?.threadId);
     // The full index, not the sidebar list: subagent and archived threads are current threads too.
+    const openWorkspace =
+      chatWorkspacePage &&
+      appAtomRegistry
+        .get(chatWorkspacesAtom)
+        .find(({ id }) => id === chatWorkspacePage.workspaceId);
     const projectId =
-      environmentId && threadId
+      openWorkspace?.projectId ??
+      (environmentId && threadId
         ? appAtomRegistry
             .get(
               environmentThreadShells.environmentThreadIndexAtom(EnvironmentId.make(environmentId)),
             )
             .get(ThreadId.make(threadId))?.projectId
-        : undefined;
+        : undefined);
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
     const listFilters = saved?.threadListFilters;

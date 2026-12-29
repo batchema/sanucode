@@ -39,6 +39,7 @@ import {
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useChatWorkspace } from "../../state/chatWorkspaces";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -78,6 +79,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentChatWorkspace } from "@t3tools/client-runtime/state/chat-workspaces";
 import { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { readRefExists, type VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
@@ -167,6 +169,8 @@ type NewTaskFlowContextValue = {
   ) => ComposerDraftWorkspaceSelection;
   readonly startFromOrigin: boolean;
   readonly pullRequestReference: string | undefined;
+  /** The open workspace the draft becomes a chat of. */
+  readonly chatWorkspace: EnvironmentChatWorkspace | null;
   readonly draftKey: string | null;
   readonly prompt: string;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -382,6 +386,13 @@ export function NewTaskFlowProvider(
   const selectedProjectDraft = useComposerDraft(selectedProjectDraftKey);
   const prompt = selectedProjectDraft.text;
   const attachments = selectedProjectDraft.attachments;
+  const chatWorkspaceId = selectedProjectDraft.workspaceSelection?.workspaceId;
+  const chatWorkspace =
+    useChatWorkspace(
+      selectedProject && chatWorkspaceId !== undefined
+        ? { environmentId: selectedProject.environmentId, workspaceId: chatWorkspaceId }
+        : null,
+    ).workspace ?? null;
   const projectGitStatus = useEnvironmentQuery(
     props.active !== false && selectedProject !== null && selectedProject.workspaceRoot !== ""
       ? vcsEnvironment.status({
@@ -848,6 +859,8 @@ export function NewTaskFlowProvider(
     }
     const workspaceSelection = resolveWorkspaceSelection(draft.workspaceSelection);
     const mode = workspaceSelection.mode;
+    const { worktreePath } = workspaceSelection;
+    const workspaceId = mode === "local" ? draft.workspaceSelection?.workspaceId : undefined;
     return {
       environmentId: selectedProject.environmentId,
       threadId: ThreadId.make(metadata.threadId),
@@ -875,9 +888,15 @@ export function NewTaskFlowProvider(
         branch: resolveProjectThreadCreationBranch({
           workspaceMode: mode,
           selectedBranch: workspaceSelection?.branch ?? null,
-          currentCheckoutBranch: options?.currentCheckoutBranch ?? null,
+          // Not the project folder's branch for a chat in a workspace's worktree.
+          currentCheckoutBranch:
+            worktreePath === null
+              ? (options?.currentCheckoutBranch ?? null)
+              : (availableBranches.find((branch) => branch.worktreePath === worktreePath)?.name ??
+                null),
         }),
-        worktreePath: mode === "worktree" ? null : (workspaceSelection?.worktreePath ?? null),
+        worktreePath: mode === "worktree" ? null : worktreePath,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
         ...((workspaceSelection?.startFromOrigin ?? startFromOrigin)
           ? { startFromOrigin: true }
           : {}),
@@ -996,6 +1015,7 @@ export function NewTaskFlowProvider(
     startFromOrigin,
     draftKey: selectedProjectDraftKey,
     pullRequestReference: selectedProjectDraft.workspaceSelection?.pullRequestReference,
+    chatWorkspace,
     prompt,
     attachments,
     submitting,

@@ -48,6 +48,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as ChatWorkspaces from "./chatWorkspaces.ts";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -388,6 +389,16 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const chatWorkspaces = yield* Effect.serviceOption(ChatWorkspaces.ChatWorkspaces);
+  const workspaceFolders = Option.isNone(chatWorkspaces)
+    ? Effect.succeed([])
+    : chatWorkspaces.value
+        .list()
+        .pipe(
+          Effect.map(({ workspaces }) =>
+            workspaces.flatMap(({ worktreePath }) => (worktreePath === null ? [] : [worktreePath])),
+          ),
+        );
   const orphanSizes = new Map<string, number | null>();
 
   const platform = yield* HostProcess.Platform;
@@ -725,10 +736,11 @@ const make = Effect.gen(function* () {
         IS NOT NULL
     `.pipe(NodeSqliteClient.readOnly);
     const referenced = new Set<string>();
-    for (const row of rows) {
-      const resolved = path.resolve(row.worktreePath);
+    const used = [...rows.map((row) => row.worktreePath), ...(yield* workspaceFolders)];
+    for (const worktreePath of used) {
+      const resolved = path.resolve(worktreePath);
       referenced.add(pathKey(resolved));
-      if (isWslSharePath(row.worktreePath)) continue;
+      if (isWslSharePath(worktreePath)) continue;
       referenced.add(
         pathKey(yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved))),
       );
@@ -2129,6 +2141,8 @@ const make = Effect.gen(function* () {
             )
           )
             return "contains a project checkout";
+          const openFolders = yield* Effect.forEach(yield* workspaceFolders, canonical);
+          if (openFolders.includes(worktreeKey)) return "open as a workspace";
           const bindings = fresh
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
             : [];

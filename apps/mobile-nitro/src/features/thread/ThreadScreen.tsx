@@ -11,6 +11,7 @@ import {
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { workspaceOfThread } from "@t3tools/client-runtime/state/chat-workspaces";
 import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
 import { freshSessionAtom, setFreshSessionPending } from "../../state/composerDrafts.ts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -112,7 +113,9 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { chatWorkspaceEnvironment } from "../../state/chatWorkspaces.ts";
 import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
+import { beginWorkspaceChat } from "../../state/newChat.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { usePromptSuggestion } from "./usePromptSuggestion.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
@@ -167,6 +170,7 @@ import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
 import { ThreadFilesInspectorPane } from "../files/FilesScreen.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
+import { WORKSPACE_ICON } from "../workspaces/workspaceActions.ts";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
 import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
@@ -605,6 +609,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const hostPressure = useThreadHostPressureNote(environmentId, threadId);
 
   const { cwd } = useThreadWorkspace(threadRef);
+  const workspace = useAtomValue(chatWorkspaceEnvironment.workspacesAtom, (workspaces) =>
+    workspaceOfThread(workspaces, threadRef),
+  );
   const activeInspectorMode: ThreadInspectorMode = (() => {
     if (chosenInspectorMode !== null) {
       if (chosenInspectorMode === "files" && cwd === null) return "git";
@@ -803,6 +810,34 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...activityMenuItems,
+    ...(workspace === null
+      ? []
+      : [
+          {
+            id: "thread-open-workspace",
+            title: m(msg("Open workspace")),
+            icon: WORKSPACE_ICON,
+            onPress: () => {
+              const { routes, index } = navigation.getState();
+              const under = routes[index - 1];
+              const page =
+                under?.name === "Workspace" ? (under.params as DetailRoutes["Workspace"]) : null;
+              // Back already leads to the page the chat was opened from.
+              if (page?.workspaceId === workspace.id) navigation.goBack();
+              else navigation.push("Workspace", { environmentId, workspaceId: workspace.id });
+            },
+          },
+          {
+            id: "thread-new-workspace-chat",
+            title: m(msg`New chat in ${{ name: workspace.name }}`),
+            icon: "square.and.pencil",
+            disabled: !canOperate,
+            onPress: () => {
+              beginWorkspaceChat(workspace);
+              navigation.push("NewChat", undefined);
+            },
+          },
+        ]),
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -917,8 +952,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   title: m(msg({ context: "screen title, workspace files" })`Files`),
                   render: () => (
                     <ThreadFilesInspectorPane
-                      environmentId={environmentId}
-                      threadId={threadId}
+                      folder={threadRef}
                       onSelectFile={(path) =>
                         navigation.push("ThreadFile", { environmentId, threadId, path })
                       }

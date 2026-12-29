@@ -60,6 +60,7 @@ import {
 } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useWorkspaceState } from "../../state/workspace";
+import { useCanCreateChatWorkspace, useInboxRows } from "../../state/chatWorkspaces";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import {
   useThreadListProjectFolders,
@@ -113,6 +114,14 @@ import {
   useThreadListShelfAnchor,
   type ThreadListShelfSpacerItem,
 } from "./thread-list-shelf-anchor";
+import {
+  type ChatWorkspaceListItem,
+  ChatWorkspaceListItemRow,
+  chatWorkspaceListItemsAreEqual,
+  isChatWorkspaceListItem,
+  useChatWorkspaceListItems,
+} from "../chat-workspaces/ChatWorkspaceListItems";
+import { useOpenNewChatWorkspace } from "../chat-workspaces/chatWorkspaceActions";
 import { useThreadListScrollAnchor } from "./thread-list-scroll-anchor";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -122,6 +131,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useThreadListSelection } from "./ThreadListSelectionBar";
 
 type SidebarListItem =
+  | ChatWorkspaceListItem
   | ThreadListRowItem
   | ThreadListShelfSpacerItem
   | {
@@ -135,6 +145,7 @@ interface ThreadNavigationSidebarProps {
   readonly width: number;
   readonly visible: boolean;
   readonly selectedThreadKey: string | null;
+  readonly selectedChatWorkspaceKey: string | null;
   readonly onOpenSettings: () => void;
   readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
@@ -184,7 +195,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // The workspace keeps a hidden sidebar mounted. Search results read live rows, so the held
   // list is off screen and catches up meanwhile.
   useThreadListOnScreen(tabActive && props.visible && !searching);
-  const threads = useAtomValueWhileVisible(
+  const allThreads = useAtomValueWhileVisible(
     searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
     tabActive,
   );
@@ -209,8 +220,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     regenerateThreadTitle,
   } = threadListActions;
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
-  const pendingTasks = usePendingNewTasks();
-  const launchingThreads = useLaunchingThreads(threads);
+  const allPendingTasks = usePendingNewTasks();
+  const allLaunchingThreads = useLaunchingThreads(allThreads);
+  const inbox = useInboxRows(allLaunchingThreads, allPendingTasks);
+  // Search still finds the chats of workspaces.
+  const { threads: launchingThreads, pendingTasks } = searching
+    ? { threads: allLaunchingThreads, pendingTasks: allPendingTasks }
+    : inbox;
+  const canCreateWorkspace = useCanCreateChatWorkspace();
+  const openNewWorkspace = useOpenNewChatWorkspace();
   const activeNewTask = useActiveNewTask();
   const queuedThreadKeys = useQueuedThreadKeys();
   const selectDetail = useSelectWorkspaceDetail();
@@ -254,7 +272,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
-      threads,
+      threads: launchingThreads,
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }),
@@ -279,7 +297,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   } = useThreadListSearchMatches({
-    threads,
+    threads: allThreads,
     projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
@@ -344,7 +362,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
   });
-  const now = useThreadListNow(threads);
+  const now = useThreadListNow(launchingThreads);
   const {
     providersByEnvironmentId,
     machineByEnvironmentId,
@@ -415,7 +433,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       actions: threadListActions,
       onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
     });
-  const baseListItems: readonly Exclude<SidebarListItem, ThreadListShelfSpacerItem>[] =
+  const baseListItems: readonly Exclude<
+    SidebarListItem,
+    ThreadListShelfSpacerItem | ChatWorkspaceListItem
+  >[] =
     settledShelfExpanded && threadListLayout.hiddenSettledCount > 0
       ? [
           ...threadListItems,
@@ -431,7 +452,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           },
         ]
       : threadListItems;
-  const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
+  const workspaceItems = useChatWorkspaceListItems({
+    hidden: searching || selectionMode,
+    environmentId: options.selectedEnvironmentId,
+    projectRefs: selectedProjectScope?.projectRefs ?? null,
+    projectByKey,
+    projectDisplayNameByKey,
+    selectedWorkspaceKey: props.selectedChatWorkspaceKey,
+    selectedThreadKey: activeNewTask ? null : selectedThreadKey,
+    hasThreadRows: threadListItems.length > 0,
+  });
+  const threadRows = insertThreadListShelfSpacer(baseListItems);
+  const listItems: readonly SidebarListItem[] =
+    workspaceItems.length === 0 ? threadRows : [...workspaceItems, ...threadRows];
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
@@ -447,7 +480,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     estimatedItemSize: 64,
     nativeTopInset: Platform.OS === "ios" ? barInset : 0,
     paddingBottom: Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom,
-    hasShelves: listItems !== baseListItems,
+    hasShelves: threadRows !== baseListItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     listItems,
@@ -542,6 +575,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
       return true;
     }
+    if (isChatWorkspaceListItem(previous) && isChatWorkspaceListItem(item)) {
+      return chatWorkspaceListItemsAreEqual(previous, item);
+    }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
       return threadListRowsAreEqual(previous, item);
     }
@@ -565,6 +601,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     switch (item.type) {
       case "list-shelf-spacer":
         return <ThreadListShelfSpacer store={shelfAnchor.store} />;
+      case "list-workspaces-header":
+      case "list-workspace":
+      case "list-threads-header":
+        return <ChatWorkspaceListItemRow item={item} pane="sidebar" />;
       case "list-pending": {
         const pendingScopeKey = scopedProjectKey(
           item.pendingTask.environmentId,
@@ -799,6 +839,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
+            ...(canCreateWorkspace ? { onNewWorkspace: openNewWorkspace } : {}),
             ...(visibleThreads.length > 0 && !selectionMode
               ? { onSelectThreads: () => startSelection() }
               : {}),

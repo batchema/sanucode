@@ -50,6 +50,7 @@ import {
   forgetAcknowledgedThreadMessage,
 } from "./acknowledged-thread-messages";
 import { appAtomRegistry } from "./atom-registry";
+import { chatWorkspaceEnvironment } from "./chatWorkspaces";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
   clearPendingThreadCreationOutcome,
@@ -569,6 +570,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
                   : {}),
                 ...(queuedMessage.creation.repositories !== undefined
                   ? { repositories: queuedMessage.creation.repositories }
+                  : {}),
+                ...(queuedMessage.creation.workspaceId !== undefined
+                  ? { workspaceId: queuedMessage.creation.workspaceId }
                   : {}),
               },
             }
@@ -1255,6 +1259,26 @@ export function createThreadOutboxDelivery(): {
         worktreePath: checkout.value.worktreePath,
         startFromOrigin: false,
       };
+    }
+    // Claimed before the thread exists, so it never shows in the inbox. When the workspace is gone,
+    // the claim is refused and the message starts an ordinary thread in the same folder.
+    if (creation.workspaceId !== undefined) {
+      const claimed = yield* deliveryCommand(chatWorkspaceEnvironment.setChat, {
+        environmentId: queuedMessage.environmentId,
+        input: { threadId: queuedMessage.threadId, id: creation.workspaceId },
+      });
+      if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision) || !hasAccess())
+        return;
+      if (isEditingQueuedMessage(queuedMessage.messageId)) {
+        yield* preserveUploadedAttachmentsForEditor(queuedMessage, persistedMessage);
+        return;
+      }
+      if (
+        AsyncResult.isFailure(claimed) &&
+        (Cause.hasInterruptsOnly(claimed.cause) ||
+          shouldRetryThreadOutboxDelivery(Cause.squash(claimed.cause)))
+      )
+        return yield* retryDelivery;
     }
     launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {

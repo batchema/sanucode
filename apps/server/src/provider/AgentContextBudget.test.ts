@@ -27,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentThemeService from "../environmentTheme.ts";
+import * as ChatWorkspaces from "../chatWorkspaces.ts";
 import * as HomeWidgets from "../homeWidgets.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -289,6 +290,7 @@ const layerGitWorkflow = GitWorkflowService.layer.pipe(Layer.provideMerge(layerG
 const layerVcsStatusAndTasks = Layer.mergeAll(
   VcsStatusBroadcaster.layer.pipe(Layer.provide(VcsStatusBroadcaster.layerAutoPullPolicy)),
   TaskFolders.layer,
+  ChatWorkspaces.layer,
 ).pipe(Layer.provideMerge(layerGitWorkflow));
 
 const layerRuntime = RuntimeLayer.layerProduction.pipe(Layer.provideMerge(layerVcsStatusAndTasks));

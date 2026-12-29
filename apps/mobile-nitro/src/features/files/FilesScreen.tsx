@@ -1,7 +1,5 @@
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg } from "gt-i18n";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
 import type {
   ProjectEntry,
@@ -11,7 +9,15 @@ import type {
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -23,7 +29,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import type { DetailRoutes } from "../../routes.ts";
+import type { DetailRoutes, FolderRef } from "../../routes.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
@@ -35,7 +41,7 @@ import { useEnvironmentScope } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -60,7 +66,11 @@ type EntryAction = "new-file" | "new-folder" | "rename" | "delete";
 
 const SEARCH_LIMIT = 200;
 
+/** A row above the tree. Its `element` keeps its identity while it draws the same. */
+export type LeadRow = { readonly key: string; readonly element: ReactNode };
+
 type Rows = {
+  lead: { readonly element: ReactNode };
   entry: {
     readonly node: FileTreeNode;
     readonly depth: number;
@@ -200,6 +210,7 @@ function Note(props: Rows["note"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
+  lead: ({ item }) => item.data.element,
   entry: ({ item }) => <EntryRow {...item.data} />,
   note: ({ item }) => <Note {...item.data} />,
   message: ({ item }) => <ListMessage {...item.data} />,
@@ -211,19 +222,12 @@ const renderers: ListRenderers<Rows> = {
  */
 export function ThreadFilesScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["ThreadFiles"];
+  const { directory, ...folder } = useRoute().params as DetailRoutes["ThreadFiles"];
   return (
-    <ThreadFilesBrowser
-      environmentId={params.environmentId}
-      threadId={params.threadId}
-      initialDirectory={params.directory ?? ""}
-      onOpenFile={(path) =>
-        navigation.push("ThreadFile", {
-          environmentId: params.environmentId,
-          threadId: params.threadId,
-          path,
-        })
-      }
+    <FilesBrowser
+      folder={folder}
+      initialDirectory={directory ?? ""}
+      onOpenFile={(path) => navigation.push("ThreadFile", { ...folder, path })}
     />
   );
 }
@@ -233,8 +237,7 @@ export function ThreadFilesScreen() {
  * bottom sheet on compact/Duo unfolded portrait). Keeps directory expansion state inline.
  */
 export function ThreadFilesInspectorPane(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly folder: FolderRef;
   readonly initialDirectory?: string;
   readonly selectedPath?: string | null;
   readonly onSelectFile: (path: string) => void;
@@ -242,9 +245,8 @@ export function ThreadFilesInspectorPane(props: {
 }) {
   const inspectorPane = useInspectorPane();
   return (
-    <ThreadFilesBrowser
-      environmentId={props.environmentId}
-      threadId={props.threadId}
+    <FilesBrowser
+      folder={props.folder}
       initialDirectory={props.initialDirectory ?? ""}
       selectedPath={props.selectedPath ? projectEntryPath(props.selectedPath) : null}
       {...(props.onEntryChange === undefined ? {} : { onEntryChange: props.onEntryChange })}
@@ -271,10 +273,17 @@ function initialExpandedSet(
   return expanded;
 }
 
-function ThreadFilesBrowser(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+const NO_LEAD: ReadonlyArray<LeadRow> = [];
+
+/** The file tree of a thread's or workspace's folder, with its search. */
+export function FilesBrowser(props: {
+  readonly folder: FolderRef;
   readonly initialDirectory: string;
+  /** What the bar shows in place of the folder's name. */
+  readonly title?: { readonly text: string; readonly subtitle: string };
+  readonly menu?: { readonly title: string; readonly items: ReadonlyArray<MenuItem> };
+  /** Shown above the tree until a search starts. Must keep its identity while it is the same. */
+  readonly lead?: ReadonlyArray<LeadRow>;
   readonly selectedPath?: string | null;
   readonly onOpenFile: (path: string) => void;
   /** Runs after this tree creates, renames or deletes an entry. */
@@ -284,29 +293,24 @@ function ThreadFilesBrowser(props: {
   const inspectorPane = useInspectorPane();
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(16);
-  const [threadRef] = useState<ScopedThreadRef>(() => ({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-  }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const { environmentId } = props.folder;
+  const { cwd, projectName } = useThreadWorkspace(props.folder);
   const m = useMessages();
-  const access = useFilesystemReadAccess(props.environmentId);
+  const access = useFilesystemReadAccess(environmentId);
   const [query, setQuery] = useState("");
   const search = query.trim().slice(0, 256);
   const readable = access.canReadFiles ? cwd : null;
-  const canWrite = useEnvironmentScope(props.environmentId, AuthFilesystemWriteScope);
+  const canWrite = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const entryTarget: ProjectEntryTarget | null =
-    canWrite && readable !== null
-      ? { environmentId: props.environmentId, cwd: readable, projectName }
-      : null;
+    canWrite && readable !== null ? { environmentId, cwd: readable, projectName } : null;
   const canChangeEntries = entryTarget !== null;
-  const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
+  const workspaceKey = `${environmentId}:${readable ?? ""}`;
 
   const rootAtom =
     readable === null
       ? null
       : projectEnvironment.listEntries({
-          environmentId: props.environmentId,
+          environmentId,
           input: { cwd: readable, directoryPath: "" },
         });
   const rootResult = useOptionalAtomValue(rootAtom);
@@ -403,7 +407,7 @@ function ThreadFilesBrowser(props: {
     });
 
     const atom = projectEnvironment.listEntries({
-      environmentId: props.environmentId,
+      environmentId,
       input: { cwd: readable, directoryPath },
     });
     // A recreated folder can still have a query in flight for its old contents.
@@ -461,7 +465,7 @@ function ThreadFilesBrowser(props: {
     readable === null || search === ""
       ? null
       : projectEnvironment.searchEntries({
-          environmentId: props.environmentId,
+          environmentId,
           input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
         });
   const searchResult = useOptionalAtomValue(searchAtom);
@@ -470,6 +474,7 @@ function ThreadFilesBrowser(props: {
       new ListDataSource<Rows>({
         // Everything EntryRow reads, since each publish rebuilds the nodes.
         isContentEqualByType: {
+          lead: (left, right) => left.data.element === right.data.element,
           entry: (left, right) =>
             left.data.node.path === right.data.node.path &&
             left.data.node.name === right.data.node.name &&
@@ -540,15 +545,26 @@ function ThreadFilesBrowser(props: {
     onEntryAction: (action, path, kind) => handlersRef.current.onEntryAction(action, path, kind),
   }));
 
+  const lead = search === "" ? (props.lead ?? NO_LEAD) : NO_LEAD;
+  const isWorkspace = props.folder.workspaceId !== undefined;
   // The native List owns its rows outside React.
   useEffect(() => {
+    const publish = (items: ReadonlyArray<ListItem<Rows>>) =>
+      rows.replaceData([
+        ...lead.map(({ key, element }): ListItem<Rows> => ({
+          type: "lead",
+          key: `lead:${key}`,
+          data: { element },
+        })),
+        ...items,
+      ]);
     const message = (icon: string, title: string, detail = ""): ListItem<Rows> => ({
       type: "message",
       key: "message",
       data: { icon, title, detail },
     });
     if (!access.canReadFiles) {
-      rows.replaceData([
+      publish([
         access.isPending
           ? message("ellipsis", m(msg("Checking file access...")))
           : message(
@@ -560,7 +576,11 @@ function ThreadFilesBrowser(props: {
       return;
     }
     if (cwd === null) {
-      rows.replaceData([
+      if (isWorkspace) {
+        publish([message("ellipsis", m(msg("Loading files…")))]);
+        return;
+      }
+      publish([
         message(
           "folder",
           m(msg("Files unavailable")),
@@ -572,7 +592,7 @@ function ThreadFilesBrowser(props: {
 
     const activeResult = search !== "" ? searchResult : rootResult;
     if (activeResult === null || activeResult._tag === "Initial") {
-      rows.replaceData([
+      publish([
         message("ellipsis", search === "" ? m(msg("Loading files…")) : m(msg("Searching files…"))),
       ]);
       return;
@@ -580,7 +600,7 @@ function ThreadFilesBrowser(props: {
 
     const activeValue = AsyncResult.getOrElse(activeResult, () => null);
     if (activeValue === null) {
-      rows.replaceData([
+      publish([
         message(
           "exclamationmark.triangle",
           m(msg("Couldn't load files")),
@@ -641,7 +661,7 @@ function ThreadFilesBrowser(props: {
         },
       });
     }
-    rows.replaceData(items);
+    publish(items);
   }, [
     access.canReadFiles,
     access.isPending,
@@ -657,6 +677,8 @@ function ThreadFilesBrowser(props: {
     m,
     props.selectedPath,
     canChangeEntries,
+    lead,
+    isWorkspace,
   ]);
 
   // A screen opened on a folder is titled with it, and New puts entries in it.
@@ -674,7 +696,8 @@ function ThreadFilesBrowser(props: {
         style={{ background: inspectorPane !== null ? theme.sheet : theme.screen }}
       >
         <NavigationBar
-          title={{ text: title, subtitle }}
+          title={props.title ?? { text: title, subtitle }}
+          {...(props.menu === undefined ? {} : { menu: props.menu })}
           search={{ placeholder: m(msg("Search files")), onChange: setQuery, debounceMs: 200 }}
           {...(entryTarget === null
             ? {}

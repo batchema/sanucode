@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { workspaceActivity } from "@t3tools/client-runtime/state/chat-workspaces";
 import { T, useGT } from "gt-react";
 import {
   EllipsisIcon,
@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
-import { workspaceChats } from "../../lib/workspaces";
+import { closeWorkspace, workspaceChats } from "../../lib/workspaces";
 import { requestRenameWorkspace } from "../../newWorkspaceDialogStore";
 import { type PanelWorkspace, useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentQuery } from "../../state/query";
@@ -104,10 +104,7 @@ function SidebarWorkspace(props: {
     }),
   );
   const branch = status.data?.refName ?? null;
-  const working = props.chats.some((chat) => isThreadWorking(chat));
-  const waiting = props.chats.filter(
-    (chat) => chat.hasPendingApprovals || chat.hasPendingUserInput,
-  ).length;
+  const { waiting, working } = workspaceActivity(props.chats);
   return (
     <div className="group/workspace relative flex items-center">
       <button
@@ -172,7 +169,7 @@ function SidebarWorkspace(props: {
             <T>Rename</T>
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onClick={() => useRightPanelStore.getState().closeWorkspace(props.checkout)}>
+          <MenuItem onClick={() => void closeWorkspace(workspace)}>
             <XIcon />
             <T>Close workspace</T>
           </MenuItem>

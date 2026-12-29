@@ -3,33 +3,86 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { workspaceChats as chatsOf } from "@t3tools/client-runtime/state/chat-workspaces";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { AnyRouter } from "@tanstack/react-router";
+import { getMessages, msg } from "gt-react";
 
-import { buildThreadRouteParams } from "../threadRoutes";
+import { toastManager } from "../components/ui/toast";
+import { formatEnvironmentQueryError } from "../state/query";
 import type { NewThreadHandler } from "../hooks/useHandleNewThread";
-import type { PanelWorkspace } from "../rightPanelStore";
+import {
+  type PanelWorkspace,
+  selectWorkspaceOfThread,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { chatWorkspaceEnvironment } from "../state/chatWorkspaces";
+import { buildThreadRouteParams } from "../threadRoutes";
 
 /** Every thread that is a chat of some workspace, so the thread inbox can leave them out. */
 export function workspaceChatKeys(workspaces: Record<string, PanelWorkspace>): ReadonlySet<string> {
   return new Set(Object.values(workspaces).flatMap((workspace) => workspace.chatKeys));
 }
 
-/** The workspace's chats, latest first, without archived ones. */
 export function workspaceChats(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   workspace: PanelWorkspace,
 ): EnvironmentThreadShell[] {
-  return threads
-    .filter(
-      (thread) =>
-        thread.archivedAt === null &&
-        workspace.chatKeys.includes(
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-        ),
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  return chatsOf(threads, new Set(workspace.chatKeys));
+}
+
+async function reportFailure(result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  const m = await getMessages();
+  toastManager.add({
+    type: "error",
+    title: m(msg("Could not update the workspace")),
+    description: formatEnvironmentQueryError(result.cause, m),
+  });
+}
+
+const quiet = { reportFailure: false } as const;
+
+export async function renameWorkspace({ environmentId, id }: PanelWorkspace, name: string) {
+  const input = { environmentId, input: { id, name } };
+  await reportFailure(
+    await runAtomCommand(appAtomRegistry, chatWorkspaceEnvironment.rename, input, quiet),
+  );
+}
+
+/** Its chats go back to being threads. */
+export async function closeWorkspace({ environmentId, id }: PanelWorkspace) {
+  const input = { environmentId, input: { id } };
+  await reportFailure(
+    await runAtomCommand(appAtomRegistry, chatWorkspaceEnvironment.close, input, quiet),
+  );
+}
+
+/** Makes the thread a chat of the workspace at `checkout`, or of none, here at once. */
+export function claimForWorkspace(ref: ScopedThreadRef, checkout: string | undefined) {
+  const store = useRightPanelStore.getState();
+  const owner = selectWorkspaceOfThread(store.workspacesByCheckout, scopedThreadKey(ref));
+  if (owner?.checkout === checkout) return;
+  const workspace = checkout === undefined ? undefined : store.workspacesByCheckout[checkout];
+  if (owner) store.releaseWorkspaceChat(ref);
+  if (checkout !== undefined) store.addWorkspaceChat(checkout, ref);
+  void runAtomCommand(
+    appAtomRegistry,
+    chatWorkspaceEnvironment.setChat,
+    {
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, id: workspace?.id ?? null },
+    },
+    quiet,
+  ).then(reportFailure);
 }
 
 /** Starts a chat in the workspace's folder that belongs to the workspace. */

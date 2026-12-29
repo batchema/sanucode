@@ -1,21 +1,23 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+  newWorkspaceInput,
+  suggestedWorkspaceName,
+} from "@t3tools/client-runtime/state/chat-workspaces";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { GitBranchIcon, ShieldCheckIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { openWorkspace, startWorkspaceChat } from "../lib/workspaces";
+import { openWorkspace, renameWorkspace } from "../lib/workspaces";
 import { finishNewWorkspace } from "../newWorkspaceDialogStore";
 import { rightPanelCheckoutKey, useRightPanelStore } from "../rightPanelStore";
+import { chatWorkspaceEnvironment, toPanelWorkspace } from "../state/chatWorkspaces";
 import { useProjects, useQuietThreadShells } from "../state/entities";
-import { useEnvironmentQuery } from "../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
-import { sanitizeNewRefName, toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -40,7 +42,8 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
   const id = useId();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
-  const projects = useProjects();
+  const manageableIds = useAtomValue(chatWorkspaceEnvironment.manageableEnvironmentIdsAtom);
+  const projects = useProjects().filter((entry) => manageableIds.has(entry.environmentId));
   const threads = useQuietThreadShells();
   const workspaces = useRightPanelStore((state) => state.workspacesByCheckout);
   const [projectKey, setProjectKey] = useState(
@@ -55,7 +58,9 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const createWorktree = useAtomCommand(vcsEnvironment.createWorktree, { reportFailure: false });
+  const createWorkspace = useAtomCommand(chatWorkspaceEnvironment.create, {
+    reportFailure: false,
+  });
   const rootStatus = useEnvironmentQuery(
     project
       ? vcsEnvironment.status({
@@ -70,16 +75,12 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
     ? rightPanelCheckoutKey(project.environmentId, project.workspaceRoot)
     : null;
   const rootWorkspace = rootCheckout === null ? undefined : workspaces[rootCheckout];
-  const newBranch = sanitizeNewRefName(branchName);
-  const suggestedName =
-    folder === "worktree" && newBranch !== "" ? newBranch : (project?.title ?? "");
-  const canSubmit =
-    project !== undefined &&
-    !pending &&
-    (folder === "project" || (base !== "" && newBranch !== ""));
+  const form = { name, folder, baseBranch: base, newBranch: branchName, startFromOrigin };
+  const input = project ? newWorkspaceInput(form, project) : null;
+  const canSubmit = input !== null && !pending;
 
   const submit = async () => {
-    if (!project || !canSubmit) return;
+    if (!project || !input || pending) return;
     setError(null);
     if (folder === "project" && rootWorkspace && rootCheckout !== null) {
       finishNewWorkspace();
@@ -93,37 +94,25 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
       });
       return;
     }
-    let cwd = project.workspaceRoot;
-    if (folder === "worktree") {
-      setPending(true);
-      const result = await createWorktree({
-        environmentId: project.environmentId,
-        input: {
-          cwd: project.workspaceRoot,
-          refName: startFromOrigin ? `origin/${base}` : base,
-          newRefName: newBranch,
-          path: null,
-        },
-      });
-      setPending(false);
-      if (result._tag !== "Success") {
-        if (!isAtomCommandInterrupted(result)) {
-          setError(toBranchActionErrorMessage(squashAtomCommandFailure(result), messages));
-        }
-        return;
-      }
-      cwd = result.value.worktree.path;
-    }
-    const store = useRightPanelStore.getState();
-    const checkout = store.startWorkspace({
+    setPending(true);
+    const result = await createWorkspace({
       environmentId: project.environmentId,
-      projectId: project.id,
-      cwd,
-      name: name.trim() || suggestedName,
+      input,
     });
-    const workspace = useRightPanelStore.getState().workspacesByCheckout[checkout];
+    setPending(false);
+    if (result._tag !== "Success") {
+      if (!isAtomCommandInterrupted(result)) {
+        setError(formatEnvironmentQueryError(result.cause, messages));
+      }
+      return;
+    }
+    const workspace = toPanelWorkspace(
+      { ...result.value.workspace, environmentId: project.environmentId },
+      project.workspaceRoot,
+    );
+    const checkout = useRightPanelStore.getState().startWorkspace(workspace);
     finishNewWorkspace();
-    if (workspace) await startWorkspaceChat(handleNewThread, checkout, workspace, project);
+    await openWorkspace({ router, handleNewThread, checkout, workspace, project, threads });
   };
 
   return (
@@ -160,7 +149,7 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
                     id={`${id}-name`}
                     autoFocus
                     value={name}
-                    placeholder={suggestedName}
+                    placeholder={project ? suggestedWorkspaceName(form, project) : undefined}
                     onChange={(event) => setName(event.target.value)}
                   />
                 </Label>
@@ -297,7 +286,7 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
             <Button type="submit" disabled={!canSubmit}>
               {folder === "project" && rootWorkspace ? (
                 <T>Open workspace</T>
-              ) : pending ? (
+              ) : pending && folder === "worktree" ? (
                 <T>Creating worktree…</T>
               ) : (
                 <T>Create workspace</T>
@@ -327,8 +316,8 @@ export function RenameWorkspaceDialog(props: { readonly checkout: string }) {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            if (trimmed === "") return;
-            useRightPanelStore.getState().renameWorkspace(props.checkout, trimmed);
+            if (trimmed === "" || !workspace) return;
+            void renameWorkspace(workspace, trimmed);
             finishNewWorkspace();
           }}
         >

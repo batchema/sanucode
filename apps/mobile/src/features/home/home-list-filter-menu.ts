@@ -10,6 +10,7 @@ import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachine
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { MessageResolver } from "../../i18n/messages";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+import { CHAT_WORKSPACE_ICON } from "../chat-workspaces/chatWorkspaceParams";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
@@ -54,6 +55,7 @@ export function buildHomeListFilterMenuItems(
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
+    readonly onNewWorkspace?: () => void;
   },
   resolve: MessageResolver = mSource,
 ): AppBarMenuItem[] {
@@ -65,6 +67,16 @@ export function buildHomeListFilterMenuItems(
             title: resolve(msg("Select threads")),
             icon: "checkmark.circle",
             onPress: props.onSelectThreads,
+          },
+        ]
+      : []),
+    ...(props.onNewWorkspace
+      ? [
+          {
+            id: "new-workspace",
+            title: resolve(msg("New workspace")),
+            icon: CHAT_WORKSPACE_ICON,
+            onPress: props.onNewWorkspace,
           },
         ]
       : []),

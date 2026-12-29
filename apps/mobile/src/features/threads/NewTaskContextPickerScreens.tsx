@@ -509,6 +509,8 @@ export function BranchPickerScreen(props: {
   readonly onLoadMore: () => void;
   readonly selectionDisabled?: boolean;
   readonly onSelect: (branch: VcsRef) => void;
+  /** Set where the picker is a sheet of its own; it then closes instead of going back. */
+  readonly onClose?: () => void;
   readonly worktree?: {
     readonly startFromOrigin: boolean;
     readonly onChangeStartFromOrigin: (value: boolean) => void;
@@ -639,7 +641,7 @@ export function BranchPickerScreen(props: {
       <AppBar
         title={props.title}
         hideBottomBorder
-        onBack={() => navigation.goBack()}
+        {...(props.onClose ? { onClose: props.onClose } : { onBack: () => navigation.goBack() })}
         search={search}
       />
       <ScreenContent avoidsKeyboard>{branchContent}</ScreenContent>

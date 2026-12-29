@@ -17,7 +17,7 @@ import {
 
 export interface CommandPaletteItem {
   readonly key: string;
-  readonly kind: "action" | "project" | "thread";
+  readonly kind: "action" | "workspace" | "project" | "thread";
   readonly project?: EnvironmentProject;
   readonly title: string;
   readonly detail?: string;
@@ -60,7 +60,7 @@ export function filterCommandPaletteItems(
   if (!normalizedQuery) return candidates.filter((item) => item.kind !== "project");
 
   // On equal match classes, groups keep this order, as on web.
-  const kinds = ["action", "thread", "project"] as const;
+  const kinds = ["action", "workspace", "thread", "project"] as const;
   const groups = rankSearchGroups(
     kinds.map((kind) => ({ group: kind, items: candidates.filter((item) => item.kind === kind) })),
     (
