@@ -1403,7 +1403,7 @@ function ChatsContent() {
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
   const mightFitShelves =
     items.length * SHELF_MIN_HEIGHT < height &&
-    (layout.snoozedCount > 0 || layout.settledCount > 0);
+    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
   const topInset = useSafeArea(
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
@@ -1609,9 +1609,7 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex(
-        (row) => row.type === "shelf" && row.data.kind !== "working",
-      );
+      const firstShelf = next.findIndex((row) => row.type === "shelf");
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }

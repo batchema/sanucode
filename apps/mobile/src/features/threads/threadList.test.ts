@@ -1367,11 +1367,11 @@ describe("Working section beta", () => {
       "finished-early",
     ]);
     expect(layout.workingCount).toBe(1);
-    expect(layout.workingShelfHeaderIndex).toBe(1);
+    expect(layout.workingShelfHeaderIndex).toBe(4);
     expect(layout.inboxHeaderIndex).toBe(1);
     const expanded = build({ workingShelfExpanded: true });
-    expect(ids(expanded).slice(0, 3)).toEqual(["pinned-working", "working", "finished-late"]);
-    expect(expanded.inboxHeaderIndex).toBe(2);
+    expect(ids(expanded)).toEqual([...ids(layout), "working"]);
+    expect(expanded.inboxHeaderIndex).toBe(1);
     const rows = buildThreadListRowItems({
       ...expanded,
       workingShelfExpanded: true,
@@ -1381,12 +1381,12 @@ describe("Working section beta", () => {
       [
         "list-pending",
         "pinned-working",
-        "list-working-shelf",
-        "working",
         "list-inbox-header",
         "finished-late",
         "asks-approval",
         "finished-early",
+        "list-working-shelf",
+        "working",
       ],
     );
 
