@@ -45,6 +45,7 @@ import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -268,7 +269,7 @@ function LocalModelMethodRow(props: {
       : canManage
         ? m(msg("No model installed · Choose one to download"))
         : m(
-            msg`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`,
+            msg`No model installed · Add one using ${{ product: PRODUCT_NAME }} on ${{ environment: props.label }}`,
           );
 
   return (
@@ -544,7 +545,7 @@ function EnvironmentVoiceStatus(props: {
         icon="waveform"
         title={m(msg("Local model"))}
         subtitle={m(
-          msg`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`,
+          msg`No model installed · Add one using ${{ product: PRODUCT_NAME }} on ${{ environment: props.label }}`,
         )}
       />
     );
@@ -837,7 +838,7 @@ export function VoiceScreen() {
             permission === "undetermined"
               ? m(msg("Allow microphone access to record and to see your microphones."))
               : m(
-                  msg`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`,
+                  msg`Turn on microphone access for ${{ product: PRODUCT_NAME }} in Settings to use voice input.`,
                 )
           }
         >

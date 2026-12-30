@@ -4,6 +4,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
@@ -153,7 +154,7 @@ export function NotificationsScreen() {
     }
     void alertOpenSettings(
       mNow(msg("Disable notifications")),
-      mNow(msg`Open system Settings to disable notifications for ${{ product: "T3 Code" }}.`),
+      mNow(msg`Open system Settings to disable notifications for ${{ product: PRODUCT_NAME }}.`),
     );
   };
 
@@ -336,7 +337,7 @@ export function NotificationsScreen() {
                 void showAlert(
                   mNow(msg("Couldn't open Settings")),
                   mNow(
-                    msg`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
+                    msg`Open Android Settings, select ${{ product: PRODUCT_NAME }}, then enable Live Updates in Notifications.`,
                   ),
                 );
               }

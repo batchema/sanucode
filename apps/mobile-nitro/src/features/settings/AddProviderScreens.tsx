@@ -40,6 +40,7 @@ import {
   useState,
 } from "react";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl, randomUUID } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -385,7 +386,9 @@ function ProviderDetails(
         draft.driver === "claudeAgent" && !fixed
           ? m(msg("To use an account that is already signed in, enter its config folder below."))
           : undefined,
-        chatGpt ? m(msg("T3 Code downloads and manages Codex for you.")) : undefined,
+        chatGpt
+          ? m(msg`${{ product: PRODUCT_NAME }} downloads and manages Codex for you.`)
+          : undefined,
         !view.downloads || fixed
           ? undefined
           : view.picked.length === 1
@@ -446,7 +449,9 @@ function ProviderDetails(
       <GroupedSection key="accounts">
         <TextBlock
           lines={[
-            m(msg`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`),
+            m(
+              msg`We do not recommend managing multiple ${{ provider }} accounts in ${{ product: PRODUCT_NAME }}.`,
+            ),
           ]}
         />
         <ActionRow

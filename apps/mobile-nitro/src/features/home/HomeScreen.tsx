@@ -101,6 +101,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import {
@@ -1823,7 +1824,7 @@ function ChatsContent() {
       {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
         title={{
-          text: "T3 Code",
+          text: PRODUCT_NAME,
           brand: true,
           ...(connectionStatus === null
             ? {}

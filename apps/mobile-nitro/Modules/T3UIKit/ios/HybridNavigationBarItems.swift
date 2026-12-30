@@ -1050,8 +1050,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   }
 }
 
-/// apps/mobile's CompactBrandTitle: the T3 wordmark (15 pt tall), "Code" in 21 pt medium, and the
-/// build's stage badge, wrapped for iOS 26 UINavigationItem.titleView AutoLayout + scroll-edge fade.
 private final class BrandTitleView: UIView {
   private let stack = UIStackView()
 
@@ -1085,53 +1083,20 @@ private final class BrandTitleView: UIView {
     stack.translatesAutoresizingMaskIntoConstraints = false
     addSubview(stack)
 
-    let mark = UIImageView(image: UIImage(named: "T3Wordmark"))
-    mark.tintColor = .label
+    let mark = UIImageView(image: UIImage(named: "SanuIcon"))
     mark.contentMode = .scaleAspectFit
     mark.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
-      mark.heightAnchor.constraint(equalToConstant: 15),
-      mark.widthAnchor.constraint(equalToConstant: 15 * 94.3941 / 56.96),
+      mark.heightAnchor.constraint(equalToConstant: 24),
+      mark.widthAnchor.constraint(equalTo: mark.heightAnchor),
     ])
 
-    let suffix = UILabel()
-    suffix.attributedText = NSAttributedString(
-      string: "Code",
-      attributes: [
-        .font: UIFont.systemFont(ofSize: 21, weight: .medium),
-        .foregroundColor: UIColor.secondaryLabel,
-        .kern: -0.5,
-      ])
-    suffix.setContentHuggingPriority(.required, for: .horizontal)
-    suffix.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-    let badge = UILabel()
-    badge.attributedText = NSAttributedString(
-      string: Self.stageLabel.uppercased(),
-      attributes: [
-        .font: UIFont.systemFont(ofSize: 9, weight: .bold),
-        .foregroundColor: UIColor.secondaryLabel,
-        .kern: 0.9,
-      ])
-    badge.setContentHuggingPriority(.required, for: .horizontal)
-    badge.setContentCompressionResistancePriority(.required, for: .horizontal)
-    let pill = UIView()
-    pill.backgroundColor = .tertiarySystemFill
-    pill.layer.cornerCurve = .continuous
-    pill.layer.cornerRadius = 8
-    pill.translatesAutoresizingMaskIntoConstraints = false
-    badge.translatesAutoresizingMaskIntoConstraints = false
-    pill.addSubview(badge)
-    NSLayoutConstraint.activate([
-      badge.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 6),
-      badge.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -6),
-      badge.topAnchor.constraint(equalTo: pill.topAnchor, constant: 2),
-      badge.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -2),
-    ])
-
+    let title = UILabel()
+    title.text = accessibilityTitle
+    title.font = .systemFont(ofSize: 20, weight: .semibold)
+    title.textColor = .label
     stack.addArrangedSubview(mark)
-    stack.addArrangedSubview(suffix)
-    stack.addArrangedSubview(pill)
+    stack.addArrangedSubview(title)
 
     NSLayoutConstraint.activate([
       stack.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -1151,15 +1116,6 @@ private final class BrandTitleView: UIView {
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-  /// apps/mobile's resolveMobileStageLabel: "Dev" for development builds.
-  private static var stageLabel: String {
-    #if DEBUG
-    return "Dev"
-    #else
-    return "Beta"
-    #endif
-  }
 }
 
 /// apps/mobile's WorkspaceConnectionTitle: a symbol or activity spinner + bold label,
