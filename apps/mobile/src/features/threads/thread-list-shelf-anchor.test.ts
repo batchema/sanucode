@@ -11,22 +11,22 @@ function types(items: ReadonlyArray<{ readonly type: string }>) {
 }
 
 describe("insertThreadListShelfSpacer", () => {
-  it("keeps Working above Inbox and anchors the trailing shelves", () => {
+  it("keeps Inbox above the bottom-aligned Working, Snoozed and Settled shelves", () => {
     expect(
       types([
-        { type: "list-working-shelf" },
-        { type: "list-thread" },
         { type: "list-inbox-header" },
+        { type: "list-thread" },
+        { type: "list-working-shelf" },
         { type: "list-thread" },
         { type: "list-snoozed-shelf" },
         { type: "list-settled-shelf" },
       ]),
     ).toEqual([
-      "list-working-shelf",
-      "list-thread",
       "list-inbox-header",
       "list-thread",
       "spacer",
+      "list-working-shelf",
+      "list-thread",
       "list-snoozed-shelf",
       "list-settled-shelf",
     ]);
@@ -40,8 +40,7 @@ describe("insertThreadListShelfSpacer", () => {
     ]);
   });
 
-  it("leaves a list with only Working unchanged", () => {
-    const items = [{ type: "list-working-shelf" }, { type: "list-inbox-header" }];
-    expect(insertThreadListShelfSpacer(items)).toBe(items);
+  it("anchors Working even when it is the only shelf", () => {
+    expect(types([{ type: "list-working-shelf" }])).toEqual(["spacer", "list-working-shelf"]);
   });
 });

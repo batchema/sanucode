@@ -10,9 +10,12 @@ const SHELF_SPACER_ITEM: ThreadListShelfSpacerItem = {
   key: THREAD_LIST_SHELF_SPACER_KEY,
 };
 
-// Working sits above Inbox, so only the trailing Snoozed and Settled shelves anchor to the bottom.
 function isBottomShelfHeaderItem(item: { readonly type: string }): boolean {
-  return item.type === "list-snoozed-shelf" || item.type === "list-settled-shelf";
+  return (
+    item.type === "list-working-shelf" ||
+    item.type === "list-snoozed-shelf" ||
+    item.type === "list-settled-shelf"
+  );
 }
 
 /** Places a single anchor spacer before the first bottom shelf so short lists keep those shelves at the bottom. */
