@@ -478,6 +478,8 @@ const threadVisitTracker = createThreadVisitTracker({
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
 // Android's default long-press timeout, when a TextView starts its selection.
 const ANDROID_LONG_PRESS_MS = 400;
+// A tap on the feed waits this long before closing the keyboard, so a double tap can select text.
+const FEED_DOUBLE_TAP_MS = 350;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -730,10 +732,16 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
-  const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
-    null,
-  );
+  const feedTouchStartRef = useRef<{
+    pageX: number;
+    pageY: number;
+    timestamp: number;
+    /** Follows another tap closely, as in a double tap. */
+    chained: boolean;
+  } | null>(null);
   const feedLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const feedCollapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastFeedTapEndRef = useRef(Number.NEGATIVE_INFINITY);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
@@ -1819,11 +1827,20 @@ function ThreadDetailBody(
     list?.anchorVisibleContent();
   };
 
+  const cancelFeedCollapse = () => {
+    if (feedCollapseTimerRef.current !== null) clearTimeout(feedCollapseTimerRef.current);
+    feedCollapseTimerRef.current = null;
+  };
+
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
+    const chained = event.nativeEvent.timestamp - lastFeedTapEndRef.current < FEED_DOUBLE_TAP_MS;
+    // Closing the keyboard after the first tap would move the text before the second selects it.
+    if (chained) cancelFeedCollapse();
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
       timestamp: event.nativeEvent.timestamp,
+      chained,
     };
     clearFeedLongPress();
     if (Platform.OS === "android") {
@@ -1859,7 +1876,14 @@ function ThreadDetailBody(
     }
     clearFeedLongPress();
     if (start) {
-      collapseComposer();
+      lastFeedTapEndRef.current = event.nativeEvent.timestamp;
+      if (!start.chained) {
+        cancelFeedCollapse();
+        feedCollapseTimerRef.current = setTimeout(() => {
+          feedCollapseTimerRef.current = null;
+          collapseComposer();
+        }, FEED_DOUBLE_TAP_MS);
+      }
     }
     feedTouchStartRef.current = null;
   };
