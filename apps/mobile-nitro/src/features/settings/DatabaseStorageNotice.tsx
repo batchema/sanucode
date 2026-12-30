@@ -10,6 +10,7 @@ import { databaseReclaimMinutes, type DatabaseStorageStatus } from "@t3tools/con
 import { msg } from "gt-i18n";
 import { useState } from "react";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -87,7 +88,7 @@ function ReclaimRow(props: {
     const confirmed = await confirmAlert({
       title: m(msg`Reclaim ${{ amount }} on ${{ environment }}?`),
       message: m(
-        msg`T3 Code on ${{ environment }} stops, rebuilds its database, and starts again. It will be offline for about ${{ minutes }} min. Running agents stop when it restarts.`,
+        msg`${{ product: PRODUCT_NAME }} on ${{ environment }} stops, rebuilds its database, and starts again. It will be offline for about ${{ minutes }} min. Running agents stop when it restarts.`,
       ),
       confirmTitle: m(msg("Restart and reclaim")),
     });
@@ -115,8 +116,8 @@ function ReclaimRow(props: {
         status.reclaimFailure !== undefined
           ? msg`The last attempt failed: ${{ reason: status.reclaimFailure }}`
           : status.incrementalVacuumEnabled
-            ? msg`Shrinks on its own over time. Reclaiming it now restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
-            : msg`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`,
+            ? msg`Shrinks on its own over time. Reclaiming it now restarts ${{ product: PRODUCT_NAME }} there. It will be offline for about ${{ minutes }} min.`
+            : msg`Restarts ${{ product: PRODUCT_NAME }} there. It will be offline for about ${{ minutes }} min.`,
       )}
       subtitleLines={0}
       disabled={restarting}

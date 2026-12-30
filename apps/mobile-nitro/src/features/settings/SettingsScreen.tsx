@@ -6,6 +6,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { SUPPORTED_LOCALES, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import {
   NAVIGATION_TAB_SETTINGS_LABELS,
@@ -674,7 +675,9 @@ export function SettingsScreen() {
   const page = (
     <View layout={{ flex: 1 }}>
       <NavigationBar
-        title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
+        title={
+          showsBrandHeader ? { text: PRODUCT_NAME, brand: true } : { text: m(msg("Settings")) }
+        }
         railCompose
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}

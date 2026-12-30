@@ -58,6 +58,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -663,7 +664,7 @@ function ScheduledTaskEditor(props: {
       void showAlert(
         m(msg("Once is not available here")),
         m(
-          msg`This environment runs an older ${{ product: "T3 Code" }}. Update it to schedule a one-time task, or pick another schedule.`,
+          msg`This environment runs an older ${{ product: PRODUCT_NAME }}. Update it to schedule a one-time task, or pick another schedule.`,
         ),
       );
       return;

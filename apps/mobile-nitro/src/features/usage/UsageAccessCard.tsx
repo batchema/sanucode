@@ -13,6 +13,7 @@ import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -73,7 +74,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           {m(msg("Show agent usage?"))}
         </Text>
         <Text fontSize={16} color={theme.muted} textAlign="center" numberOfLines={0}>
-          {m(msg("Pick the agents whose usage T3 Code may read."))}
+          {m(msg`Pick the agents whose usage ${{ product: PRODUCT_NAME }} may read.`)}
         </Text>
       </View>
       <GroupedSection separated footer={m(msg("You can change this in Settings → Providers."))}>

@@ -40,6 +40,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 import { type ReactNode, useState } from "react";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -374,7 +375,10 @@ function ServerPage(props: {
               title={agent.label}
               note={
                 agent.unsupported
-                  ? { tone: "muted", text: msg("Uses SSE, which T3 Code doesn't support.") }
+                  ? {
+                      tone: "muted",
+                      text: msg`Uses SSE, which ${{ product: PRODUCT_NAME }} doesn't support.`,
+                    }
                   : null
               }
               {...(single ? {} : { value: m(toolAgentWhere(agent)) })}

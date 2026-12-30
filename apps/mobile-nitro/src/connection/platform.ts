@@ -18,6 +18,7 @@ import { Platform } from "nitro-ui-core";
 
 import type { NetworkPath } from "app-t3platform";
 
+import { PRODUCT_NAME } from "../brand.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import {
   currentAppState,
@@ -182,8 +183,7 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.ClientPresentation,
       ClientCapabilities.ClientPresentation.of({
         metadata: {
-          // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
-          label: "T3 Code Nitro",
+          label: PRODUCT_NAME,
           deviceType: "mobile",
           os: Platform.OS === "android" ? "Android" : "iOS",
           surface: "mobile",

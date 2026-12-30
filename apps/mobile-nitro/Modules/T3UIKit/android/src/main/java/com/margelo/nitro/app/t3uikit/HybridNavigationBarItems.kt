@@ -5,7 +5,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -306,53 +305,28 @@ private constructor(
       tag = CUSTOM_TITLE_TAG
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      contentDescription = "T3 Code"
+      contentDescription = leadingTitle
     }
-    val wordmarkId = context.resources.getIdentifier("ic_t3_wordmark", "drawable", context.packageName)
-    if (wordmarkId != 0) {
-      val mark = ImageView(context).apply {
-        setImageResource(wordmarkId)
-        setColorFilter(palette.headerFg)
-        scaleType = ImageView.ScaleType.FIT_CENTER
-      }
-      row.addView(mark, LinearLayout.LayoutParams(dp(context, 25f), dp(context, 15f)))
+    val mark = ImageView(context).apply {
+      setImageResource(context.applicationInfo.icon)
+      scaleType = ImageView.ScaleType.FIT_CENTER
     }
-    val codeLabel = TextView(context).apply {
-      text = "Code"
-      setTextColor(palette.headerMuted)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+    row.addView(mark, LinearLayout.LayoutParams(dp(context, 26f), dp(context, 26f)))
+    val title = TextView(context).apply {
+      text = leadingTitle
+      setTextColor(palette.headerFg)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
       letterSpacing = -0.024f
       includeFontPadding = false
       maxLines = 1
     }
     row.addView(
-      codeLabel,
+      title,
       LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
-      ).apply { marginStart = dp(context, 5.25f) },
-    )
-    val badge = TextView(context).apply {
-      text = "BETA"
-      setTextColor(palette.headerMuted)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-      letterSpacing = 0.1f
-      maxLines = 1
-      setPadding(dp(context, 5.25f), dp(context, 1.75f), dp(context, 5.25f), dp(context, 1.75f))
-      background = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(context, 99f).toFloat()
-        setColor(palette.subtleBg)
-      }
-    }
-    row.addView(
-      badge,
-      LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-      ).apply { marginStart = dp(context, 5.25f) },
+      ).apply { marginStart = dp(context, 6f) },
     )
     return row
   }

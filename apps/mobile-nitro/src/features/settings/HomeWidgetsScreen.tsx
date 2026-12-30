@@ -12,6 +12,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -33,9 +34,7 @@ export function HomeWidgetsScreen() {
     <SettingsPage>
       <Note>
         {m(
-          msg(
-            "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the T3 Code widget to your Home Screen and pick it.",
-          ),
+          msg`Ask an agent for a widget, such as “a widget with my open PRs”. Then add the ${{ product: PRODUCT_NAME }} widget to your Home Screen and pick it.`,
         )}
       </Note>
       {targets.map((target) => (

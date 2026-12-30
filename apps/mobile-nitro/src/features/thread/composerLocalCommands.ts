@@ -37,6 +37,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { confirm, showAlert } from "../../ui/uikit.ts";
 import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -125,7 +126,9 @@ export function useComposerLocalCommands(
         : shell === null || config === null
           ? m(msg("Side chats are not ready yet. Try again in a moment."))
           : config.environment.capabilities.sideChats !== true
-            ? m(msg`Update this environment's ${{ product: "T3 Code" }} server to use side chats.`)
+            ? m(
+                msg`Update this environment's ${{ product: PRODUCT_NAME }} server to use side chats.`,
+              )
             : worktreePending
               ? m(msg("Available once the thread's worktree is set up."))
               : null;

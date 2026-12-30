@@ -47,6 +47,7 @@ import { type ReactNode, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openUrl, t3Platform } from "../../platform/native.ts";
 
@@ -379,7 +380,7 @@ export function ProviderAccount(props: {
             : signedOutOfAgent
               ? m(msg("Signed out"))
               : needsExternalSetup
-                ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
+                ? m(msg`Sign in outside ${{ product: PRODUCT_NAME }}`)
                 : install !== null && install.kind !== "offer"
                   ? install.status
                   : isProviderCheckPending(provider)
