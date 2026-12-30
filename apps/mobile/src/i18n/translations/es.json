@@ -479,7 +479,6 @@
   "3869625fab56d674": [["count", "plural", { "one": ["Mostrar más (", ["count"], " resuelto oculto)"], "other": ["Mostrar más (", ["count"], " resueltos ocultos)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "En curso",
-  "0042c6bd9382753a": "Bandeja de entrada",
   "7a5fe3b80532692e": "Posponer grupo",
   "9d9449dceadb1b2c": [["count", "plural", { "one": ["Mostrar ", ["count"], " más"], "other": ["Mostrar ", ["count"], " más"] }]],
   "9b51a3499fc09585": "Personalizado…",

@@ -479,7 +479,6 @@
   "3869625fab56d674": [["count", "plural", { "one": ["Mostrar mais (", ["count"], " concluída oculta)"], "other": ["Mostrar mais (", ["count"], " concluídas ocultas)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Trabalhando",
-  "0042c6bd9382753a": "Caixa de entrada",
   "7a5fe3b80532692e": "Adiar grupo",
   "9d9449dceadb1b2c": [["count", "plural", { "one": ["Mostrar mais ", ["count"]], "other": ["Mostrar mais ", ["count"]] }]],
   "9b51a3499fc09585": "Personalizado…",

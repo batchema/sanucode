@@ -5528,7 +5528,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <div
                 data-chat-composer-footer="true"
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                  "@container/composer-footer flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
                     keys.length === 0 &&
@@ -5540,7 +5540,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {!isComposerCollapsedMobile &&
                   !activePendingProgress &&
                   !speechInput.freezesEditor && (
-                    <div className="me-2">
+                    <div
+                      className={cn(
+                        "me-2",
+                        // Gives way where the model picker and a permissions button would no longer
+                        // fit, but stays while the editor is enlarged, since it is the way back.
+                        !isEditorExpanded &&
+                          (vimMode
+                            ? "@max-[20.125rem]/composer-footer:hidden"
+                            : "@max-[15.75rem]/composer-footer:hidden"),
+                      )}
+                    >
                       <SharedTooltipTrigger
                         label={editorSizeLabel}
                         render={
@@ -5561,7 +5571,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     </div>
                   )}
                 {vimMode && !speechInput.freezesEditor ? (
-                  <Badge className="me-2" variant="secondary" size="sm" role="status">
+                  <Badge
+                    className={cn(
+                      "me-2",
+                      isEditorExpanded
+                        ? "@max-[20.125rem]/composer-footer:hidden"
+                        : "@max-[17.75rem]/composer-footer:hidden",
+                    )}
+                    variant="secondary"
+                    size="sm"
+                    role="status"
+                  >
                     {vimMode === "normal" ? "NORMAL" : "INSERT"}
                   </Badge>
                 ) : null}
@@ -5589,7 +5609,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
+                    // Clips rather than paints over its neighbours if the controls still do not fit.
+                    className="relative flex min-w-0 flex-1 items-center justify-end gap-0.5 overflow-x-clip"
                   >
                     {composerControls}
                   </div>
