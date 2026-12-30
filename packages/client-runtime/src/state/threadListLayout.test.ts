@@ -113,7 +113,6 @@ describe("buildThreadListItems", () => {
     expect(layout).toMatchObject({
       workingCount: 1,
       workingShelfHeaderIndex: 2,
-      inboxHeaderIndex: 1,
       snoozedShelfHeaderIndex: null,
       settledCount: 2,
       settledShelfHeaderIndex: 3,
@@ -128,7 +127,6 @@ describe("buildThreadListItems", () => {
     expect(rows.map((row) => (row.type === "list-thread" ? row.item.thread.id : row.type))).toEqual(
       [
         pinned!.id,
-        "list-inbox-header",
         active!.id,
         "list-working-shelf",
         working!.id,

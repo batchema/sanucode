@@ -306,9 +306,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
   const triggerTextProps = {
     className: cn(
-      "min-w-0 flex-1 overflow-hidden truncate",
+      // Squeezed, the name truncates to a few letters, then the effort word wraps away, then the
+      // name does. It takes room before the icon stack and never grows past its text, so the
+      // remaining parts stay centered.
+      "min-w-0 grow-999 basis-0 overflow-hidden truncate text-start supports-[width:calc-size(max-content,size)]:min-w-[calc-size(max-content,min(size,2.5rem))]",
       // Long names such as "Fusion (Claude Opus 5.5 Medium + SWE-2 High)" would push the composer.
-      props.isComposerOwned && "max-w-56",
+      props.isComposerOwned
+        ? "max-w-56 supports-[width:calc-size(max-content,size)]:max-w-[calc-size(max-content,min(size,14rem))]"
+        : "max-w-max",
     ),
     "data-chat-provider-model-picker-label": "true",
   } as const;
@@ -407,18 +412,27 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 ? "max-w-42 shrink-0"
                 : !props.isComposerOwned && "max-w-48 sm:max-w-56",
               props.triggerClassName,
+              // Room for the provider icon with its instance initials, which must not wrap away.
+              showInstanceBadge && "min-w-14",
             )}
             disabled={props.disabled}
           />
         }
       >
         <span
-          className={cn("flex min-w-0 flex-1 items-center", size === "xs" ? "gap-1" : "gap-1.5")}
+          // Parts that no longer fit wrap onto a clipped second line, leaving at least the icon.
+          // The zero-width strut keeps the first line as tall as the trigger, so it stays centered.
+          className={cn(
+            "flex min-w-0 flex-1 flex-wrap items-center justify-center self-stretch overflow-y-clip gap-y-4 before:h-full",
+            size === "xs" ? "gap-x-1 before:-me-1" : "gap-x-1.5 before:-me-1.5",
+          )}
         >
           {selectedEntries && props.triggerLabel === undefined ? (
             <span
               data-chat-provider-model-picker-icon
-              className="flex shrink-0 items-center -space-x-1"
+              // Keeps at least its first icon, then grows only into room the name leaves, dropping
+              // whole icons onto its clipped second line.
+              className="flex h-4 min-w-4 max-w-max grow basis-0 flex-wrap items-center -space-x-1 overflow-y-clip"
               aria-hidden="true"
             >
               {selectedEntries

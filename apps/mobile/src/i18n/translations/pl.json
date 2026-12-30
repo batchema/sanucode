@@ -479,7 +479,6 @@
   "3869625fab56d674": [["count", "plural", { "few": ["Pokaż więcej (", ["count"], " dokończone ukryte)"], "many": ["Pokaż więcej (", ["count"], " dokończonych ukrytych)"], "one": ["Pokaż więcej (", ["count"], " dokończony ukryty)"], "other": ["Pokaż więcej (", ["count"], " dokończonych ukrytych)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Działające",
-  "0042c6bd9382753a": "Skrzynka odbiorcza",
   "7a5fe3b80532692e": "Odłóż grupę",
   "9d9449dceadb1b2c": [["count", "plural", { "few": ["Pokaż ", ["count"], " więcej"], "many": ["Pokaż ", ["count"], " więcej"], "one": ["Pokaż ", ["count"], " więcej"], "other": ["Pokaż ", ["count"], " więcej"] }]],
   "9b51a3499fc09585": "Niestandardowe…",

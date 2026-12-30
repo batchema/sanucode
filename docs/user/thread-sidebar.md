@@ -63,7 +63,7 @@ active, because the copy doesn't have that message.
 
 ### Working section (beta)
 
-Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are running or waiting on subagents, watched PRs, or monitors collapse into **Working**. On mobile, look for **Working** below **Inbox**, directly above **Snoozed**. On web and desktop, it sits below **Active**. Threads return to the top of the active list when they finish, fail, or need input. Threads in a group (beta) stay with their group in Active or Pinned.
+Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are running or waiting on subagents, watched PRs, or monitors collapse into **Working**. On mobile, **Working** sits below your other threads, directly above **Snoozed**. On web and desktop, it sits below **Active**. Threads return to the top of the active list when they finish, fail, or need input. Threads in a group (beta) stay with their group in Active or Pinned.
 
 On web and desktop, drag a thread in **Active** to change its position. When a thread returns from **Working**, it goes to the top of **Active**. The other threads keep their order.
 

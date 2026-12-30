@@ -1368,10 +1368,8 @@ describe("Working section beta", () => {
     ]);
     expect(layout.workingCount).toBe(1);
     expect(layout.workingShelfHeaderIndex).toBe(4);
-    expect(layout.inboxHeaderIndex).toBe(1);
     const expanded = build({ workingShelfExpanded: true });
     expect(ids(expanded)).toEqual([...ids(layout), "working"]);
-    expect(expanded.inboxHeaderIndex).toBe(1);
     const rows = buildThreadListRowItems({
       ...expanded,
       workingShelfExpanded: true,
@@ -1381,7 +1379,6 @@ describe("Working section beta", () => {
       [
         "list-pending",
         "pinned-working",
-        "list-inbox-header",
         "finished-late",
         "asks-approval",
         "finished-early",

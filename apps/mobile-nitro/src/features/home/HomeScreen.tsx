@@ -182,7 +182,6 @@ import { openPendingTask, PendingTaskRow } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
-  InboxHeader,
   ListEmptyCard,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
@@ -246,7 +245,6 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
-  inbox: { readonly sidebarPane: boolean };
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
@@ -294,7 +292,6 @@ const chatRenderers: ListRenderers<Rows> = {
     return <ProjectFolderHeader {...headerProps} />;
   },
   projectFolderMore: ({ item }) => <ProjectFolderMoreRow {...item.data} />,
-  inbox: ({ item }) => <InboxHeader sidebarPane={item.data.sidebarPane} />,
   shelf: ({ item }) => (
     <ShelfHeader
       kind={item.data.kind}
@@ -372,7 +369,6 @@ function measureChatRows(
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
-    inbox: measured("inbox"),
     shelf: measured("shelf"),
     showMore: measured("showMore"),
   };
@@ -434,7 +430,6 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   projectFolderMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.sidebarPane === right.data.sidebarPane,
-  inbox: (left, right) => left.data.sidebarPane === right.data.sidebarPane,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
     left.data.expanded === right.data.expanded &&
@@ -1039,7 +1034,6 @@ function ChatsContent() {
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
-        inboxHeaderIndex: layout.inboxHeaderIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
         snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -1567,8 +1561,6 @@ function ChatsContent() {
             onPress: () => toggleProjectFolderShowAll(entry.folderKey),
           },
         });
-      } else if (entry.type === "list-inbox-header") {
-        listRows.push({ type: "inbox", key: entry.key, data: { sidebarPane: inSidebar } });
       } else {
         const kind: ShelfKind =
           entry.type === "list-working-shelf"

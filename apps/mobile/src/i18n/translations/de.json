@@ -479,7 +479,6 @@
   "3869625fab56d674": [["count", "plural", { "one": ["Mehr anzeigen (", ["count"], " erledigter ausgeblendet)"], "other": ["Mehr anzeigen (", ["count"], " erledigte ausgeblendet)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "In Arbeit",
-  "0042c6bd9382753a": "Posteingang",
   "7a5fe3b80532692e": "Gruppe zurückstellen",
   "9d9449dceadb1b2c": [["count", "plural", { "one": [["count"], " weiteren anzeigen"], "other": [["count"], " weitere anzeigen"] }]],
   "9b51a3499fc09585": "Benutzerdefiniert…",

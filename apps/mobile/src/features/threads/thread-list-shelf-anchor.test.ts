@@ -11,10 +11,9 @@ function types(items: ReadonlyArray<{ readonly type: string }>) {
 }
 
 describe("insertThreadListShelfSpacer", () => {
-  it("keeps Inbox above the bottom-aligned Working, Snoozed and Settled shelves", () => {
+  it("keeps active threads above the bottom-aligned Working, Snoozed and Settled shelves", () => {
     expect(
       types([
-        { type: "list-inbox-header" },
         { type: "list-thread" },
         { type: "list-working-shelf" },
         { type: "list-thread" },
@@ -22,7 +21,6 @@ describe("insertThreadListShelfSpacer", () => {
         { type: "list-settled-shelf" },
       ]),
     ).toEqual([
-      "list-inbox-header",
       "list-thread",
       "spacer",
       "list-working-shelf",

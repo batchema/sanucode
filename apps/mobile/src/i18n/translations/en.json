@@ -479,7 +479,6 @@
   "3869625fab56d674": [["count", "plural", { "one": ["Show more (", ["count"], " settled hidden)"], "other": ["Show more (", ["count"], " settled hidden)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Working",
-  "0042c6bd9382753a": "Inbox",
   "7a5fe3b80532692e": "Snooze group",
   "9d9449dceadb1b2c": [["count", "plural", { "one": ["Show ", ["count"], " more"], "other": ["Show ", ["count"], " more"] }]],
   "9b51a3499fc09585": "Custom…",
