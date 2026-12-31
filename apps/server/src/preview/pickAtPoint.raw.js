@@ -11,19 +11,23 @@ function pickAtPoint(x, y, width, height) {
   const box = node.getBoundingClientRect();
   const path = [];
   for (let current = node; current && path.length < 6; current = current.parentElement) {
-    if (current.id) {
-      path.unshift("#" + CSS.escape(current.id.slice(0, 128)));
+    // Bound each escaped token so the six-part selector fits the wire limit without truncating IDs.
+    const id = current.id.length <= 128 && CSS.escape(current.id);
+    if (id && id.length <= 128) {
+      path.unshift("#" + id);
       break;
     }
+    const name = current.localName.length <= 64 && CSS.escape(current.localName);
+    const byType = name && name.length <= 128;
     let index = 1;
     for (
       let sibling = current.previousElementSibling;
       sibling;
       sibling = sibling.previousElementSibling
     ) {
-      if (sibling.localName === current.localName) index++;
+      if (!byType || sibling.localName === current.localName) index++;
     }
-    path.unshift(CSS.escape(current.localName.slice(0, 64)) + ":nth-of-type(" + index + ")");
+    path.unshift(byType ? name + ":nth-of-type(" + index + ")" : ":nth-child(" + index + ")");
   }
   // Keep useful markup without serializing form values, hidden descendants or page scripts.
   const snippet = document.createElement("span");

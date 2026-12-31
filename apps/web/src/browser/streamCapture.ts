@@ -46,16 +46,23 @@ export function recordStreamCanvas(source: HTMLCanvasElement, frameRate: number)
     const recorder = createMediaRecorder(stream);
     const chunks: Blob[] = [];
     let size = 0;
-    const stop = () => {
+    let largestChunk = 0;
+    type StopReason = "manual" | "interrupted" | "limit";
+    let reason: StopReason = "manual";
+    const stop = (cause: StopReason) => {
+      if (recorder.state === "inactive") return;
+      reason = cause;
       window.clearTimeout(idle);
-      if (recorder.state !== "inactive") recorder.stop();
+      recorder.stop();
     };
-    const result = new Promise<File>((resolve, reject) => {
+    const result = new Promise<{ file: File; reason: StopReason }>((resolve, reject) => {
       recorder.ondataavailable = ({ data }) => {
         if (!data.size) return;
         chunks.push(data);
         size += data.size;
-        if (size >= PROVIDER_SEND_TURN_MAX_FILE_BYTES) stop();
+        // Leave room for the next chunk and the one MediaRecorder flushes on stop.
+        largestChunk = Math.max(largestChunk, data.size);
+        if (size + 2 * largestChunk >= PROVIDER_SEND_TURN_MAX_FILE_BYTES) stop("limit");
       };
       recorder.onerror = () => reject(new Error("Video encoding failed."));
       recorder.onstop = () => {
@@ -64,9 +71,12 @@ export function recordStreamCanvas(source: HTMLCanvasElement, frameRate: number)
           reject(new Error("No video frames were recorded."));
           return;
         }
-        resolve(
-          new File(chunks, type === "video/mp4" ? "recording.mp4" : "recording.webm", { type }),
-        );
+        resolve({
+          file: new File(chunks, type === "video/mp4" ? "recording.mp4" : "recording.webm", {
+            type,
+          }),
+          reason,
+        });
       };
     }).finally(dispose);
     recorder.start(1000);

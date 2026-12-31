@@ -3120,6 +3120,11 @@ it.live(
           },
         ]);
         expect(yield* evaluate("document.activeElement.id")).not.toBe("pin");
+        yield* evaluate('document.querySelector("input").id = "x".repeat(129)');
+        yield* viewer.input(pick);
+        expect(yield* output("pick")).toMatchObject([
+          { element: { selector: expect.stringMatching(/input:nth-of-type\(1\)$/) } },
+        ]);
         yield* viewer.input({ ...pick, width: 1 });
         expect(yield* output("pick")).toMatchObject([{ id: pick.id, element: null }]);
       }),

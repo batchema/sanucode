@@ -825,40 +825,42 @@ export function PreviewView({
     toastId = toastManager.add(captureToast());
   };
 
-  const offerStreamCapture = (file: File) => {
+  const offerStreamCapture = (file: File, description?: string) => {
     downloadCapture(file);
+    const oversized = file.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     const id = toastManager.add(
       stackedThreadToast({
         type: "success",
         title: file.type.startsWith("video/") ? gt`Recording saved` : gt`Screenshot saved`,
+        description: oversized
+          ? fileAttachmentTooLargeMessage(file.name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, messages)
+          : description,
         data: { threadRef },
-        actionProps: {
-          children: gt`Attach to chat`,
-          onClick: () => {
-            toastManager.close(id);
-            const staged = composerRef?.current?.attachFilesToThread(threadRef, [file]);
-            if (!staged)
-              toastManager.add({
-                type: "error",
-                title: gt`Open the chat this capture came from and try again.`,
-              });
-            else
-              void staged.catch((error: unknown) =>
-                toastManager.add({
-                  type: "error",
-                  title: gt`Unable to add to chat`,
-                  description: thrownErrorMessage(error, messages) ?? undefined,
-                }),
-              );
-          },
-        },
+        ...(!oversized && { actionProps: { children: gt`Attach to chat`, onClick: attachToChat } }),
       }),
     );
+    function attachToChat() {
+      toastManager.close(id);
+      const staged = composerRef?.current?.attachFilesToThread(threadRef, [file]);
+      if (!staged)
+        toastManager.add({
+          type: "error",
+          title: gt`Open the chat this capture came from and try again.`,
+        });
+      else
+        void staged.catch((error: unknown) =>
+          toastManager.add({
+            type: "error",
+            title: gt`Unable to add to chat`,
+            description: thrownErrorMessage(error, messages) ?? undefined,
+          }),
+        );
+    }
   };
 
   const handleStreamCapture = (record: boolean) => {
     if (streamRecording) {
-      streamRecording.stop();
+      streamRecording.stop("manual");
       return;
     }
     const canvas = serverSurfaceRef.current?.canvas();
@@ -877,7 +879,18 @@ export function PreviewView({
       const recording = recordStreamCanvas(canvas, getClientSettings().browserRecordingFrameRate);
       setStreamRecording(recording);
       void recording.result
-        .then(offerStreamCapture, failed)
+        .then(
+          ({ file, reason }) =>
+            offerStreamCapture(
+              file,
+              reason === "limit"
+                ? gt`Recording stopped to keep the file within the chat attachment limit.`
+                : reason === "interrupted"
+                  ? gt`Recording stopped because the preview changed or you lost control.`
+                  : undefined,
+            ),
+          failed,
+        )
         .finally(() => setStreamRecording(null));
     } catch (error) {
       failed(error);
@@ -886,8 +899,8 @@ export function PreviewView({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Finish the recorder when its source goes away or control is released.
   useEffect(() => {
-    if (!streamReady) streamRecording?.stop();
-    return () => streamRecording?.stop();
+    if (!streamReady) streamRecording?.stop("interrupted");
+    return () => streamRecording?.stop("interrupted");
   }, [streamReady, streamRecording]);
 
   if (

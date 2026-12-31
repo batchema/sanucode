@@ -20,9 +20,9 @@ Configure defaults in **Settings → Browser**:
 
 ## Pick elements, annotate, and record
 
-On web and desktop, choose **Take control** if an agent is driving a streamed tab. Select **Annotate preview** to click an element, drag a region, or draw. Add a comment and choose **Attach to chat** to review the marked image in the composer, or **Send** to discuss it immediately. A streamed preview holds the current frame still while you mark it. Press Escape to cancel.
+On web and desktop, choose **Take control** if an agent is driving a streamed tab. Choose **Annotate preview** to start drawing, or switch to **Select element** or **Select region**. Add a comment and choose **Attach to chat** to review the marked image in the composer, or **Send** to discuss it immediately. A streamed preview holds the current frame still while you mark it. Element selection checks the live page, so use a region or drawing for moving content. Press Escape to cancel.
 
-Click the camera to take a screenshot. Shift-click to start recording, then click again to stop. Streamed captures download to your device. Choose **Attach to chat** in the notification to share one. Keep the tab visible and under your control while recording.
+Click the camera to take a screenshot. Shift-click to start recording, then click again to stop. Streamed captures download to your device. Choose **Attach to chat** in the notification to share one. Recording stops when you hide the streamed tab, lose control, or approach the 50 MiB chat attachment limit. If the final file exceeds the limit, you still get the download.
 
 Set **Browser recording frame rate** in **Settings → Browser**. The settings to show key presses and mouse presses apply to native desktop recordings.
 

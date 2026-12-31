@@ -384,6 +384,10 @@ describe("PreviewView", () => {
     await expect.element(capture).toBeEnabled();
     const annotate = page.getByRole("button", { name: "Annotate preview" });
     await userEvent.click(annotate);
+    await expect
+      .element(page.getByRole("button", { name: "Draw", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(page.getByRole("button", { name: "Select element" }));
     const canvas = host.querySelector("canvas[aria-label]")!;
     await userEvent.click(canvas, { position: { x: 250, y: 2 } });
     expect(mocks.input.mock.calls.some(([input]) => input.type === "pick")).toBe(false);
@@ -418,8 +422,15 @@ describe("PreviewView", () => {
     expect(mocks.addImage).toHaveBeenCalledWith(TEST_THREAD_REF, image);
     await userEvent.click(annotate);
     await act(() => events.onControl?.({ ...control, controller: "agent" }));
-    await expect.element(capture).toBeDisabled();
-    await expect.element(annotate).toHaveAttribute("aria-disabled", "true");
+    for (const button of [capture, annotate]) {
+      await expect.element(button).toHaveAttribute("aria-disabled", "true");
+      await expect
+        .element(button)
+        .toHaveAttribute(
+          "aria-description",
+          "You need control of the page to annotate or capture it.",
+        );
+    }
     await expect
       .element(page.getByRole("textbox", { name: "Add a comment" }))
       .not.toBeInTheDocument();

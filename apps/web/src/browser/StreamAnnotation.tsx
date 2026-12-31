@@ -112,7 +112,7 @@ export function StreamAnnotation({
   onCancel: () => void;
 }) {
   const gt = useGT();
-  const [tool, setTool] = useState<Tool>(frame.pick ? "element" : "region");
+  const [tool, setTool] = useState<Tool>("draw");
   const [marks, setMarks] = useState<Mark[]>([]);
   const [comment, setComment] = useState("");
   const [pending, setPending] = useState(false);
