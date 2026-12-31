@@ -34,7 +34,7 @@ import {
   type StyleProperty,
 } from "./PickPreloadStyles.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
-import { withoutPreviewAssetToken } from "./PreviewAssetUrl.ts";
+import { withoutPreviewAssetToken } from "@t3tools/shared/previewAssetUrl";
 import { installRecordingCursor } from "./RecordingCursor.ts";
 import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";

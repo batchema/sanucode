@@ -163,6 +163,20 @@ export type PreviewNavStatus = typeof PreviewNavStatus.Type;
 export const PreviewRuntime = Schema.Literals(["desktop", "server"]);
 export type PreviewRuntime = typeof PreviewRuntime.Type;
 
+export const PreviewStreamElement = Schema.Struct({
+  rect: Schema.Struct({
+    x: Schema.Finite,
+    y: Schema.Finite,
+    width: Schema.Finite,
+    height: Schema.Finite,
+  }),
+  tagName: Schema.String.check(Schema.isMaxLength(64)),
+  selector: Schema.String.check(Schema.isMaxLength(1024)),
+  htmlPreview: Schema.String.check(Schema.isMaxLength(4000)),
+  styles: Schema.String.check(Schema.isMaxLength(2000)),
+});
+export type PreviewStreamElement = typeof PreviewStreamElement.Type;
+
 /** Sent as a `hostSetup` message, then as the JSON reason for close code 4503 (shortened to fit 123 bytes). */
 export const PreviewStreamHostSetup = Schema.Struct({
   need: Schema.Literals(["sandbox", "libraries"]),
