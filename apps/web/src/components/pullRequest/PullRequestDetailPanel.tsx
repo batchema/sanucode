@@ -1,3 +1,4 @@
+import { changeRequestImageOrigin } from "@t3tools/client-runtime/preview-annotation-context";
 import {
   parsePullRequestAnchor,
   pullRequestLinkCommit,
@@ -364,6 +365,7 @@ function pullRequestMarkdownContext(
   repository: string | null,
   threadRef: ScopedThreadRef | null,
   projectId: ProjectId,
+  origin: string,
 ) {
   return {
     extensions: pullRequestMarkdownExtensions(
@@ -373,6 +375,7 @@ function pullRequestMarkdownContext(
     threadRef,
     repository,
     projectId,
+    origin,
   };
 }
 
@@ -802,6 +805,7 @@ export function PullRequestDetailPanel({
     detail?.repository ?? null,
     threadRef,
     reference.projectId,
+    changeRequestImageOrigin(detail?.provider, reference.number),
   );
   const authorProfileUrl =
     detail?.author && repositoryUrl !== null

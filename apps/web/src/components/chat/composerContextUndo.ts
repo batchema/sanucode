@@ -8,7 +8,8 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import { previewAnnotationContextId } from "@t3tools/client-runtime/preview-annotation-context";
+import { fileContextReference } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import {

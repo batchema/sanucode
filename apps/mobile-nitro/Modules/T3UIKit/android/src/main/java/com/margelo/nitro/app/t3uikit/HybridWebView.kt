@@ -51,7 +51,12 @@ private constructor(
     }
 
   override var ephemeral: Boolean = false
+  override var blocksBackSwipe: Boolean = false
   override var nested: Boolean = false
+    set(value) {
+      field = value
+      webView.settings.builtInZoomControls = !value
+    }
 
   override var scrollEnabled: Boolean = true
     set(value) {
@@ -127,6 +132,8 @@ private constructor(
       mediaPlaybackRequiresUserGesture = this@HybridWebView.mediaPlaybackRequiresUserAction
       mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
       setSupportMultipleWindows(false)
+      builtInZoomControls = !nested
+      displayZoomControls = false
       allowFileAccess = false
       allowContentAccess = false
     }

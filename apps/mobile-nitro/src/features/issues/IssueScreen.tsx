@@ -1,3 +1,4 @@
+import { issueImageOrigin } from "@t3tools/client-runtime/preview-annotation-context";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
@@ -1019,7 +1020,10 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     />
   );
   return (
-    <ForgeChangeRequest changeRequest={detail && { provider: detail.tracker, url: detail.url }}>
+    <ForgeChangeRequest
+      changeRequest={detail && { provider: detail.tracker, url: detail.url }}
+      origin={issueImageOrigin(detail?.displayKey ?? params.issueKey)}
+    >
       <IssueContext.Provider value={{ params, moveTo, loadOlder }}>
         {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
         <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

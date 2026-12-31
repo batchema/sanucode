@@ -7,6 +7,7 @@ import {
   type ElementContextDetails,
   type KnownComposerContextRecord,
   type EnvironmentContextRecord,
+  type OrchestrationMessageContext,
   type ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -453,7 +454,8 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
     case "preview-annotation": {
       const lines = [
         `page: ${record.pageTitle?.trim() || record.pageUrl}`,
-        `url: ${record.pageUrl}`,
+        // An image pasted into a thread has no address to give.
+        ...(record.pageUrl ? [`url: ${record.pageUrl}`] : []),
       ];
       if (record.comment.trim()) lines.push(`comment: ${record.comment.trim()}`);
       if (record.targetSummary) lines.push(`targets: ${record.targetSummary}`);
@@ -630,10 +632,10 @@ export function threadContextsOutsideEnvironment(input: {
 }
 
 export function remapComposerContextAttachments(
-  context: import("@t3tools/contracts/composerContext").OrchestrationMessageContext | undefined,
+  context: OrchestrationMessageContext | undefined,
   before: ReadonlyArray<{ readonly id?: string | undefined }>,
   after: ReadonlyArray<{ readonly id: string }>,
-): import("@t3tools/contracts/composerContext").OrchestrationMessageContext | undefined {
+): OrchestrationMessageContext | undefined {
   if (context === undefined) return undefined;
   const ids = new Map(
     before.flatMap((attachment, index) => {
@@ -684,5 +686,67 @@ export function reidentifyComposerContext(
           : {}),
       })),
     },
+  };
+}
+
+/** The records `text` names, with the screenshot an annotation among them points at. */
+export function referencedComposerContext(text: string, context?: OrchestrationMessageContext) {
+  if (!context) return undefined;
+  const ids = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  for (const record of context.records) {
+    if (
+      ids.has(record.contextId) &&
+      record.kind === "preview-annotation" &&
+      "screenshotContextId" in record &&
+      record.screenshotContextId
+    ) {
+      ids.add(record.screenshotContextId);
+    }
+  }
+  const records = context.records.filter((record) => ids.has(record.contextId));
+  if (records.length === 0) return undefined;
+  return records.length === context.records.length ? context : { version: 1 as const, records };
+}
+
+/** `records` without those of missing attachments, and without annotations pointing at them. */
+export function withoutMissingAttachments(
+  records: readonly ComposerContextRecord[],
+  isMissing: (attachmentId: string) => boolean,
+): readonly ComposerContextRecord[] {
+  const missing = new Set(
+    records.flatMap((record) =>
+      "attachmentId" in record && isMissing(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  if (missing.size === 0) return records;
+  return records.flatMap((record): ComposerContextRecord[] => {
+    if (missing.has(record.contextId)) return [];
+    if (
+      record.kind !== "preview-annotation" ||
+      !("screenshotContextId" in record) ||
+      !record.screenshotContextId ||
+      !missing.has(record.screenshotContextId)
+    )
+      return [record];
+    const { screenshotContextId: _missing, ...rest } = record;
+    return [rest];
+  });
+}
+
+/** Uploads change attachment ids; keep context bindings attached to the same ordered file. */
+export function uploadedComposerContext(
+  context: OrchestrationMessageContext | undefined,
+  drafts: readonly { readonly id: string }[],
+  uploaded: readonly { readonly id?: string }[],
+): OrchestrationMessageContext | undefined {
+  if (!context) return undefined;
+  const ids = new Map(drafts.map((draft, index) => [draft.id, uploaded[index]?.id]));
+  return {
+    version: 1,
+    records: context.records.map((record) =>
+      "attachmentId" in record
+        ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
+        : record,
+    ),
   };
 }

@@ -58,7 +58,6 @@ import { writeFileAtomically } from "../lib/atomic-file";
 import {
   assistantCitationDraftWithinLimit,
   createComposerContextHistory,
-  referencedComposerContext,
 } from "../lib/composerContext";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
@@ -66,6 +65,8 @@ import {
   formatComposerContextReference,
   sanitizeComposerContextLabel,
   replaceComposerContextReferences,
+  referencedComposerContext,
+  withoutMissingAttachments,
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -1835,7 +1836,13 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
     const draft = {
       ...existing,
       text,
-      context: referencedComposerContext(text, existing.context),
+      context: referencedComposerContext(
+        text,
+        existing.context && {
+          version: 1,
+          records: withoutMissingAttachments(existing.context.records, (id) => id === imageId),
+        },
+      ),
       attachments: existing.attachments.filter((image) => image.id !== imageId),
     };
     return withComposerDraft(current, draftKey, draft);

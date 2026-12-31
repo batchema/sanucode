@@ -1,8 +1,14 @@
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createContext, lazy, Suspense, useState, type ReactNode, type RefObject } from "react";
 import type { ChatComposerHandle } from "./ChatComposer";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { prepareImageForAttachment } from "~/lib/imageCompression";
+import { annotationImageAttachment } from "~/lib/previewAnnotation";
+import { readResizeImageAttachments } from "~/hooks/useResizeImageAttachments";
 
 const SketchDialog = lazy(async () => ({ default: (await import("./SketchDialog")).SketchDialog }));
 const CorrectionDialog = lazy(async () => ({
@@ -13,14 +19,19 @@ const CouncilReviewDialog = lazy(async () => ({
 }));
 
 type Tool =
-  | { kind: "sketch"; image?: string | undefined }
+  | { kind: "sketch"; compareWith?: string | undefined }
   | { kind: "corrections"; text?: string | undefined }
   | { kind: "council" };
 
 export const ChatTools = createContext<{
-  sketch: ((image?: string) => void) | undefined;
+  /** An image given here opens as the "before" side of a comparison. */
+  sketch: ((compareWith?: string) => void) | undefined;
   corrections: ((text?: string) => void) | undefined;
   council: (() => void) | undefined;
+  /** Adds an annotated image to the draft; false when the draft cannot take it. */
+  attachAnnotation:
+    | ((annotation: PreviewAnnotationPayload, image: File) => Promise<boolean>)
+    | undefined;
 } | null>(null);
 
 export function ChatToolsProvider({
@@ -49,7 +60,7 @@ export function ChatToolsProvider({
     const draft = composer.current?.getAttachmentTargetKey();
     if (draft && writable) setActive({ tool, key: threadKey, draft });
   });
-  const sketch = useStableCallback((image?: string) => open({ kind: "sketch", image }));
+  const sketch = useStableCallback((compareWith?: string) => open({ kind: "sketch", compareWith }));
   const corrections = useStableCallback((text?: string) => open({ kind: "corrections", text }));
   const council = useStableCallback(() => open({ kind: "council" }));
   const close = (visible: boolean) => {
@@ -71,6 +82,29 @@ export function ChatToolsProvider({
       throw new Error("Attachment unavailable");
     focus();
   };
+  const attachAnnotation = useStableCallback(
+    async (annotation: PreviewAnnotationPayload, image: File) => {
+      const draft = composer.current?.getAttachmentTargetKey();
+      const prepared = await prepareImageForAttachment(image, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+        resize: readResizeImageAttachments(),
+      });
+      const target = composer.current;
+      if (!prepared.ok || !target?.acceptsNewAttachments) return false;
+      if (target.getAttachmentTargetKey() !== draft) return false;
+      const previewUrl = URL.createObjectURL(prepared.file);
+      const attachment = await annotationImageAttachment(annotation.id, prepared.file, previewUrl);
+      // The image first: a full draft refuses it, and a note about a missing image says nothing.
+      const drafts = useComposerDraftStore.getState();
+      // Without marks the copy equals its original, which the draft may already hold.
+      if (drafts.addImages(thread, [attachment], { allowDuplicates: true }).length === 0) {
+        URL.revokeObjectURL(previewUrl);
+        return false;
+      }
+      // At the caret would focus the composer behind the viewer, which stays open.
+      drafts.addPreviewAnnotation(thread, annotation, { insertAtCaret: false });
+      return true;
+    },
+  );
   const tool = active?.tool;
   return (
     <ChatTools
@@ -80,6 +114,7 @@ export function ChatToolsProvider({
               sketch: supportsImages ? sketch : undefined,
               corrections: projectId ? corrections : undefined,
               council: serverThread ? council : undefined,
+              attachAnnotation: supportsImages ? attachAnnotation : undefined,
             }
           : null
       }
@@ -88,7 +123,13 @@ export function ChatToolsProvider({
       {tool ? (
         <Suspense fallback={null}>
           {tool.kind === "sketch" && supportsImages ? (
-            <SketchDialog open onOpenChange={close} initialImage={tool.image} onAttach={attach} />
+            <SketchDialog
+              open
+              onOpenChange={close}
+              initialImage={tool.compareWith}
+              initialMode={tool.compareWith ? "compare" : "sketch"}
+              onAttach={attach}
+            />
           ) : null}
           {tool.kind === "corrections" && projectId ? (
             <CorrectionDialog

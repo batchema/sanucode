@@ -1,3 +1,4 @@
+import type { MediaReference } from "@t3tools/client-runtime/media-reference";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
@@ -11,6 +12,10 @@ interface FilePreviewMetadata {
   readonly sourceIdentifier?: string;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
+  /** The address its author wrote, for an annotation; `actionsSource` names its own. */
+  readonly reference?: MediaReference | undefined;
+  /** What the image belongs to, for an annotation: "pull request #12", in English. */
+  readonly origin?: string | undefined;
   /** A web link named like a file; a page or HTTP error in its place opens in the browser instead. */
   readonly webLink?: boolean;
 }
@@ -59,6 +64,8 @@ export interface FilePreviewViewerProps {
   readonly onRequestClose: () => void;
   readonly onOpenError?: (error: unknown) => void;
   readonly onAttachFile?: AttachPreviewFile | undefined;
+  /** Closes the viewer to draw on one of its images; absent where there is no chat to attach to. */
+  readonly onAnnotate?: ((index: number) => void) | undefined;
   /** Called once the viewer hands its file to a native presentation, with a check for its close. */
   readonly onPresent?: (isFinished: () => boolean) => void;
 }

@@ -57,13 +57,15 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  restoreAttachmentOnlyBootstrapPrompt,
+  uploadedComposerContext,
+} from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
   serializeComposerMessageForServer,
-  uploadedComposerContext,
 } from "../lib/composerContext";
 import { uuidv4 } from "../lib/uuid";
 import { useNowMinuteMs } from "../lib/clock";

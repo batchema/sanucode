@@ -40,6 +40,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { AnnotationToolbar } from "./AnnotationToolbar.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
@@ -175,6 +176,7 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!tool && (!props.nested || overflow.x || overflow.y)}
+        blocksBackSwipe={tool !== null}
         injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
         onAttach={(send) => {
           post.current = send;
@@ -218,36 +220,15 @@ function HtmlRenderFrame(props: {
         }}
       />
       {loaded && (props.onCite || tool) && !selected ? (
-        <View
+        <AnnotationToolbar
+          actions={mobileRenderAnnotationActions(tool, targets, !!props.onCite)}
+          onAction={(id) => (id === "attach" ? attach() : annotate(id))}
           layout={{
             position: "absolute",
             top: props.nested ? 0 : top + 8,
             right: props.nested ? 40 : 8,
-            flexDirection: "row",
           }}
-          style={{ background: colors.card, cornerRadius: 12 }}
-        >
-          {mobileRenderAnnotationActions(tool, targets, !!props.onCite).map(
-            ({ id, label, icon, active, disabled }) => {
-              return (
-                <Pressable
-                  key={id}
-                  accessibilityTitle={m(label)}
-                  disabled={disabled}
-                  onPress={() => (id === "attach" ? attach() : annotate(id))}
-                  layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-                  style={{
-                    background: active ? themeColorWithAlpha(colors.primary, 0.18) : colors.card,
-                    cornerRadius: 12,
-                    opacity: disabled ? 0.4 : 1,
-                  }}
-                >
-                  <Icon name={icon} size={18} color={colors.foreground} />
-                </Pressable>
-              );
-            },
-          )}
-        </View>
+        />
       ) : null}
       {props.onCite && selected ? (
         <Pressable

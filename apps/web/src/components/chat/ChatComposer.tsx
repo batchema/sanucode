@@ -255,10 +255,12 @@ import {
   leadingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
-  attachmentContextRecord,
-  copyableAttachmentContextRecord,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
+} from "@t3tools/client-runtime/preview-annotation-context";
+import {
+  attachmentContextRecord,
+  copyableAttachmentContextRecord,
   reviewCommentContextId,
   reviewCommentContextReference,
   reviewCommentContextRecord,

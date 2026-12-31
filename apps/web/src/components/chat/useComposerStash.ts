@@ -44,10 +44,10 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
+import { previewAnnotationContextRecord } from "@t3tools/client-runtime/preview-annotation-context";
 import {
   asKnownContextRecord,
   isResponseContextRecord,
-  previewAnnotationContextRecord,
   reviewCommentContextRecord,
   terminalContextRecord,
 } from "~/lib/composerContextRecords";

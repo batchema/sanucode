@@ -79,3 +79,11 @@ export function imageMimeTypeFromBytes(bytes: Uint8Array): string | null {
     return "image/webp";
   return null;
 }
+
+/** A MIME type a browser can draw `bytes` with; it sniffs rasters itself, but must be told of SVG. */
+export function imageDataUrlMimeType(bytes: Uint8Array): string {
+  const head = String.fromCharCode(...bytes.subarray(0, 512));
+  return (
+    imageMimeTypeFromBytes(bytes) ?? (/<svg|<\?xml/i.test(head) ? "image/svg+xml" : "image/png")
+  );
+}

@@ -27,14 +27,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import {
-  Dimensions,
-  Platform,
-  Pressable,
-  View,
-  type ColorValue,
-  type ViewInstance,
-} from "react-native";
+import { Dimensions, Pressable, View, type ColorValue, type ViewInstance } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { useBarOverlap } from "../../components/ui/useBarInset";
@@ -43,12 +36,12 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { AnnotationToolbar } from "./AnnotationToolbar";
+import { useHtmlRenderTheme } from "./useHtmlRenderTheme";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 48;
@@ -56,18 +49,6 @@ const FULL_SCREEN_GUTTER = 16;
 
 export function htmlRenderRowHeight(frameHeight: number) {
   return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
-}
-
-export function useHtmlRenderTheme() {
-  const { themeId, themeAppearance, themeVariables, systemColorsActive } =
-    useAppearancePreferences();
-  return mobileHtmlRenderTheme({
-    themeId,
-    appearance: themeAppearance,
-    variables: themeVariables,
-    systemColors: systemColorsActive,
-    platform: Platform.OS,
-  });
 }
 
 function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
@@ -278,41 +259,12 @@ export function HtmlRenderWebView(props: {
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       {loaded && (props.onCite || tool) && !selected ? (
-        <View
-          className="absolute flex-row rounded-xl bg-card shadow-sm"
+        <AnnotationToolbar
+          actions={mobileRenderAnnotationActions(tool, targets, !!props.onCite)}
+          onAction={(id) => (id === "attach" ? attach() : annotate(id))}
+          className="absolute"
           style={{ top: props.nested ? 0 : barOverlap + 8, right: props.nested ? 40 : 8 }}
-        >
-          {mobileRenderAnnotationActions(tool, targets, !!props.onCite).map(
-            ({ id, label, icon, active, disabled }) => {
-              return (
-                <Pressable
-                  key={id}
-                  accessibilityRole="button"
-                  accessibilityLabel={m(label)}
-                  accessibilityState={{ disabled, selected: active }}
-                  disabled={disabled}
-                  onPress={() => (id === "attach" ? attach() : annotate(id))}
-                  className="items-center justify-center rounded-xl"
-                  style={{
-                    width: 44,
-                    height: 44,
-                    backgroundColor: active ? theme.variables["--accent-surface"] : undefined,
-                    opacity: disabled ? 0.4 : 1,
-                  }}
-                >
-                  <SymbolView
-                    name={icon}
-                    size={18}
-                    tintColor={
-                      theme.variables[active ? "--accent-surface-foreground" : "--foreground"]
-                    }
-                    type="monochrome"
-                  />
-                </Pressable>
-              );
-            },
-          )}
-        </View>
+        />
       ) : null}
       {props.onCite && selected ? (
         <Pressable

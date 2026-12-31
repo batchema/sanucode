@@ -8,6 +8,7 @@ internal import UniformTypeIdentifiers
 
 /// The viewer's copy from JS, which translates it; set before each presentation.
 @MainActor private var viewerText = ImageViewerLabels(
+  annotate: nil,
   loadFailed: "This image could not be loaded.", tryAgain: "Try Again", save: "Save image",
   saved: "Saved to Photos", saveFailed: "Could not save image", saveFailedDetail: "Try again.",
   photosDenied: "Allow Sanu Code to add photos in Settings.", ok: "OK", counter: "{position} of {total}")
@@ -17,7 +18,7 @@ extension HybridT3UIKit {
 
   func presentImageViewer(
     items: [ImageViewerItem], selectedIndex: Double, labels: ImageViewerLabels,
-    onDismiss: any Callback<(), Void>
+    onDismiss: any Callback<(Double?), Void>
   ) throws {
     // The source views are UIKit views, so they are only read on the main thread.
     DispatchQueue.main.async { MainActor.assumeIsolated {
@@ -26,12 +27,12 @@ extension HybridT3UIKit {
       Self.imageViewer?.finishImmediately()
       let index = Int(selectedIndex)
       guard items.indices.contains(index), let presenter = topViewController() else {
-        onDismiss.callAndForget()
+        onDismiss.callAndForget(nil)
         return
       }
       let viewer = T3NativeImageViewer(
         sources: items.map { item in item.source.map { $0.view as UIView } },
-        completion: { onDismiss.callAndForget() }
+        completion: { page in onDismiss.callAndForget(page.map(Double.init)) }
       )
       viewer.onFinished = { [weak viewer] in
         if let viewer, Self.imageViewer === viewer { Self.imageViewer = nil }
@@ -59,7 +60,8 @@ private final class WeakView {
 /// once from the tapped thumbnail's own pixels and sharpens when the original arrives, so a slow or
 /// failed load never holds it back.
 final class T3NativeImageViewer: NSObject {
-  private let completion: () -> Void
+  /// The page the reader chose to draw on, or nil for a plain close.
+  private let completion: (Int?) -> Void
   var onFinished: () -> Void = {}
   private let sources: [WeakView]
   private var titles: [String] = []
@@ -81,7 +83,7 @@ final class T3NativeImageViewer: NSObject {
   private var controller: T3ImageViewerController?
   private var finished = false
 
-  init(sources: [UIView?], completion: @escaping () -> Void) {
+  init(sources: [UIView?], completion: @escaping (Int?) -> Void) {
     self.sources = sources.map(WeakView.init)
     self.completion = completion
     super.init()
@@ -239,9 +241,10 @@ final class T3NativeImageViewer: NSObject {
     decodeQueue = nil
     for file in files.compactMap({ $0 }) { Self.remove(file) }
     files.removeAll()
+    let annotatedPage = controller?.annotatedPage
     controller = nil
     onFinished()
-    DispatchQueue.main.async { [completion] in completion() }
+    DispatchQueue.main.async { [completion] in completion(annotatedPage) }
   }
 
   nonisolated private static func copyOriginal(_ url: URL, to destination: URL) async throws -> String? {
@@ -631,6 +634,13 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     primaryAction: UIAction { [weak self] _ in self?.save() })
   private lazy var shareItem = UIBarButtonItem(
     systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
+  /// Closes onto the page to draw on; nil where there is no chat to attach the drawing to.
+  private lazy var annotateItem = viewerText.annotate.map { label in
+    UIBarButtonItem(
+      title: label, image: UIImage(systemName: "pencil.tip.crop.circle"),
+      primaryAction: UIAction { [weak self] _ in self?.annotate() })
+  }
+  private(set) var annotatedPage: Int?
   private static let pageGap: CGFloat = 20
 
   init(titles: [String], selectedIndex: Int) {
@@ -702,7 +712,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
       titles.alignment = .center
       navigationItem.titleView = titles
     }
-    toolbarItems = [.flexibleSpace(), saveItem, shareItem]
+    toolbarItems = [annotateItem, .flexibleSpace(), saveItem, shareItem].compactMap { $0 }
     setContentScrollView(pager, for: .top)
     setContentScrollView(pager, for: .bottom)
   }
@@ -766,11 +776,12 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     updateActions()
   }
 
-  /// Save and Share act on the original, so they wait until the current page shows it.
+  /// Save, Share and Annotate act on the original, so they wait until the current page shows it.
   private func updateActions() {
     let ready = pages[safe: currentIndex]?.isFull == true
     saveItem.isEnabled = ready
     shareItem.isEnabled = ready
+    annotateItem?.isEnabled = ready
   }
 
   // MARK: Transitions
@@ -1041,6 +1052,11 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     let alert = UIAlertController(title: viewerText.saveFailed, message: detail, preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: viewerText.ok, style: .default))
     present(alert, animated: true)
+  }
+
+  private func annotate() {
+    annotatedPage = currentIndex
+    close()
   }
 
   private func share() {

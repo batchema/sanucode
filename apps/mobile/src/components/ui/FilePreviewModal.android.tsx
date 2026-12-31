@@ -172,7 +172,7 @@ function DocumentPreview(props: {
   );
 }
 
-type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
+type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile" | "onAnnotate"> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
 };
@@ -199,6 +199,11 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
         title={source?.name ?? gt`Image`}
         media={mediaActions}
         closeAccessibilityLabel={gt`Close image`}
+        onAnnotate={
+          props.onAnnotate && source?.uri
+            ? () => props.onAnnotate?.(props.source.images.indexOf(source))
+            : undefined
+        }
         onClose={props.onRequestClose}
       />
     </View>
@@ -238,12 +243,16 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const selected = source.images[source.selectedIndex]!;
   const images = source.images.filter((image) => !image.failed);
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
-  if (selected.actionsSource)
+  if (selected.actionsSource || props.onAnnotate)
     return (
       <ImagePreview
         source={gallery}
         onRequestClose={props.onRequestClose}
         onAttachFile={props.onAttachFile}
+        // The gallery leaves out failed images, so map its pages back.
+        onAnnotate={
+          props.onAnnotate && ((index) => props.onAnnotate?.(source.images.indexOf(images[index]!)))
+        }
       />
     );
   return (

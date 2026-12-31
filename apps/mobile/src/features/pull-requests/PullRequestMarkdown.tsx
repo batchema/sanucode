@@ -1,3 +1,4 @@
+import { changeRequestImageOrigin } from "@t3tools/client-runtime/preview-annotation-context";
 import {
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -57,6 +58,8 @@ export function PullRequestMarkdownRepository(props: {
   /** The change request the markdown belongs to, whose host decides what its text links. */
   readonly changeRequest: { readonly provider: string; readonly url: string } | null | undefined;
   readonly params: PullRequestParams;
+  /** What the markdown belongs to when that is not the change request `params` names. */
+  readonly origin?: string;
   readonly children: ReactNode;
 }) {
   const provider = props.changeRequest?.provider;
@@ -72,8 +75,9 @@ export function PullRequestMarkdownRepository(props: {
     projectId: target.input.projectId,
   });
   const cwd = project?.workspaceRoot;
+  const origin = props.origin ?? changeRequestImageOrigin(provider, props.params.number);
   const media = cwd
-    ? { environmentId: target.environmentId, cwd, repository: target.input.repository }
+    ? { environmentId: target.environmentId, cwd, repository: target.input.repository, origin }
     : null;
   return (
     <AutolinksContext value={autolinks}>

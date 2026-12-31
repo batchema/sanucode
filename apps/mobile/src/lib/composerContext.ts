@@ -27,6 +27,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   isImageReferencesOnly,
+  referencedComposerContext,
   sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -207,42 +208,6 @@ export function composerContextEditorTokens(
       end: ref.end,
     })),
   ].sort((a, b) => a.start - b.start);
-}
-
-export function referencedComposerContext(text: string, context?: OrchestrationMessageContext) {
-  if (!context) return undefined;
-  const ids = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
-  for (const record of context.records) {
-    if (
-      ids.has(record.contextId) &&
-      record.kind === "preview-annotation" &&
-      "screenshotContextId" in record &&
-      record.screenshotContextId
-    ) {
-      ids.add(record.screenshotContextId);
-    }
-  }
-  const records = context.records.filter((record) => ids.has(record.contextId));
-  if (records.length === 0) return undefined;
-  return records.length === context.records.length ? context : { version: 1 as const, records };
-}
-
-/** Uploads change attachment ids; keep context bindings attached to the same ordered file. */
-export function uploadedComposerContext(
-  context: OrchestrationMessageContext | undefined,
-  drafts: readonly { readonly id: string }[],
-  uploaded: readonly { readonly id?: string }[],
-): OrchestrationMessageContext | undefined {
-  if (!context) return undefined;
-  const ids = new Map(drafts.map((draft, index) => [draft.id, uploaded[index]?.id]));
-  return {
-    version: 1,
-    records: context.records.map((record) =>
-      "attachmentId" in record
-        ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
-        : record,
-    ),
-  };
 }
 
 export function serializeComposerMessageForServer(

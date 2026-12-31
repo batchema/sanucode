@@ -241,6 +241,11 @@ When a preview asks for a file password, enter it and select **Unlock**. T3 Code
 
 Select an image or video attachment or link to preview it.
 
+Choose the pencil in the image viewer to mark up an image for the agent. It works on images in
+messages, pull requests, issues, and workspace files. Draw or drag out a region, add a comment, and
+choose **Attach**. A marked-up copy joins your draft and the original stays as it is. On web and
+desktop you can attach a comment without drawing.
+
 - **Web and desktop**: Right-click media to save it or copy its path/URL.
 - **Desktop**: Right-click media or any file link and choose **Copy file** to paste the file itself into Finder, Explorer, or another app. A file on a remote environment is downloaded first. On Linux with Wayland, return to T3 Code if you switched away during the download; the copy finishes then.
 - **Mobile**: Long-press a thumbnail and choose **Save or share**.

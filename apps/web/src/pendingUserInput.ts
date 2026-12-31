@@ -20,11 +20,8 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import {
-  previewAnnotationContextRecord,
-  reviewCommentContextRecord,
-  terminalContextRecord,
-} from "./lib/composerContextRecords";
+import { previewAnnotationContextRecord } from "@t3tools/client-runtime/preview-annotation-context";
+import { reviewCommentContextRecord, terminalContextRecord } from "./lib/composerContextRecords";
 import type { TerminalContextDraft } from "./lib/terminalContext";
 import type { ReviewCommentContext } from "./reviewCommentContext";
 

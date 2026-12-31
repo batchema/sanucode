@@ -57,6 +57,7 @@ import {
   moveDraftImports,
   readDraftAttachments,
   uploadAttachmentsForSend,
+  uploadedContextRecords,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
@@ -562,9 +563,10 @@ export async function saveQueuedRunEdit(
                 version: 1,
                 records: [
                   ...new Map(
-                    [...keptRecords, ...addedRecords].map(
-                      (record) => [record.contextId, record] as const,
-                    ),
+                    [
+                      ...keptRecords,
+                      ...uploadedContextRecords(addedRecords, added, uploaded.references),
+                    ].map((record) => [record.contextId, record] as const),
                   ).values(),
                 ],
               },

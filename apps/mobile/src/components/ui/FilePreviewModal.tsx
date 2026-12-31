@@ -1,3 +1,4 @@
+import { annotateRender } from "@t3tools/client-runtime/html-render-citation";
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
 import { useMessages, msg, useGT } from "gt-react-native";
@@ -30,7 +31,8 @@ const NativeControls = requireNativeModule<{
     selectedIndex: number,
     sourceIdentifiers: readonly string[],
     identifier: string,
-  ): Promise<void>;
+    annotateLabel: string | null,
+  ): Promise<number | null>;
   updateFile(identifier: string, index: number, uri: string | null): Promise<void>;
   dismissFile(identifier: string): Promise<void>;
   isFilePreviewFinished(identifier: string): boolean;
@@ -49,6 +51,8 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const delivered = useRef<(string | null | undefined)[]>([]);
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onPresent = useEffectEvent((isFinished: () => boolean) => props.onPresent?.(isFinished));
+  const readAnnotateLabel = useEffectEvent(() => (props.onAnnotate ? m(annotateRender) : null));
+  const onAnnotate = useEffectEvent((index: number) => props.onAnnotate?.(index));
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
     else
@@ -58,7 +62,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the native file preview and dismisses it on cleanup
   useEffect(() => {
     let canceled = false;
-    let presentation: Promise<void>;
+    let presentation: Promise<number | null | void>;
     // Images hand over before every URL resolves; other files must download first so Quick Look can refuse them.
     if (presented.kind === "image") {
       const { images, selectedIndex } = presented;
@@ -72,6 +76,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
         identifier,
+        readAnnotateLabel(),
       );
     } else {
       const { uri, name, sourceIdentifier, webLink } = presented;
@@ -88,8 +93,10 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       .catch((error: unknown) => {
         if (!canceled) onOpenError(error);
       })
-      .finally(() => {
-        if (!canceled) onRequestClose();
+      .then((annotatedPage) => {
+        if (canceled) return;
+        if (typeof annotatedPage === "number") onAnnotate(annotatedPage);
+        else onRequestClose();
       });
     return () => {
       canceled = true;
