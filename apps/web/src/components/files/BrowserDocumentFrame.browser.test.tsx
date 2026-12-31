@@ -121,6 +121,47 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
   });
 
+  it("keeps a render's marks separate from the user's comment until Attach", async () => {
+    const html = injectHtmlRenderBootstrap(
+      '<!doctype html><body style="margin:0"><button id="peak" style="width:100%;height:96px">Wednesday</button></body>',
+    );
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = vi.fn(() => true);
+    await using screen = await render(
+      <div className="relative h-60 w-96">
+        <HtmlRenderDocument src={src} title="Chart" className="block size-full" onCite={onCite} />
+      </div>,
+    );
+    const button = (name: string) => screen.getByRole("button", { name, exact: true });
+    await button("Annotate").click();
+    await expect.element(button("Draw freehand")).toHaveAttribute("aria-pressed", "true");
+    const frame = screen.getByTitle("Chart");
+    const outer = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const box = frame.element().getBoundingClientRect();
+    for (const type of ["mousePressed", "mouseReleased"] as const) {
+      await cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: outer.left + box.left + 48,
+        y: outer.top + box.top + 48,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    }
+    await expect.element(button("Attach")).toBeEnabled();
+    expect(onCite).not.toHaveBeenCalled();
+    await screen.getByRole("textbox", { name: "Add comment" }).fill("Label the peak");
+    await button("Attach").click();
+    expect(onCite).toHaveBeenCalledWith(
+      expect.stringMatching(/Chart[\s\S]*Drawing.*#peak Wednesday/),
+      "Label the peak",
+    );
+    await expect.element(button("Annotate")).toBeVisible();
+  });
+
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();

@@ -12,6 +12,7 @@ import {
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
+  ANNOTATION_METHOD,
   SELECTION_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
@@ -655,4 +656,24 @@ export function readHtmlRenderSelection(data: unknown) {
   )
     return undefined;
   return text.trim() ? { text, left, top, bottom } : null;
+}
+
+export type HtmlRenderTool = "draw" | "select" | "region";
+
+export function htmlRenderAnnotationMessage(action: HtmlRenderTool | "undo" | "cancel") {
+  return { jsonrpc: "2.0", method: ANNOTATION_METHOD, params: { action } };
+}
+
+export function readHtmlRenderAnnotation(data: unknown) {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (
+    jsonrpc !== "2.0" ||
+    method !== ANNOTATION_METHOD ||
+    typeof params !== "object" ||
+    params === null
+  )
+    return undefined;
+  const { text } = params as Record<string, unknown>;
+  return typeof text === "string" && text.length <= 7600 ? text : undefined;
 }

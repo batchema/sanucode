@@ -52,11 +52,17 @@ const startAnnotation = (): ShadowRoot => {
   return shadowRoot;
 };
 
+const startSelection = () => {
+  const root = startAnnotation();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV" }));
+  return root;
+};
+
 const pickAndAttach = async (element: Element, edit?: (root: ShadowRoot) => void) => {
   ipcSend.calls.length = 0;
   document.elementsFromPoint = () => [element];
   using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
-  const shadowRoot = startAnnotation();
+  const shadowRoot = startSelection();
   element.dispatchEvent(
     new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
   );
@@ -85,7 +91,7 @@ it("restores an edited element's inline !important style when the annotation is 
   element.style.cssText = "opacity: 0.5 !important; color: red";
   document.body.append(element);
   document.elementsFromPoint = () => [element];
-  const shadowRoot = startAnnotation();
+  const shadowRoot = startSelection();
   element.dispatchEvent(
     new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
   );
@@ -168,11 +174,11 @@ it("keeps the tool while typing a tool key in the comment", () => {
   comment.focus();
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
 });
 
 it("switches tools by physical key on a non-Latin layout, but not for punctuation", () => {
-  startAnnotation();
+  startSelection();
 
   window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", code: "KeyE" }));
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
@@ -272,7 +278,7 @@ it("keeps the hover outline on the element under the pointer when the page scrol
   let top = 200;
   element.getBoundingClientRect = () => new DOMRect(10, top, 100, 50);
   document.elementsFromPoint = () => [element];
-  const shadowRoot = startAnnotation();
+  const shadowRoot = startSelection();
   element.dispatchEvent(
     new PointerEvent("pointermove", { clientX: 20, clientY: 210, bubbles: true }),
   );
@@ -314,7 +320,7 @@ it("outlines all of a hovered popup item, not just the part inside the scroll bo
   const item = popup.appendChild(document.createElement("label"));
   item.getBoundingClientRect = () => new DOMRect(10, 10, 320, 40);
   document.elementsFromPoint = () => [item, popup, scroller];
-  const shadowRoot = startAnnotation();
+  const shadowRoot = startSelection();
 
   item.dispatchEvent(new PointerEvent("pointermove", { clientX: 20, clientY: 20, bubbles: true }));
 
@@ -345,7 +351,7 @@ it("still clips a hovered item in a fixed menu to the transformed container that
   const item = menu.appendChild(document.createElement("div"));
   item.getBoundingClientRect = () => new DOMRect(150, 10, 120, 40);
   document.elementsFromPoint = () => [item, menu, container];
-  const shadowRoot = startAnnotation();
+  const shadowRoot = startSelection();
 
   item.dispatchEvent(new PointerEvent("pointermove", { clientX: 175, clientY: 25, bubbles: true }));
 
@@ -374,7 +380,7 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   const item = wrapper.appendChild(document.createElement("button"));
   item.getBoundingClientRect = () => new DOMRect(100, 200, 128, 42);
   document.elementsFromPoint = () => [item, wrapper];
-  const shadowRoot = startAnnotation();
+  const shadowRoot = startSelection();
 
   item.dispatchEvent(
     new PointerEvent("pointermove", { clientX: 120, clientY: 220, bubbles: true }),

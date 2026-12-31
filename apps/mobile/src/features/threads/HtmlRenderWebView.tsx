@@ -1,6 +1,10 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import {
   HTML_RENDER_CITE_HEIGHT,
+  attachAnnotation,
+  mobileRenderAnnotationActions,
+  annotationComment,
+  htmlRenderAnnotationText,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -10,6 +14,9 @@ import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
   readHtmlRenderSelection,
+  readHtmlRenderAnnotation,
+  htmlRenderAnnotationMessage,
+  type HtmlRenderTool,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -18,7 +25,7 @@ import {
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
   Dimensions,
@@ -44,7 +51,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
 const ROW_BOTTOM_MARGIN = 8;
-const ACTION_ROW_HEIGHT = 32;
+const ACTION_ROW_HEIGHT = 48;
 const FULL_SCREEN_GUTTER = 16;
 
 export function htmlRenderRowHeight(frameHeight: number) {
@@ -115,12 +122,13 @@ const withoutFragment = (url: string) => url.split("#", 1)[0];
 export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string, comment?: string) => boolean) | undefined;
   readonly nested: boolean;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useFormattingLocale();
   const [selected, setSelected] = useState("");
   const barOverlap = useBarOverlap();
@@ -143,7 +151,30 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = theme;
     postTheme(webView.current, theme);
   }, [theme]);
+  const [tool, setTool] = useState<HtmlRenderTool | null>(null);
+  const [targets, setTargets] = useState("");
+  const annotate = (action: HtmlRenderTool | "cancel" | "undo") => {
+    if (action !== "undo") setTool(action === "cancel" ? null : action);
+    if (!tool || action === "cancel") setTargets("");
+    setSelected("");
+    const message = htmlRenderAnnotationMessage(action);
+    webView.current?.injectJavaScript(`window.postMessage(${JSON.stringify(message)}, "*"); true;`);
+  };
+  const attach = () => {
+    const onConfirm = (comment: string) => {
+      if (props.onCite?.(htmlRenderAnnotationText(props.title, targets), comment))
+        annotate("cancel");
+    };
+    void Dialog.prompt({
+      title: m(annotationComment),
+      initialValue: "",
+      confirmText: m(attachAnnotation),
+      onConfirm,
+    });
+  };
   const restart = () => {
+    setTool(null);
+    setTargets("");
     crashes.current += 1;
     if (crashes.current > 1) {
       props.onLoadError?.();
@@ -163,7 +194,7 @@ export function HtmlRenderWebView(props: {
       collapsable={false}
       style={
         props.nested
-          ? { flex: 1 }
+          ? { flex: 1, paddingTop: ACTION_ROW_HEIGHT }
           : {
               flex: 1,
               paddingHorizontal: FULL_SCREEN_GUTTER,
@@ -182,7 +213,7 @@ export function HtmlRenderWebView(props: {
         bounces={!props.nested}
         showsVerticalScrollIndicator={!props.nested}
         showsHorizontalScrollIndicator={!props.nested}
-        scrollEnabled={scrollable}
+        scrollEnabled={!tool && scrollable}
         decelerationRate={webViewDecelerationRate}
         // Android's patched WebView always keeps horizontal drags. Only pages
         // with vertical overflow hold vertical drags until they reach an edge.
@@ -223,6 +254,11 @@ export function HtmlRenderWebView(props: {
             setPreview(image);
             return;
           }
+          if (tool) {
+            const targets = readHtmlRenderAnnotation(message);
+            if (targets !== undefined) setTargets(targets);
+            return;
+          }
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
           if (selection && props.nested) {
@@ -230,7 +266,7 @@ export function HtmlRenderWebView(props: {
               setCiteTop(
                 htmlRenderCiteTop({
                   selection,
-                  frame: { top, height },
+                  frame: { top: top + ACTION_ROW_HEIGHT, height: height - ACTION_ROW_HEIGHT },
                   screen: { top: 0, height: Dimensions.get("window").height },
                 }),
               ),
@@ -241,12 +277,49 @@ export function HtmlRenderWebView(props: {
         }}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
+      {loaded && (props.onCite || tool) && !selected ? (
+        <View
+          className="absolute flex-row rounded-xl bg-card shadow-sm"
+          style={{ top: props.nested ? 0 : barOverlap + 8, right: props.nested ? 40 : 8 }}
+        >
+          {mobileRenderAnnotationActions(tool, targets, !!props.onCite).map(
+            ({ id, label, icon, active, disabled }) => {
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityLabel={m(label)}
+                  accessibilityState={{ disabled, selected: active }}
+                  disabled={disabled}
+                  onPress={() => (id === "attach" ? attach() : annotate(id))}
+                  className="items-center justify-center rounded-xl"
+                  style={{
+                    width: 44,
+                    height: 44,
+                    backgroundColor: active ? theme.variables["--accent-surface"] : undefined,
+                    opacity: disabled ? 0.4 : 1,
+                  }}
+                >
+                  <SymbolView
+                    name={icon}
+                    size={18}
+                    tintColor={
+                      theme.variables[active ? "--accent-surface-foreground" : "--foreground"]
+                    }
+                    type="monochrome"
+                  />
+                </Pressable>
+              );
+            },
+          )}
+        </View>
+      ) : null}
       {props.onCite && selected ? (
         <Pressable
           accessibilityRole="button"
           className="absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
           style={{
-            top: props.nested ? citeTop : barOverlap + 8,
+            top: props.nested ? citeTop + ACTION_ROW_HEIGHT : barOverlap + 8,
             minHeight: HTML_RENDER_CITE_HEIGHT,
           }}
           onPress={() => {
@@ -284,7 +357,7 @@ function NewSessionListener(props: {
 }
 
 export function ThreadHtmlRender(props: {
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string, comment?: string) => boolean) | undefined;
   readonly citeItemId: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -333,36 +406,7 @@ export function ThreadHtmlRender(props: {
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
-      <View style={{ height: ACTION_ROW_HEIGHT }} className="flex-row items-start justify-end">
-        {uri !== null && !failed ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Open ${{ title }}`}
-            hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-            onPress={() =>
-              navigation.navigate("ThreadAttachment", {
-                environmentId: String(props.environmentId),
-                threadId: String(props.threadId),
-                attachmentId,
-                name: fileName,
-                mimeType: "text/html",
-                sizeBytes: "0",
-                htmlRender: "1",
-                ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
-              })
-            }
-          >
-            <SymbolView
-              name="arrow.up.left.and.arrow.down.right"
-              size={12}
-              tintColor={props.iconColor}
-              type="monochrome"
-            />
-          </Pressable>
-        ) : null}
-      </View>
-      <View style={{ height }}>
+      <View style={{ height: height + ACTION_ROW_HEIGHT }}>
         {uri !== null && !failed ? (
           <HtmlRenderWebView
             key={`${uri}:${attempt}`}
@@ -399,6 +443,35 @@ export function ThreadHtmlRender(props: {
             <AppActivityIndicator />
           </View>
         )}
+      </View>
+      <View className="absolute right-0 top-2">
+        {uri !== null && !failed ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Open ${{ title }}`}
+            hitSlop={8}
+            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+            onPress={() =>
+              navigation.navigate("ThreadAttachment", {
+                environmentId: String(props.environmentId),
+                threadId: String(props.threadId),
+                attachmentId,
+                name: fileName,
+                mimeType: "text/html",
+                sizeBytes: "0",
+                htmlRender: "1",
+                ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
+              })
+            }
+          >
+            <SymbolView
+              name="arrow.up.left.and.arrow.down.right"
+              size={12}
+              tintColor={props.iconColor}
+              type="monochrome"
+            />
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
