@@ -691,6 +691,7 @@ private constructor(
   private fun actionIconName(systemImage: String?): String? = when (systemImage) {
     "plus" -> "ic_t3_plus"
     "checkmark" -> "ic_t3_check"
+    "pencil" -> "ic_pierre_pencil"
     "arrow.clockwise" -> "ic_t3_refresh"
     "folder" -> "ic_t3_folder"
     "person.2" -> "ic_t3_users"

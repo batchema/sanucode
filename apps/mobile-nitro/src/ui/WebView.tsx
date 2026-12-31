@@ -10,6 +10,7 @@ interface NativeProps extends SharedViewProps {
   ephemeral?: boolean;
   nested?: boolean;
   scrollEnabled?: boolean;
+  blocksBackSwipe?: boolean;
   injectedScript?: string;
   mediaPlaybackRequiresUserAction?: boolean;
 }
@@ -43,6 +44,9 @@ const NativeWebViewHost = registerView("WebView", () => new NativeWebView(), {
   scrollEnabled: (view, value) => {
     view.scrollEnabled = value ?? true;
   },
+  blocksBackSwipe: (view, value) => {
+    view.blocksBackSwipe = value ?? false;
+  },
   injectedScript: (view, value) => {
     view.injectedScript = value ?? "";
   },
@@ -59,7 +63,7 @@ export type RunScript = (source: string) => void;
 
 export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> {
   readonly source: WebViewSource;
-  /** Top-frame documents the view may show; `source.url` is always allowed. */
+  /** Top-frame documents the view may show; the `source` is always allowed. */
   readonly allowedURLs?: ReadonlyArray<string>;
   /** Links the user taps away from allowed pages, and new windows, open in Safari. */
   readonly opensLinksExternally?: boolean;
@@ -68,6 +72,8 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   /** Inside a scrolling list: no bounce, scroll indicators or safe-area inset. */
   readonly nested?: boolean;
   readonly scrollEnabled?: boolean;
+  /** Drags belong to the page, as drawing needs, so they never start the iOS back swipe. */
+  readonly blocksBackSwipe?: boolean;
   /** Runs in the top frame once each document loads. Read on the first load only. */
   readonly injectedScript?: string;
   /** False lets media play without a tap. Read on the first load only. */
@@ -112,6 +118,8 @@ export function WebView(props: WebViewProps) {
   });
   const allowed = [...(props.allowedURLs ?? [])];
   if (props.source.url !== undefined) allowed.push(props.source.url);
+  // Markup loads as a navigation to its base, which iOS checks against the same list.
+  if (props.source.html !== undefined) allowed.push(props.source.baseURL ?? "about:blank");
   return (
     <NativeWebViewHost
       layout={props.layout}
@@ -123,6 +131,7 @@ export function WebView(props: WebViewProps) {
       ephemeral={props.ephemeral ?? false}
       nested={props.nested ?? false}
       scrollEnabled={props.scrollEnabled ?? true}
+      blocksBackSwipe={props.blocksBackSwipe ?? false}
       injectedScript={props.injectedScript ?? ""}
       mediaPlaybackRequiresUserAction={props.mediaPlaybackRequiresUserAction ?? true}
       ref={attach}

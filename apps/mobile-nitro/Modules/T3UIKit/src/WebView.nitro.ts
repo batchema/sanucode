@@ -29,6 +29,8 @@ export declare class WebView extends View {
   /** Inside a scrolling list: no bounce, scroll indicators or safe-area content inset. */
   nested: boolean;
   scrollEnabled: boolean;
+  /** Drags belong to the page, as drawing needs, so they never start the iOS back swipe. */
+  blocksBackSwipe: boolean;
   /** Runs in the top frame once each document has loaded. */
   injectedScript: string;
   /** False lets media play without a tap, as the preview stream's picture in picture needs. */

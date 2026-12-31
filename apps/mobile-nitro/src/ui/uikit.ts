@@ -1,4 +1,5 @@
 import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
+import { annotateRender } from "@t3tools/client-runtime/html-render-citation";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -66,7 +67,8 @@ export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffe
 export function presentImageViewer(
   items: ImageViewerItem[],
   selectedIndex: number,
-  onDismiss: () => void,
+  onDismiss: (annotatedPage: number | undefined) => void,
+  canAnnotate: boolean,
 ): void {
   native ??= new T3UIKit();
   const position = "{position}";
@@ -75,6 +77,7 @@ export function presentImageViewer(
     items,
     selectedIndex,
     {
+      ...(canAnnotate ? { annotate: m(annotateRender) } : {}),
       loadFailed: m(msg("This image could not be loaded.")),
       tryAgain: m(msg("Try Again")),
       save: m(msg("Save image")),

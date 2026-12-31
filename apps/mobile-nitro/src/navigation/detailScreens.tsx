@@ -43,6 +43,8 @@ import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
 import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
+import { ImageAnnotationScreen } from "../features/thread/ImageAnnotationScreen.tsx";
+import { annotateRender } from "@t3tools/client-runtime/html-render-citation";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
 import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
@@ -261,6 +263,11 @@ export function detailScreens(m: MessageResolver) {
         name="ImagePreview"
         component={ImagePreviewScreen}
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="ImageAnnotation"
+        component={ImageAnnotationScreen}
+        options={{ title: m(annotateRender) }}
       />
       <DetailStack.Screen
         name="GitOverview"

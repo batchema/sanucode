@@ -108,7 +108,11 @@ export async function downloadMedia(src: string, name: string): Promise<void> {
 }
 
 export async function readMediaPng(src: string): Promise<Blob> {
-  const blob = await readMediaBlob(src);
+  return pngFromImageBlob(await readMediaBlob(src));
+}
+
+/** `minEdge` draws a vector larger than the size it declares; bitmaps keep their own. */
+export async function pngFromImageBlob(blob: Blob, minEdge = 0): Promise<Blob> {
   if (blob.type.split(";", 1)[0] === "image/png") return blob;
 
   const url = URL.createObjectURL(blob);
@@ -126,7 +130,9 @@ export async function readMediaPng(src: string): Promise<Blob> {
       );
     }
     const m = await getMessages();
-    const { naturalWidth: width, naturalHeight: height } = image;
+    const scale = Math.max(1, minEdge / Math.max(image.naturalWidth, image.naturalHeight, 1));
+    const width = Math.round(image.naturalWidth * scale);
+    const height = Math.round(image.naturalHeight * scale);
     if (width <= 0 || height <= 0 || width * height > 64_000_000) {
       throw new Error(
         m(msg("This image is too large or has no usable dimensions. Try saving it instead.")),
@@ -137,7 +143,7 @@ export async function readMediaPng(src: string): Promise<Blob> {
     canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) throw new Error(m(msg("Image copying is unavailable in this browser.")));
-    context.drawImage(image, 0, 0);
+    context.drawImage(image, 0, 0, width, height);
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (png) =>

@@ -306,10 +306,13 @@ export function ComposerContextSheet(props: {
             {record.kind === "preview-annotation" ? (
               <>
                 <ContextField
-                  label={gt({ context: "web page" })`Page`}
+                  label={gt({ context: "page or image an annotation was drawn on" })`Source`}
                   value={record.pageTitle ?? record.pageUrl}
                 />
-                <ContextField label={gt`URL`} value={record.pageUrl} />
+                <ContextField
+                  label={/^https?:/i.test(record.pageUrl) ? gt`URL` : gt`Path`}
+                  value={record.pageUrl}
+                />
                 <ContextField label={gt({ context: "noun" })`Comment`} value={record.comment} />
                 <ContextField
                   label={gt({ context: "selected part of a web page" })`Selection`}

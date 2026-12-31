@@ -8,10 +8,12 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  buildMessageContext,
   previewAnnotationContextRecord,
-  previewAnnotationFromRecord,
   previewAnnotationTargetText,
+} from "@t3tools/client-runtime/preview-annotation-context";
+import {
+  buildMessageContext,
+  previewAnnotationFromRecord,
   resolveUserMessageContext,
   selectedMessageContextFragment,
   reviewCommentContextRecord,

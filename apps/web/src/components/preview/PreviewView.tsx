@@ -44,8 +44,10 @@ import {
   useThreadRecentHistory,
 } from "~/browserHistoryStore";
 import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerDraftStore";
-import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
-import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
+import {
+  annotationImageAttachment,
+  capturePreviewAnnotationScreenshot,
+} from "~/lib/previewAnnotation";
 import { ensureLocalApi } from "~/localApi";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getClientSettings } from "~/hooks/useSettings";
@@ -964,7 +966,14 @@ export function PreviewView({
     const capture = capturePreviewAnnotationScreenshot(picked);
     const cropDropped = screenshotFailed || capture.status === "failed";
     const annotation = capture.status === "failed" ? { ...picked, screenshot: null } : picked;
-    if (capture.status === "captured") await readComposerImageBytes(capture.file);
+    const image =
+      capture.status === "captured" && annotation.screenshot
+        ? await annotationImageAttachment(
+            annotation.id,
+            capture.file,
+            annotation.screenshot.dataUrl,
+          )
+        : null;
     addPreviewAnnotation(threadRef, annotation);
     if (cropDropped) {
       toastManager.add(
@@ -975,19 +984,6 @@ export function PreviewView({
         }),
       );
     }
-    const screenshotFile = capture.status === "captured" ? capture.file : null;
-    const image =
-      screenshotFile && annotation.screenshot
-        ? ({
-            type: "image",
-            id: annotation.id,
-            name: screenshotFile.name,
-            mimeType: screenshotFile.type,
-            sizeBytes: screenshotFile.size,
-            previewUrl: annotation.screenshot.dataUrl,
-            file: screenshotFile,
-          } satisfies ComposerImageAttachment)
-        : null;
     if (image) {
       addImage(threadRef, image);
     }

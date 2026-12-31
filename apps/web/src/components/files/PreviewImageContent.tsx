@@ -1,3 +1,4 @@
+import type { MediaReference } from "@t3tools/client-runtime/media-reference";
 import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
@@ -18,6 +19,7 @@ export default function PreviewImageContent(props: {
   readonly mimeType?: string;
   readonly onError?: (message: string) => void;
   readonly isLocalFile?: boolean;
+  readonly reference?: MediaReference;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -219,6 +221,7 @@ export default function PreviewImageContent(props: {
                   name: props.name,
                   src: props.src,
                   copyImageSrc: natural.src,
+                  ...(props.reference ? { reference: props.reference } : {}),
                 },
               },
             ],

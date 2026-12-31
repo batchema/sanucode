@@ -1328,9 +1328,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     items: Array<ImageViewerItem>,
     selectedIndex: Double,
     labels: ImageViewerLabels,
-    onDismiss: Callback<() -> Unit>,
+    onDismiss: Callback<(annotatedPage: Double?) -> Unit>,
   ) {
-    onDismiss.callAndForget()
+    onDismiss.callAndForget(null)
   }
 
   override fun updateImageViewer(index: Double, url: String) {}

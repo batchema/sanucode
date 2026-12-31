@@ -1,3 +1,10 @@
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import {
+  uploadedComposerContext,
+  withoutMissingAttachments,
+} from "@t3tools/shared/composerContextReferences";
+import type { AnnotatedImage } from "@t3tools/shared/htmlRender";
+import { decodeDataImageUri } from "../ui/dataImageUri.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
@@ -30,6 +37,7 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
   type PastedTextAttachmentSource,
@@ -560,6 +568,16 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   return yield* queue.upload(request);
 });
 
+/** `records` naming the uploaded files; an image the user has since removed takes its record along. */
+export function uploadedContextRecords(
+  records: ReadonlyArray<ComposerContextRecord>,
+  sent: ReadonlyArray<DraftAttachment>,
+  references: ReadonlyArray<ChatAttachment>,
+): ReadonlyArray<ComposerContextRecord> {
+  const kept = withoutMissingAttachments(records, (id) => !sent.some((file) => file.id === id));
+  return uploadedComposerContext({ version: 1, records: kept }, sent, references)!.records;
+}
+
 /** Uploads the attachments and resolves their message references in order, or an error to show. */
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,
@@ -615,15 +633,18 @@ let picker: T3UIKit | undefined;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.
 const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
 
+/** The longest side an attached image keeps; undefined when the user turned resizing off. */
+export function attachedImageMaxEdge(): number | undefined {
+  return readPreferences().resizeImageAttachments ? IMAGE_ATTACHMENT_MAX_EDGE : undefined;
+}
+
 function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
   const includeVideos = maxVideoBytes > 0;
   return {
     selectionLimit,
     includeVideos,
     maxImageBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-    maxImageEdge: readPreferences().resizeImageAttachments
-      ? IMAGE_ATTACHMENT_MAX_EDGE
-      : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
+    maxImageEdge: attachedImageMaxEdge() ?? UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
     maxVideoBytes,
     shutterLabel: includeVideos
@@ -835,6 +856,50 @@ async function importPastedImages(
     setDraft(target.key, target.environmentId, [...current, ...kept]);
   }
   if (problems.length > 0) fail(problems.join("\n\n"));
+}
+
+/** Adds a marked-up image to the draft. Resolves the attachment and the draft it joined, or an error. */
+export const addAnnotatedImage = trackImport("paste", importAnnotatedImage);
+
+async function importAnnotatedImage(
+  input: {
+    readonly key: string;
+    readonly environmentId: EnvironmentId;
+    readonly existingCount: number;
+    readonly name: string;
+    readonly image: AnnotatedImage;
+    readonly signal: AbortSignal;
+  },
+  readTarget: () => ImportTarget<typeof input> | null,
+): Promise<
+  { readonly key: string; readonly attachment: DraftAttachment } | { readonly error: string }
+> {
+  const { image, name } = input;
+  const bytes = decodeDataImageUri(image.dataUrl);
+  if (bytes === null) return { error: mNow(msg("Try again.")) };
+  const id = randomUUID();
+  const path = `composer-attachments/${id}-${name.replace(/[^\w.-]+/g, "_")}`;
+  await t3Platform().writeCacheFileBytes(path, bytes);
+  const attachment: DraftAttachment = {
+    id,
+    kind: "image",
+    path,
+    name,
+    mimeType: image.mimeType,
+    sizeBytes: bytes.byteLength,
+    width: image.width,
+    height: image.height,
+    thumbnailPath: "",
+  };
+  const target = input.signal.aborted ? null : readTarget();
+  const attached = target === null ? [] : readDraftAttachments(target.key);
+  const kept = target?.moved ? 0 : input.existingCount;
+  if (target === null || kept + attached.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    discardAttachmentFiles([attachment]);
+    return { error: mNow(target === null ? msg("Try again.") : ATTACHMENT_LIMIT_MESSAGE) };
+  }
+  setDraft(target.key, target.environmentId ?? input.environmentId, [...attached, attachment]);
+  return { key: target.key, attachment };
 }
 
 /**

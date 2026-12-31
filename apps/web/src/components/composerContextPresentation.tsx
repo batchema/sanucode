@@ -35,11 +35,13 @@ import {
 import { useAttachmentUploadProgress } from "~/hooks/useAttachmentUploadProgress";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import {
+  previewAnnotationContextId,
+  previewAnnotationContextLabel,
+} from "@t3tools/client-runtime/preview-annotation-context";
+import {
   fileContextReference,
   imageContextReference,
   isPullRequestSummaryContext,
-  previewAnnotationContextId,
-  previewAnnotationContextLabel,
   pullRequestContextDisplayState,
   pullRequestContextKindLabel,
   reviewCommentContextId,
@@ -546,7 +548,7 @@ function ComposerPreviewAnnotationDetails({
       {screenshotUrl ? (
         <img
           src={screenshotUrl}
-          alt={gt`Annotated preview crop`}
+          alt={gt`Annotated image`}
           className="max-h-64 w-full border-border/70 border-b bg-muted object-contain"
         />
       ) : (

@@ -1,3 +1,4 @@
+import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -8,6 +9,8 @@ export interface PullRequestMediaLocation {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly repository?: string;
+  /** The pull request or issue the text belongs to, for an image marked up from it. */
+  readonly origin?: string;
 }
 
 /** Keep the original resource identity so previewers can resolve and renew its capability. */
@@ -30,7 +33,12 @@ export function pullRequestImageSource(
   url: string,
   location: PullRequestMediaLocation | null,
 ): FilePreviewItem {
-  return { kind: "image", ...pullRequestMediaSource(url, location) };
+  return {
+    kind: "image",
+    reference: mediaUrlReference(url),
+    origin: location?.origin,
+    ...pullRequestMediaSource(url, location),
+  };
 }
 
 /**

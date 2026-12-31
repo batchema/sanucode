@@ -19,7 +19,7 @@ import {
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
 import {
-  collectComposerContextReferences,
+  referencedComposerContext,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
@@ -313,13 +313,13 @@ export function addComposerDraftRecord(key: string, record: ComposerContextRecor
   return true;
 }
 
-/** The records whose chips `text` still names, as the context its send carries. */
+/** The records whose chips `text` still names, and their screenshots, as the context its send carries. */
 export function composerDraftContext(
   key: string,
   text: string,
 ): ReadonlyArray<ComposerContextRecord> {
-  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
-  return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
+  const { records } = readComposerDraft(key);
+  return referencedComposerContext(text, { version: 1, records })?.records ?? [];
 }
 
 export function clearComposerDraft(key: string): void {

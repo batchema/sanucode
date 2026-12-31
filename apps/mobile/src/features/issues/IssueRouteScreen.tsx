@@ -1,3 +1,4 @@
+import { issueImageOrigin } from "@t3tools/client-runtime/preview-annotation-context";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
@@ -610,6 +611,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
         number: 0,
       }}
       changeRequest={detail ? { provider: detail.tracker, url: detail.url } : null}
+      origin={issueImageOrigin(issue?.displayKey ?? params.issueKey)}
     >
       <View className="flex-1 bg-screen">
         <AppBar

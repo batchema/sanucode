@@ -1,3 +1,9 @@
+import {
+  annotatedImageName,
+  imageAnnotationContext,
+  type AnnotatedImageSource,
+} from "@t3tools/client-runtime/preview-annotation-context";
+import type { AnnotatedImage } from "@t3tools/shared/htmlRender";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -46,6 +52,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -98,6 +105,7 @@ import {
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
+  addAnnotatedImage,
   addPastedImages,
   addPastedTextAttachment,
   addVoiceRecording,
@@ -112,12 +120,14 @@ import {
   takeDraftAttachments,
   trackDraftImport,
   uploadAttachmentsForSend,
+  uploadedContextRecords,
   useAttachmentUploadStatuses,
   useDraftAttachments,
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
+  addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
   flushComposerDrafts,
@@ -206,7 +216,8 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { randomUUID } from "../../platform/native.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
@@ -596,6 +607,52 @@ export function queueComposerDraft(
   }
   if (mode === "replace") globalVoiceSession.cancel(key);
   writeDraft(key, key, text);
+}
+
+/** Adds a marked-up image and its comment to the draft the thread's composer shows. */
+export async function insertImageAnnotation(
+  ref: ScopedThreadRef,
+  input: {
+    readonly source: AnnotatedImageSource;
+    readonly image: AnnotatedImage;
+    readonly comment: string;
+    /** Aborts when the drawing is closed. */
+    readonly signal: AbortSignal;
+  },
+): Promise<{ readonly error: string | null }> {
+  const composerKey = draftKeyOf(ref);
+  const draftKey = composerDraftKey(ref);
+  const { source, image, comment } = input;
+  const added = await addAnnotatedImage({
+    key: draftKey,
+    environmentId: ref.environmentId,
+    existingCount: readQueuedEditAttachmentCount(ref, draftKey),
+    name: annotatedImageName(source.name, image.mimeType),
+    image,
+    signal: input.signal,
+  });
+  if ("error" in added) return added;
+  const { key, attachment } = added;
+  const { record, screenshot } = imageAnnotationContext({
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    image: source,
+    comment,
+    marks: image,
+    attachment,
+  });
+  if (!addComposerDraftRecord(key, screenshot) || !addComposerDraftRecord(key, record)) {
+    removeDraftAttachment(key, ref.environmentId, attachment.id);
+    return {
+      error: mNow(
+        msg("This draft has too much context to send. Remove some context items and try again."),
+      ),
+    };
+  }
+  const { text } = readComposerDraft(key);
+  const gap = text.length > 0 && !/\s$/.test(text) ? " " : "";
+  writeDraft(composerKey, key, `${text}${gap}${formatComposerContextReference(record)} `);
+  return { error: null };
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
@@ -1333,6 +1390,8 @@ export const Composer = memo(function Composer(props: {
       }
       references = uploaded.references;
     }
+    // The restored draft keeps its own ids, so only what is sent names the uploads.
+    const sentRecords = uploadedContextRecords(records, sending, references);
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
     let messageSent =
@@ -1354,7 +1413,7 @@ export const Composer = memo(function Composer(props: {
       restoreDraft(text, records, sending, restoreReviewComments);
     };
     const context: OrchestrationMessageContext | undefined =
-      records.length > 0 ? { version: 1, records } : undefined;
+      sentRecords.length > 0 ? { version: 1, records: sentRecords } : undefined;
     if (props.onSend) {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
@@ -1386,7 +1445,7 @@ export const Composer = memo(function Composer(props: {
         sendingReviewCommentIds,
         records.length,
       );
-      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      const sideRecords = [...sentRecords, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
@@ -1453,7 +1512,14 @@ export const Composer = memo(function Composer(props: {
       ...props.threadRef,
       text: reviewComments.text,
       attachments: references,
-      ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+      ...(mergedRecords.length > 0
+        ? {
+            context: {
+              version: 1,
+              records: uploadedContextRecords(mergedRecords, sending, references),
+            },
+          }
+        : {}),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),

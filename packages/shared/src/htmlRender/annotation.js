@@ -25,10 +25,12 @@ function describe(element) {
 }
 
 // The app owns the comment and Attach button. The page can only describe a target.
-export function listenForAnnotations() {
+// With an `image`, marks are drawn in its own pixels and `onExport` turns them into a picture.
+export function listenForAnnotations({ image, onExport } = {}) {
   let session;
-  function report(text) {
-    const message = { jsonrpc: "2.0", method: ANNOTATION_METHOD, params: { text } };
+  const report = (text) => post({ text });
+  function post(params) {
+    const message = { jsonrpc: "2.0", method: ANNOTATION_METHOD, params };
     if (window.parent !== window) window.parent.postMessage(message, "*");
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Native WebViews take one serialized message.
     else window.ReactNativeWebView.postMessage(JSON.stringify(message));
@@ -41,8 +43,9 @@ export function listenForAnnotations() {
       session?.close();
       session = undefined;
     } else if (action === "undo") session?.undo();
+    else if (action === "export" && onExport) post(onExport(session?.marks() ?? []));
     else if (["draw", "select", "region"].includes(action)) {
-      session ??= start(report);
+      session ??= start(report, image);
       session.tool(action);
     }
   });
@@ -68,22 +71,31 @@ export function listenForAnnotations() {
   report("");
 }
 
-function start(report) {
+function start(report, image) {
   document.getSelection()?.removeAllRanges();
   const host = document.createElement("div");
   host.style.cssText =
     "all:initial;position:fixed;inset:0;z-index:2147483647;touch-action:none;user-select:none";
   const svg = document.createElementNS(NS, "svg");
-  svg.style.cssText = "width:100%;height:100%;display:block;touch-action:none";
+  svg.style.cssText =
+    "width:100%;height:100%;display:block;touch-action:" + (image ? "pinch-zoom" : "none");
+  if (image) host.style.touchAction = "pinch-zoom";
   host.attachShadow({ mode: "closed" }).append(svg);
   document.documentElement.append(host);
   const marks = [];
   let tool;
   let active;
-  const point = (e) => [
-    Math.round(e.clientX + window.scrollX),
-    Math.round(e.clientY + window.scrollY),
-  ];
+  // Where the viewport's corner is in the marks' coordinates, and how many of them fit a CSS pixel.
+  function view() {
+    if (!image) return { x: scrollX, y: scrollY, scale: 1 };
+    const { left, top, width } = image.getBoundingClientRect();
+    const scale = image.naturalWidth / width;
+    return { x: -left * scale, y: -top * scale, scale };
+  }
+  function point(e) {
+    const { x, y, scale } = view();
+    return [Math.round(e.clientX * scale + x), Math.round(e.clientY * scale + y)];
+  }
   const at = (x, y) =>
     document.elementsFromPoint(x - window.scrollX, y - window.scrollY).find((el) => el !== host);
   function update() {
@@ -95,7 +107,7 @@ function start(report) {
   function shape(tag) {
     const node = document.createElementNS(NS, tag);
     node.setAttribute("stroke", "#ef4444");
-    node.setAttribute("stroke-width", tag === "path" ? "3" : "2");
+    node.setAttribute("stroke-width", (tag === "path" ? 3 : 2) * view().scale);
     node.setAttribute("stroke-linecap", "round");
     node.setAttribute("stroke-linejoin", "round");
     node.setAttribute("fill", tag === "path" ? "none" : "#ef444418");
@@ -116,7 +128,13 @@ function start(report) {
     return bounds;
   }
   function scroll() {
-    svg.setAttribute("viewBox", [scrollX, scrollY, innerWidth, innerHeight].join(" "));
+    const { x, y, scale } = view();
+    // iOS reports the pinch-zoomed area as innerWidth, while this layer keeps the full page size.
+    const { left, top, width, height } = svg.getBoundingClientRect();
+    svg.setAttribute(
+      "viewBox",
+      [x + left * scale, y + top * scale, width * scale, height * scale].join(" "),
+    );
     hover.style.display = "none";
   }
   scroll();
@@ -205,6 +223,7 @@ function start(report) {
       tool = next;
       host.style.cursor = tool === "select" ? "pointer" : "crosshair";
     },
+    marks: () => marks.map((mark) => mark.node),
     undo() {
       marks.pop()?.node.remove();
       update();

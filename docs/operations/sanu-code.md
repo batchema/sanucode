@@ -252,7 +252,8 @@ stay in this browser.
 Use the paperclip menu to open **Sketch or compare images**. Draw on an empty canvas or load
 screenshots from your computer or clipboard. In Compare, drag the divider, mark a difference
 and attach a PNG to the draft. The PNG captures the current split and marks. Keep your originals
-for later comparisons.
+for later comparisons. An image open in the viewer has its own **Compare with another image…**
+button.
 
 In the desktop browser, pick an element and open the style controls. Drag a property label to
 adjust it. Shift makes larger steps and Alt makes smaller ones. Switch between **Original** and

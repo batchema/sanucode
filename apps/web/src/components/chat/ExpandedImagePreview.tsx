@@ -8,6 +8,7 @@ import { type ChatFileAttachment, type ChatImageAttachment, isVideoAttachment } 
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { getMessages, msg } from "gt-react";
+import { createContext } from "react";
 
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -19,7 +20,7 @@ import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { isHeicImageFile } from "../../lib/imageCompression";
-import type { EditedImage, ImageAnnotationTarget } from "./ImageAnnotationOverlay";
+import type { EditedImage, ImageEditTarget } from "./ImageAnnotationOverlay";
 
 export interface ExpandedImageItem {
   src: string | null;
@@ -31,12 +32,15 @@ export interface ExpandedImageItem {
   source?: SnapShotSource;
   onCopySnapshot?: (() => Promise<void>) | undefined;
   /** Draft images can be drawn on in place; only they have bytes to replace. */
-  edit?: ImageAnnotationTarget | undefined;
+  edit?: ImageEditTarget | undefined;
   autoPlay?: boolean;
   originalUrl?: string;
   srcFragment?: string;
   actionsSource?: MediaActionSource;
 }
+
+/** Where the images below were shown, for the agent that gets one marked up: "PR #12", in English. */
+export const ImageOriginContext = createContext<string | null>(null);
 
 export interface ExpandedImagePreview {
   images: ExpandedImageItem[];

@@ -2,7 +2,8 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ComposerImageAttachment } from "../../composerDraftStore";
-import { buildMessageContext, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import { previewAnnotationContextId } from "@t3tools/client-runtime/preview-annotation-context";
+import { buildMessageContext } from "../../lib/composerContextRecords";
 import {
   reconcileAttachmentContextReferences,
   type RetainedAttachmentContextPayloads,

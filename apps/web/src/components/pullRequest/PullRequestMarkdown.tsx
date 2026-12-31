@@ -16,6 +16,7 @@ import { PULL_REQUESTS_PANEL_REF } from "~/rightPanelStore";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { markdownImageSource } from "../chat/ChatMarkdownMedia";
+import { ImageOriginContext } from "../chat/ExpandedImagePreview";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
   pullRequestFootnoteExtensions,
@@ -31,6 +32,8 @@ export const PullRequestMarkdownContext = createContext<{
   /** The change request's `owner/name`, which can differ from the checkout the body renders in. */
   repository: string | null;
   projectId?: ProjectId | undefined;
+  /** What the text belongs to, for an image marked up from it: "pull request #12", in English. */
+  origin?: string | undefined;
 } | null>(null);
 
 /** The list page panel that links in thread-less markdown open in; the Issues page provides its own. */
@@ -282,24 +285,26 @@ export function PullRequestMarkdown({
   const context = useContext(PullRequestMarkdownContext);
   const resolvedThreadRef = threadRef ?? context?.threadRef ?? undefined;
   return (
-    <div
-      className={cn(
-        "space-y-3 [&_[data-markdown-details]]:border-0 [&_[data-markdown-details-summary]]:text-foreground/80 [&_[data-markdown-details-summary]>svg]:text-muted-foreground/60",
-        className,
-      )}
-      data-image-gallery
-    >
-      {segments.map((segment) => (
-        <PullRequestBodySegmentView
-          key={segment.id}
-          segment={segment}
-          cwd={cwd}
-          environmentId={environmentId}
-          threadRef={resolvedThreadRef}
-          lineBreaks={lineBreaks ?? context?.lineBreaks ?? false}
-          onTaskListChange={onTaskListChange}
-        />
-      ))}
-    </div>
+    <ImageOriginContext value={context?.origin ?? null}>
+      <div
+        className={cn(
+          "space-y-3 [&_[data-markdown-details]]:border-0 [&_[data-markdown-details-summary]]:text-foreground/80 [&_[data-markdown-details-summary]>svg]:text-muted-foreground/60",
+          className,
+        )}
+        data-image-gallery
+      >
+        {segments.map((segment) => (
+          <PullRequestBodySegmentView
+            key={segment.id}
+            segment={segment}
+            cwd={cwd}
+            environmentId={environmentId}
+            threadRef={resolvedThreadRef}
+            lineBreaks={lineBreaks ?? context?.lineBreaks ?? false}
+            onTaskListChange={onTaskListChange}
+          />
+        ))}
+      </div>
+    </ImageOriginContext>
   );
 }

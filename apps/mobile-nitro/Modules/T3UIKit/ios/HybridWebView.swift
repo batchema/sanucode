@@ -19,6 +19,7 @@ final class HybridWebView: HybridWebViewSpec {
   var ephemeral = false
   var nested = false { didSet { view.nested = nested } }
   var scrollEnabled = true { didSet { view.scrollEnabled = scrollEnabled } }
+  var blocksBackSwipe = false { didSet { view.blocksBackSwipe = blocksBackSwipe } }
   var injectedScript = ""
   var mediaPlaybackRequiresUserAction = true
 
@@ -79,6 +80,7 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   var opensLinksExternally = false
   var nested = false { didSet { applyScrollStyle() } }
   var scrollEnabled = true { didSet { webView?.scrollView.isScrollEnabled = scrollEnabled } }
+  var blocksBackSwipe = false
   var onMessage: (any Callback<(String), Void>)?
   var onLoadEnd: (any Callback<(String), Void>)?
   var onLoadError: (any Callback<(Double, String), Void>)?
@@ -90,6 +92,7 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   override init(frame: CGRect) {
     super.init(frame: frame)
     backgroundColor = .clear
+    addGestureRecognizer(BackGestureBlocker { [weak self] in self?.blocksBackSwipe == true })
   }
 
   required init?(coder: NSCoder) {

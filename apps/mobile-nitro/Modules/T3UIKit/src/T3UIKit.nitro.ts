@@ -83,6 +83,8 @@ export interface ImageViewerItem {
 
 /** The viewer's copy, translated in JS. `counter` holds `{position}` and `{total}`. */
 export interface ImageViewerLabels {
+  /** Shows a button that closes the viewer to draw on the page; left out, there is none. */
+  readonly annotate?: string;
   readonly loadFailed: string;
   readonly tryAgain: string;
   readonly save: string;
@@ -275,13 +277,14 @@ export declare class T3UIKit extends HybridObject {
   /**
    * apps/mobile's full-screen image gallery (iOS only): it grows out of the tapped thumbnail,
    * pages, pinch- and double-tap-zooms, hides its bars on tap, closes on a vertical swipe and
-   * saves or shares the original. `onDismiss` fires once it is gone.
+   * saves or shares the original. `onDismiss` fires once it is gone, with the page to draw on when
+   * the annotate button closed it.
    */
   presentImageViewer(
     items: ImageViewerItem[],
     selectedIndex: number,
     labels: ImageViewerLabels,
-    onDismiss: () => void,
+    onDismiss: (annotatedPage: number | undefined) => void,
   ): void;
 
   /** Delivers the open viewer a URL that was still resolving; an empty one marks the page failed. */

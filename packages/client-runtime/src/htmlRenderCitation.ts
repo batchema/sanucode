@@ -75,7 +75,39 @@ export function mobileRenderAnnotationActions(
   targets: string,
   canAttach: boolean,
 ) {
-  return (tool ? htmlRenderAnnotationActions : startRenderAnnotation).map((action) => ({
+  return annotationActions(
+    tool ? htmlRenderAnnotationActions : startRenderAnnotation,
+    tool,
+    targets,
+    canAttach,
+  );
+}
+
+/** An image has no elements to select, and its screen's own close button cancels. */
+export function mobileImageAnnotationActions(
+  tool: HtmlRenderTool,
+  targets: string,
+  canAttach: boolean,
+) {
+  return annotationActions(
+    htmlRenderAnnotationActions.filter(({ id }) => id !== "select" && id !== "cancel"),
+    tool,
+    targets,
+    canAttach,
+  );
+}
+
+export type MobileAnnotationAction = ReturnType<typeof mobileRenderAnnotationActions>[number];
+
+function annotationActions(
+  actions: ReadonlyArray<
+    (typeof htmlRenderAnnotationActions)[number] | (typeof startRenderAnnotation)[number]
+  >,
+  tool: HtmlRenderTool | null,
+  targets: string,
+  canAttach: boolean,
+) {
+  return actions.map((action) => ({
     ...action,
     active: action.id === tool,
     disabled:

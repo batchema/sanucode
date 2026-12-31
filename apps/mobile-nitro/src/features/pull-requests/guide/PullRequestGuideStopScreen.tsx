@@ -1,3 +1,4 @@
+import { changeRequestImageOrigin } from "@t3tools/client-runtime/preview-annotation-context";
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
@@ -278,7 +279,10 @@ export function PullRequestGuideStopScreen() {
   );
 
   return (
-    <ForgeChangeRequest changeRequest={pr}>
+    <ForgeChangeRequest
+      changeRequest={pr}
+      origin={changeRequestImageOrigin(pr?.provider, params.number)}
+    >
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
           title={{

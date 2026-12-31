@@ -174,6 +174,8 @@ export type HeaderMenu = {
   readonly items: ReadonlyArray<MenuItem>;
 };
 
+export type NavigationBarProps = Parameters<typeof NavigationBar>[0];
+
 /**
  * The screen's native navigation bar, like apps/mobile's headers: inline title, a search field
  * in the bar (iOS 26 integrated search, allowed into the toolbar) and a filter menu.

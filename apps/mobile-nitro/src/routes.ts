@@ -224,6 +224,8 @@ export type DetailRoutes = AddProjectRoutes & {
   ImagePreview: {
     readonly environmentId: EnvironmentId;
     readonly title: string;
+    /** What the images belong to, for an annotation: "pull request #12", in English. */
+    readonly origin?: string | undefined;
   } & (
     | { readonly resource: AssetResource }
     /** A web image, such as one a message embeds. */
@@ -239,6 +241,13 @@ export type DetailRoutes = AddProjectRoutes & {
         readonly initialIndex?: number;
       }
   );
+  /** Drawing on one image; Attach adds the marked-up copy to `thread`'s draft. */
+  ImageAnnotation: {
+    readonly thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+    readonly environmentId: EnvironmentId;
+    readonly title: string;
+    readonly origin?: string | undefined;
+  } & ({ readonly resource: AssetResource } | { readonly url: string });
   /** apps/mobile's git overview sheet for the thread's checkout. */
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

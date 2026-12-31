@@ -56,6 +56,7 @@ export interface SketchDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly initialImage?: string | undefined;
+  readonly initialMode?: SketchMode | undefined;
   readonly onAttach: (file: File) => void | Promise<void>;
 }
 
@@ -73,7 +74,13 @@ const STROKE_PRESET_DOT_CLASSES: Readonly<Record<StrokeWidthPreset, string>> = {
   bold: "size-3.5",
 };
 
-export function SketchDialog({ open, onOpenChange, initialImage, onAttach }: SketchDialogProps) {
+export function SketchDialog({
+  open,
+  onOpenChange,
+  initialImage,
+  initialMode,
+  onAttach,
+}: SketchDialogProps) {
   const [session, setSession] = useState(() => ({ open, id: 0 }));
   if (session.open !== open) {
     setSession(open ? { open, id: session.id + 1 } : { ...session, open });
@@ -96,6 +103,7 @@ export function SketchDialog({ open, onOpenChange, initialImage, onAttach }: Ske
         <SketchDialogBody
           key={`${session.id}:${initialImage ?? ""}`}
           initialImage={initialImage}
+          initialMode={initialMode}
           attaching={attaching}
           onAttachingChange={setAttaching}
           onAttach={onAttach}
@@ -108,12 +116,14 @@ export function SketchDialog({ open, onOpenChange, initialImage, onAttach }: Ske
 
 function SketchDialogBody({
   initialImage,
+  initialMode = "sketch",
   attaching,
   onAttachingChange,
   onAttach,
   onClose,
 }: {
   readonly initialImage?: string | undefined;
+  readonly initialMode?: SketchMode | undefined;
   readonly attaching: boolean;
   readonly onAttachingChange: (attaching: boolean) => void;
   readonly onAttach: (file: File) => void | Promise<void>;
@@ -126,7 +136,7 @@ function SketchDialogBody({
   const undoShortcut = isMac ? "⌘Z" : "Ctrl+Z";
   const redoShortcut = isMac ? "⇧⌘Z" : "Ctrl+Shift+Z";
 
-  const [mode, setMode] = useState<SketchMode>("sketch");
+  const [mode, setMode] = useState<SketchMode>(initialMode);
   const [beforeImage, setBeforeImage] = useState<LoadedSketchImage | null>(null);
   const [afterImage, setAfterImage] = useState<LoadedSketchImage | null>(null);
   const [preferredCompareSlot, setPreferredCompareSlot] = useState<CompareSlot>("after");

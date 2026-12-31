@@ -29,11 +29,13 @@ import {
 } from "../../composerDraftStore";
 import { type PendingUserInput } from "../../session-logic";
 import {
+  previewAnnotationContextId,
+  previewAnnotationContextRecord,
+} from "@t3tools/client-runtime/preview-annotation-context";
+import {
   asKnownContextRecord,
   composerContextImportLookupIds,
   isSameComposerContextPayload,
-  previewAnnotationContextId,
-  previewAnnotationContextRecord,
   previewAnnotationFromRecord,
   reviewCommentContextId,
   reviewCommentContextRecord,
@@ -53,7 +55,7 @@ import {
   collectInlineContextIds,
   formatInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { elementContextToPreviewAnnotation } from "../../lib/elementContext";
+import { elementContextToPreviewAnnotation } from "@t3tools/client-runtime/element-context";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { pendingDraftWork } from "./pendingDraftWork";
 import {

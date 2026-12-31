@@ -34,6 +34,10 @@ vi.mock("../../lib/attachmentDownload", () => ({
 }));
 vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => {} }));
 vi.mock("./Dialog", () => ({ alert: harness.alert }));
+vi.mock("../../features/threads/ImageAnnotator", () => ({ ImageAnnotator: () => null }));
+vi.mock("../../features/threads/useImageAnnotationThread", () => ({
+  useImageAnnotationThread: () => null,
+}));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("./AppText", () => ({ AppText: () => null }));

@@ -20,6 +20,7 @@ import {
 import {
   threadContextsOutsideEnvironment,
   threadLinkContextReferences,
+  referencedComposerContext,
 } from "@t3tools/shared/composerContextReferences";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -36,7 +37,7 @@ import {
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
 } from "./composerImages";
-import { referencedComposerContext, reidentifyComposerContext } from "./composerContext";
+import { reidentifyComposerContext } from "./composerContext";
 import { uuidv4 } from "./uuid";
 import {
   findLocalComposerClipboardAttachment,
