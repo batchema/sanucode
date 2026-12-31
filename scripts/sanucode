@@ -5,6 +5,7 @@
 #   sanucode build     build this checkout for macOS (--sign auto|adhoc|identity) or Linux
 #   sanucode install   install the local Mac build from sn build and restart Sanu Code
 #   sanucode update    build and install GitHub main on macOS (optional --latest-sanuwriter)
+#   sanucode phone     build, install and open the iPhone app from GitHub main or a given ref
 #   sanucode import    replace Sanu Code's threads and preferences with a fresh copy of T3 Code's
 #   sanucode link      link `sanucode` and `sn` in ~/.local/bin to this checkout
 #   sanucode up        install and start the Linux server on the tailnet
@@ -132,6 +133,15 @@ case "$action" in
       *) echo "Add $bin to your PATH to use them." ;;
     esac
     exit 0
+    ;;
+  phone)
+    if [ "$(uname)" != Darwin ]; then
+      echo "sanucode: phone requires macOS with Xcode." >&2
+      exit 1
+    fi
+    shift
+    export PATH="$HOME/.local/share/vite-plus/bin:$HOME/.vite-plus/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+    exec /usr/bin/python3 -I "$repo/scripts/sanucode-phone.py" "$@"
     ;;
   install | update | menu-build | menu-update)
     if [ "$(uname)" != Darwin ]; then

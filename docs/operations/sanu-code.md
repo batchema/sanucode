@@ -22,6 +22,7 @@ updates the command. `sn help` lists every command. Sanu Code runs on the Node v
 | `sn install`                    | Installs the last local Mac build and restarts Sanu Code                                       |
 | `sn update`                     | Builds the fork’s latest `main` from GitHub, installs it and restarts the Mac app              |
 | `sn update --latest-sanuwriter` | Updates Sanu Code and includes the latest Sanu Writer from GitHub                              |
+| `sn phone [ref]`                | Builds the mobile app from GitHub `main` or a ref and installs it on your iPhone               |
 | `sn link`                       | Points the CLI commands at this checkout                                                       |
 | `sn app`                        | Opens the desktop app straight from the checkout                                               |
 | `sn`                            | Opens the web app at `http://localhost:5733`. Open the `pairingUrl` it prints once per browser |
@@ -106,6 +107,32 @@ settings, keybindings, and display preferences. It saves the previous Sanu Code 
 Treat the import as a one-time move: running it again later replaces everything you did in Sanu
 Code. It does not bring sign-ins, paired phones and machines, scheduled tasks, or secrets.
 Reconnect devices as described below.
+
+## Install the mobile app on your iPhone
+
+`sn phone` builds the Nitro mobile app from the fork's `main` branch on GitHub and installs a
+Release build as **Sanu Code** (`com.batchema.sanucode.local`) on a connected iPhone. It installs
+over the copy already there, so its data and paired environments stay. To try unmerged work, pass a
+branch, tag or commit, such as `sn phone feat/my-change`. A ref in your checkout wins over a
+GitHub branch of the same name, so unpushed commits work too.
+
+It needs Xcode signed in to a paid Apple developer account under **Xcode → Settings → Accounts**
+and an iPhone with Developer Mode on that trusts this Mac. Connect and
+unlock it first: the command checks before building and stops with a message if the phone is
+missing or locked. If several iPhones are connected, it asks which one; `--device <name>` picks
+one. If Xcode has several teams, choose one with `--team <team ID>`.
+
+The first build takes several minutes. Later builds reuse a separate checkout, dependencies and
+Xcode build products in `~/.sanucode/phone-build`. Your working copy stays untouched. When the
+lockfile changes, the command copies matching dependencies from your checkout or installs the
+ref's own. To reclaim disk space, delete `~/.sanucode/phone-build` between runs. The next build
+will start from scratch. The log is in `~/.sanucode/phone.log`.
+
+If the phone locks during the build, the command waits up to ten minutes for you to unlock it.
+It keeps the project's build number, checks the installed copy and opens Sanu Code.
+
+The app has no widget or share extension, because those need provisioning the personal app
+doesn't have.
 
 ## Connect your phone
 
