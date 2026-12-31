@@ -1090,6 +1090,75 @@ export function summarizeT3ToolCalls(
       }
       break;
     }
+    case "canvas-draw": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Drew on a canvas ${{ count }} time`,
+                other: part`Drew on a canvas ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to draw on a canvas ${{ count }} time`,
+                other: part`Tried to draw on a canvas ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "canvas-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read a canvas ${{ count }} time`,
+                other: part`Read a canvas ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read a canvas ${{ count }} time`,
+                other: part`Tried to read a canvas ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "canvas-delete": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted ${{ count }} canvas`,
+                other: part`Deleted ${{ count }} canvases`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete ${{ count }} canvas`,
+                other: part`Tried to delete ${{ count }} canvases`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "html-preview": {
       const count = selected.length;
       label = done

@@ -67,6 +67,7 @@ import {
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { useHasCanvases } from "../../state/canvas.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
@@ -128,6 +129,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   archive: "archivebox",
   triage: "stethoscope",
   agents: "person.2",
+  canvas: "paintbrush",
   files: "doc.text",
   terminal: "terminal",
   review: "doc.plaintext",
@@ -387,6 +389,7 @@ function OpenCommandPaletteContent() {
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const hasCanvases = useHasCanvases(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
     () =>
@@ -574,6 +577,15 @@ function OpenCommandPaletteContent() {
           run: () => runCommand(command),
         })),
       );
+      if (hasCanvases) {
+        actions.push({
+          key: "canvas",
+          kind: "action",
+          title: m(msg("Canvas")),
+          searchTerms: ["canvas", "draw", "diagram", "sketch", "whiteboard", "excalidraw"],
+          run: () => openTabDetail("Chats", "ThreadCanvas", activeThreadRef),
+        });
+      }
       if (shareWithGuestAllowed) {
         actions.push({
           key: "shareWithGuest",
@@ -664,6 +676,7 @@ function OpenCommandPaletteContent() {
     boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
+    hasCanvases,
     canTriage,
     labelByEnvironmentId,
     m,

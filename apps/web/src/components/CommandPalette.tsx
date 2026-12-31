@@ -77,6 +77,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   MessagesSquareIcon,
+  ShapesIcon,
   PanelsLeftRightIcon,
   FolderInputIcon,
   ServerIcon,
@@ -216,6 +217,8 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { useThreadCanvases } from "../hooks/useThreadCanvases";
+import { canvasEnvironment } from "../state/canvas";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -631,6 +634,18 @@ function OpenCommandPaletteDialog(props: {
         : previewPanelThreadRef;
   const activeCopyThreadOrDraft = activeThread ?? activeDraftThread;
   const poppedOut = useThreadPopout(previewPanelThreadRef);
+  const canvasEnvironmentConfig = environments.find(
+    ({ environmentId }) => environmentId === previewPanelThreadRef?.environmentId,
+  )?.serverConfig;
+  const canSaveCanvas = useAtomValue(
+    canvasEnvironment.save.permissionAtom(previewPanelThreadRef?.environmentId ?? null),
+  );
+  // A pop-out has no panel to open one in.
+  const canvasThreadRef =
+    !poppedOut && canSaveCanvas && canvasEnvironmentConfig?.environment.capabilities.canvases
+      ? previewPanelThreadRef
+      : null;
+  const openNewCanvas = useThreadCanvases({ threadRef: canvasThreadRef, autoOpen: false });
   const panelsStack = useRightPanelSheetLayout();
   const activeCopyProject = activeCopyThreadOrDraft
     ? projects.find(
@@ -1905,6 +1920,17 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
+    });
+  }
+
+  if (canvasThreadRef !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:new-canvas",
+      searchTerms: ["canvas", "whiteboard", "draw", "sketch", "diagram", "excalidraw"],
+      title: gt`New canvas`,
+      icon: <ShapesIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openNewCanvas(),
     });
   }
 

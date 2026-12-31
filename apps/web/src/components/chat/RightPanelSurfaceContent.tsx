@@ -36,6 +36,7 @@ import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
+  CanvasPanel,
   IssueDetailPanel,
   loadPullRequestDetailPanel,
   ThreadPullRequestsPanel,
@@ -409,6 +410,17 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       return (
         <Suspense fallback={null}>
           <ThreadPullRequestsPanel threadRef={threadRef} />
+        </Suspense>
+      );
+    case "canvas":
+      return (
+        <Suspense fallback={null}>
+          <CanvasPanel
+            key={`${props.environmentId}:${surface.id}`}
+            threadRef={threadRef}
+            surface={surface}
+            onClose={() => onCloseSurface(surface)}
+          />
         </Suspense>
       );
     case "subagents":

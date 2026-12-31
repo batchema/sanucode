@@ -32,6 +32,8 @@ export const ChatTools = createContext<{
   attachAnnotation:
     | ((annotation: PreviewAnnotationPayload, image: File) => Promise<boolean>)
     | undefined;
+  /** Adds a file to the draft; false when the draft cannot take it. */
+  attachFile: ((file: File) => Promise<boolean>) | undefined;
 } | null>(null);
 
 export function ChatToolsProvider({
@@ -82,6 +84,11 @@ export function ChatToolsProvider({
       throw new Error("Attachment unavailable");
     focus();
   };
+  const attachFile = useStableCallback(async (file: File) => {
+    const target = composer.current;
+    if (!target?.acceptsNewAttachments) return false;
+    return (await target.attachFilesToThread(thread, [file])) ?? false;
+  });
   const attachAnnotation = useStableCallback(
     async (annotation: PreviewAnnotationPayload, image: File) => {
       const draft = composer.current?.getAttachmentTargetKey();
@@ -115,6 +122,7 @@ export function ChatToolsProvider({
               corrections: projectId ? corrections : undefined,
               council: serverThread ? council : undefined,
               attachAnnotation: supportsImages ? attachAnnotation : undefined,
+              attachFile: supportsImages ? attachFile : undefined,
             }
           : null
       }

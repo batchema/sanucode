@@ -1,0 +1,23 @@
+/* Not utility classes: `/canvas.html` loads no Tailwind. */
+[data-canvas-editor] {
+  width: 100%;
+  height: 100%;
+}
+
+/* Excalidraw has no option to leave out its shape library, which nothing here saves. */
+[data-canvas-editor] .default-sidebar-trigger {
+  display: none;
+}
+
+/* Its hints name keyboard shortcuts, which a phone does not have. */
+[data-canvas-editor="embedded"] .HintViewer {
+  display: none;
+}
+
+/* The apps keep the page clear of the system bars, which Android's WebView reports all the same. */
+[data-canvas-editor="embedded"] .excalidraw {
+  --sat: 0px;
+  --sab: 0px;
+  --sal: 0px;
+  --sar: 0px;
+}

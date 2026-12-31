@@ -190,6 +190,8 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** An environment's localhost page in this device's webview, through its preview tunnel. */
   ThreadLocalPreview: { readonly environmentId: EnvironmentId; readonly url: string };
+  /** The thread's canvases, drawn on in the web editor. */
+  ThreadCanvas: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   /** apps/mobile's review comment sheet for the line selection the review screen holds. */
   ThreadReviewComment: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   /** A folder of the thread's workspace; `directory` is relative to it, the root when absent. */

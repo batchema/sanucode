@@ -64,6 +64,7 @@ import { recoverFailedThreadDraft } from "../../state/recover-failed-thread-draf
 import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
+import { useHasCanvases } from "../../state/canvas";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
@@ -1620,7 +1621,20 @@ function ThreadRouteContent(
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
+  const hasCanvases = useHasCanvases(environmentId);
   const activityItems: AppBarMenuItem[] = [];
+  if (hasCanvases && selectedThread && !props.inspectorPresentation) {
+    activityItems.push({
+      id: "thread-canvas",
+      title: gt`Canvas`,
+      icon: "paintbrush",
+      onPress: () =>
+        navigation.navigate("ThreadCanvas", {
+          environmentId: selectedThread.environmentId,
+          threadId: selectedThread.id,
+        }),
+    });
+  }
   if (hasSubagents && !props.inspectorPresentation) {
     activityItems.push({
       id: "thread-agents",

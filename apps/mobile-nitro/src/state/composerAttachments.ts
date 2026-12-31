@@ -867,7 +867,7 @@ async function importAnnotatedImage(
     readonly environmentId: EnvironmentId;
     readonly existingCount: number;
     readonly name: string;
-    readonly image: AnnotatedImage;
+    readonly image: Pick<AnnotatedImage, "dataUrl" | "mimeType" | "width" | "height">;
     readonly signal: AbortSignal;
   },
   readTarget: () => ImportTarget<typeof input> | null,

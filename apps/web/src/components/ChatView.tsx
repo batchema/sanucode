@@ -446,6 +446,8 @@ import {
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
+import { useThreadCanvases } from "../hooks/useThreadCanvases";
+import { canvasEnvironment } from "../state/canvas";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
@@ -3599,6 +3601,15 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.lineage.sideChat !== true &&
     !isSubagentThread &&
     serverConfig?.environment.capabilities.sideChats === true;
+  const canvasesOffered =
+    // A pop-out shows one conversation, and a side chat's panel belongs to its parent.
+    !embedded && !poppedOut && serverConfig?.environment.capabilities.canvases === true;
+  const openNewCanvas = useThreadCanvases({
+    threadRef: canvasesOffered ? activeThreadRef : null,
+    // Like the pages and devices an agent opens, not one of the optional proactive panels.
+    autoOpen: !shouldUsePlanSidebarSheet,
+  });
+  const renameCanvas = useAtomCommand(canvasEnvironment.rename);
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     readSettings: () => ({
@@ -5084,6 +5095,25 @@ export default function ChatView(props: ChatViewProps) {
                   messages(msg({ context: "a simulator or emulator" })`Device`),
                 );
           }}
+          onRenameCanvas={
+            canOperateThread
+              ? (surface, value) => {
+                  const title = value.trim().slice(0, 100);
+                  if (!activeThreadRef || title === "" || title === surface.title) return;
+                  useRightPanelStore.getState().renameCanvas(activeThreadRef, surface.id, title);
+                  // An empty canvas is not on the server yet; its first save brings the name.
+                  if (!surface.saved) return;
+                  void renameCanvas({
+                    environmentId: activeThreadRef.environmentId,
+                    input: {
+                      threadId: activeThreadRef.threadId,
+                      canvasId: surface.canvasId,
+                      title,
+                    },
+                  });
+                }
+              : undefined
+          }
           onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
           onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}
           onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
@@ -5098,6 +5128,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          onAddCanvas={canvasesOffered ? openNewCanvas : undefined}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
@@ -5107,6 +5138,7 @@ export default function ChatView(props: ChatViewProps) {
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
+          canvasAvailable={canOperateThread}
           subagentsAvailable={subagentsSurfaceAvailable}
           subagentsStatus={subagentsTabStatus}
           sideChatAvailable={sideChat.available}
