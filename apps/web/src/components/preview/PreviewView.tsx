@@ -14,6 +14,7 @@ import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewScreenshotArtifact,
   PreviewAnnotationPayload,
+  PreviewAnnotationSubmissionResult,
 } from "@t3tools/contracts/ipc";
 import {
   FILL_PREVIEW_VIEWPORT,
@@ -108,7 +109,13 @@ import {
   useDesktopLoadsLoopback,
   useRendersServerTabNatively,
 } from "~/browser/previewRuntime";
-import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
+import { StreamAnnotation } from "~/browser/StreamAnnotation";
+import { downloadCapture, recordStreamCanvas, streamScreenshot } from "~/browser/streamCapture";
+import {
+  ServerBrowserSurface,
+  type AnnotationFrame,
+  type ServerBrowserHandle,
+} from "~/browser/ServerBrowserSurface";
 import { cn } from "~/lib/utils";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { usePreviewSession } from "./usePreviewSession";
@@ -296,6 +303,25 @@ export function PreviewView({
   const showEmptyState = navStatus._tag === "Idle";
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
+  const pdfUrl =
+    isServerTab && navStatus._tag === "Success"
+      ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
+      : null;
+  const [paintedTab, setPaintedTab] = useState<string | null>(null);
+  const [streamPick, setStreamPick] = useState<
+    (AnnotationFrame & { url: string; zoom: number }) | null
+  >(null);
+  const [streamRecording, setStreamRecording] = useState<ReturnType<
+    typeof recordStreamCanvas
+  > | null>(null);
+  const streamReady =
+    isServerTab &&
+    visible &&
+    !serverInputDisabled &&
+    paintedTab === runtimeTabId &&
+    !showEmptyState &&
+    !isUnreachable &&
+    !pdfUrl;
   const controller = desktopOverlay?.controller ?? "none";
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
   const serverLockedAspectRatio = lockedViewportAspectRatio(serverAspectRatio, viewport);
@@ -799,6 +825,82 @@ export function PreviewView({
     toastId = toastManager.add(captureToast());
   };
 
+  const offerStreamCapture = (file: File) => {
+    downloadCapture(file);
+    const id = toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: file.type.startsWith("video/") ? gt`Recording saved` : gt`Screenshot saved`,
+        data: { threadRef },
+        actionProps: {
+          children: gt`Attach to chat`,
+          onClick: () => {
+            toastManager.close(id);
+            const staged = composerRef?.current?.attachFilesToThread(threadRef, [file]);
+            if (!staged)
+              toastManager.add({
+                type: "error",
+                title: gt`Open the chat this capture came from and try again.`,
+              });
+            else
+              void staged.catch((error: unknown) =>
+                toastManager.add({
+                  type: "error",
+                  title: gt`Unable to add to chat`,
+                  description: thrownErrorMessage(error, messages) ?? undefined,
+                }),
+              );
+          },
+        },
+      }),
+    );
+  };
+
+  const handleStreamCapture = (record: boolean) => {
+    if (streamRecording) {
+      streamRecording.stop();
+      return;
+    }
+    const canvas = serverSurfaceRef.current?.canvas();
+    if (!streamReady || !canvas) return;
+    const failed = (error: unknown) =>
+      toastManager.add({
+        type: "error",
+        title: record ? gt`Unable to start recording` : gt`Unable to capture screenshot`,
+        description: thrownErrorMessage(error, messages) ?? undefined,
+      });
+    if (!record) {
+      void streamScreenshot(canvas).then(offerStreamCapture, failed);
+      return;
+    }
+    try {
+      const recording = recordStreamCanvas(canvas, getClientSettings().browserRecordingFrameRate);
+      setStreamRecording(recording);
+      void recording.result
+        .then(offerStreamCapture, failed)
+        .finally(() => setStreamRecording(null));
+    } catch (error) {
+      failed(error);
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Finish the recorder when its source goes away or control is released.
+  useEffect(() => {
+    if (!streamReady) streamRecording?.stop();
+    return () => streamRecording?.stop();
+  }, [streamReady, streamRecording]);
+
+  if (
+    streamPick &&
+    (!streamReady || streamPick.url !== url || streamPick.zoom !== serverZoomFactor || loading)
+  ) {
+    setStreamPick(null);
+  }
+  const toggleStreamPicker = () => {
+    const frame = !streamPick && serverSurfaceRef.current?.annotationFrame();
+    setStreamPick(frame ? { ...frame, url, zoom: serverZoomFactor } : null);
+  };
+
   const handleCapture = (record: boolean) => {
     if (!previewBridge || !runtimeTabId || !tabId) return;
     const bridge = previewBridge;
@@ -840,6 +942,48 @@ export function PreviewView({
         });
       },
     );
+  };
+
+  const submitAnnotation = async (result: PreviewAnnotationSubmissionResult) => {
+    const { annotation: picked, submission, screenshotFailed = false } = result;
+    // Send annotations even if the optional crop fails or stalls; drop failed screenshots so prompts cannot
+    // claim an attachment.
+    const capture = capturePreviewAnnotationScreenshot(picked);
+    const cropDropped = screenshotFailed || capture.status === "failed";
+    const annotation = capture.status === "failed" ? { ...picked, screenshot: null } : picked;
+    if (capture.status === "captured") await readComposerImageBytes(capture.file);
+    addPreviewAnnotation(threadRef, annotation);
+    if (cropDropped) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not capture the picked element`,
+          description: gt`The annotation was kept without the screenshot.`,
+        }),
+      );
+    }
+    const screenshotFile = capture.status === "captured" ? capture.file : null;
+    const image =
+      screenshotFile && annotation.screenshot
+        ? ({
+            type: "image",
+            id: annotation.id,
+            name: screenshotFile.name,
+            mimeType: screenshotFile.type,
+            sizeBytes: screenshotFile.size,
+            previewUrl: annotation.screenshot.dataUrl,
+            file: screenshotFile,
+          } satisfies ComposerImageAttachment)
+        : null;
+    if (image) {
+      addImage(threadRef, image);
+    }
+    if (
+      submission === "send" &&
+      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      onSendAnnotation?.(annotation, image);
+    }
   };
 
   const handlePickElement = () => {
@@ -902,45 +1046,7 @@ export function PreviewView({
         setAnnotationVoice(null);
         submitted = true;
       }
-      const { annotation: picked, submission, screenshotFailed = false } = result;
-      // Send annotations even if the optional crop fails or stalls; drop failed screenshots so prompts cannot
-      // claim an attachment.
-      const capture = capturePreviewAnnotationScreenshot(picked);
-      const cropDropped = screenshotFailed || capture.status === "failed";
-      const annotation = capture.status === "failed" ? { ...picked, screenshot: null } : picked;
-      if (capture.status === "captured") await readComposerImageBytes(capture.file);
-      addPreviewAnnotation(threadRef, annotation);
-      if (cropDropped) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not capture the picked element`,
-            description: gt`The annotation was kept without the screenshot.`,
-          }),
-        );
-      }
-      const screenshotFile = capture.status === "captured" ? capture.file : null;
-      const image =
-        screenshotFile && annotation.screenshot
-          ? ({
-              type: "image",
-              id: annotation.id,
-              name: screenshotFile.name,
-              mimeType: screenshotFile.type,
-              sizeBytes: screenshotFile.size,
-              previewUrl: annotation.screenshot.dataUrl,
-              file: screenshotFile,
-            } satisfies ComposerImageAttachment)
-          : null;
-      if (image) {
-        addImage(threadRef, image);
-      }
-      if (
-        submission === "send" &&
-        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
-      ) {
-        onSendAnnotation?.(annotation, image);
-      }
+      await submitAnnotation(result);
     }).then(finishPick);
   };
 
@@ -1077,18 +1183,28 @@ export function PreviewView({
         onStopLoading={handleStopLoading}
         onSubmit={(next) => void handleSubmitUrl(next)}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
-        onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
-        captureDisabled={!desktopOverlay || isUnreachable}
-        recording={recordingRuntimeTabId !== null}
+        onCapture={
+          isServerTab ? handleStreamCapture : previewBridge && tabId ? handleCapture : undefined
+        }
+        captureDisabled={
+          isServerTab
+            ? !streamRecording && (!streamReady || !!streamPick)
+            : !desktopOverlay || isUnreachable
+        }
+        recording={isServerTab ? !!streamRecording : recordingRuntimeTabId !== null}
         onPictureInPicture={
           tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
         }
         pictureInPictureDisabled={
           showEmptyState || isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
-        onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
-        pickActive={pickActive}
-        pickDisabled={!tabId || isUnreachable}
+        onPickElement={
+          isServerTab ? toggleStreamPicker : previewBridge && tabId ? handlePickElement : undefined
+        }
+        pickActive={isServerTab ? !!streamPick : pickActive}
+        pickDisabled={
+          isServerTab ? !streamReady || loading || !!streamRecording : !tabId || isUnreachable
+        }
         pickDisabledReason={
           isUnreachable
             ? gt`Page didn't load. Pick is unavailable until the page renders`
@@ -1176,21 +1292,46 @@ export function PreviewView({
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
-                pdfUrl={
-                  navStatus._tag === "Success"
-                    ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
-                    : null
-                }
+                pdfUrl={pdfUrl}
                 visible={visible}
-                onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
+                annotating={!!streamPick}
+                onPaint={streamRecording?.paint}
+                onViewport={(next) => {
+                  if (
+                    streamPick &&
+                    (streamPick.viewport.width !== next.width ||
+                      streamPick.viewport.height !== next.height)
+                  )
+                    setStreamPick(null);
+                }}
+                onFirstFrame={() => {
+                  setPaintedTab(runtimeTabId);
+                  setServerStreamSettledTabId(runtimeTabId);
+                }}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
-                onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
-                }
+                onControl={(control) => {
+                  if (!control) setPaintedTab(null);
+                  setServerControlledTabId(
+                    control?.canOperate && control.controller === "you" ? runtimeTabId : null,
+                  );
+                }}
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className="absolute inset-0 h-full w-full"
               />
+              {streamReady && streamPick ? (
+                <StreamAnnotation
+                  frame={streamPick}
+                  url={url}
+                  title={navStatus._tag === "Success" ? navStatus.title : null}
+                  canSend={canSendAnnotation}
+                  onCancel={() => setStreamPick(null)}
+                  onSubmit={(result) => {
+                    setStreamPick(null);
+                    void submitAnnotation(result);
+                  }}
+                />
+              ) : null}
             </div>
           </>
         ) : runtimeTabId && snapshot && !showEmptyState ? (

@@ -1,3 +1,7 @@
+import type {
+  PreviewStreamEvents,
+  PreviewStreamInput,
+} from "@t3tools/client-runtime/preview/server-browser-stream";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BUILT_IN_BROWSER_PROFILES,
@@ -13,11 +17,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
+  access: { url: "ws://preview.test", token: "test" },
+  stream: vi.fn<(target: unknown, events: PreviewStreamEvents) => unknown>(),
+  input: vi.fn<(input: PreviewStreamInput) => boolean>(),
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
   rememberPreviewUrl: vi.fn(),
   readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
@@ -204,12 +211,13 @@ vi.mock(import("~/browser/previewRuntime"), async (original) => ({
 }));
 
 vi.mock(import("~/browser/browserViewportActions"), { spy: true });
-// The real surface opens a preview stream to the server; only its box matters here.
-vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
+vi.mock(import("~/state/previewStream"), async (original) => ({
   ...(await original()),
-  ServerBrowserSurface: ((props: { className?: string }) => (
-    <div data-testid="server-browser-surface" className={props.className} />
-  )) as never,
+  usePreviewStreamAccess: () => mocks.access as never,
+}));
+vi.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), async (original) => ({
+  ...(await original()),
+  createPreviewStreamClient: mocks.stream as never,
 }));
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -245,6 +253,13 @@ function setup() {
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
+  mocks.input.mockReset().mockReturnValue(true);
+  mocks.stream.mockReturnValue({
+    send: mocks.input,
+    setPaused: vi.fn(),
+    setFrameCap: () => true,
+    stop: vi.fn(),
+  });
   mocks.pictureInPicture = false;
   mocks.showEmptyState = false;
   mocks.idleServerTab = false;
@@ -317,6 +332,98 @@ describe("PreviewView", () => {
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("keeps annotation and capture on the desktop bridge for natively rendered server tabs", async () => {
+    setup();
+    mocks.nativeServerTab = true;
+    savedCapture("screenshot");
+    const send = vi.fn();
+    const annotation = { id: "native", comment: "Inspect", screenshot: null };
+    mocks.pickElement.mockResolvedValue({ annotation, submission: "send" });
+    await using _screen = await render(<ToastProvider>{view(send)}</ToastProvider>);
+    await userEvent.click(page.getByRole("button", { name: "Annotate preview" }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(annotation, null));
+    expect(mocks.pickElement).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, expect.anything());
+    await userEvent.click(page.getByRole("button", { name: "Capture screenshot" }));
+    await expect.element(page.getByText("Screenshot saved")).toBeVisible();
+    expect(mocks.captureScreenshot).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID);
+    expect(mocks.stream).not.toHaveBeenCalled();
+  });
+
+  it("maps a letterboxed streamed pick to page coordinates and submits its marked crop only with control", async () => {
+    setup();
+    mocks.streamedServerTab = true;
+    const send = vi.fn();
+    const host = document.createElement("div");
+    host.style.cssText = "display:flex;width:500px;height:430px";
+    await using _screen = await render(view(send), { container: host });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalled());
+    const events = mocks.stream.mock.calls.at(-1)![1];
+    const frame = document.createElement("canvas");
+    frame.width = 400;
+    frame.height = 200;
+    const jpeg = await new Promise<Blob>((resolve) =>
+      frame.toBlob((blob) => resolve(blob!), "image/jpeg"),
+    );
+    const data = await jpeg.arrayBuffer();
+    const control = {
+      controller: "you",
+      canOperate: true,
+      canPickElement: true,
+      dialog: null,
+      generation: 1,
+    } as const;
+    const capture = page.getByRole("button", { name: "Capture screenshot" });
+    await act(() => {
+      events.onControl?.(control);
+      events.onViewport({ width: 800, height: 400 });
+    });
+    await expect.element(capture).toBeDisabled();
+    await act(() => events.onFrame(data));
+    await expect.element(capture).toBeEnabled();
+    const annotate = page.getByRole("button", { name: "Annotate preview" });
+    await userEvent.click(annotate);
+    const canvas = host.querySelector("canvas[aria-label]")!;
+    await userEvent.click(canvas, { position: { x: 250, y: 2 } });
+    expect(mocks.input.mock.calls.some(([input]) => input.type === "pick")).toBe(false);
+    await userEvent.click(canvas, { position: { x: 250, y: canvas.clientHeight / 2 } });
+    const request = mocks.input.mock.calls
+      .map(([input]) => input)
+      .find((input) => input.type === "pick")!;
+    expect(request.x).toBeCloseTo(400, 0);
+    expect(Math.abs(request.y - 200)).toBeLessThan(2);
+    await act(() =>
+      events.onPick?.(request.id, {
+        rect: { x: 300, y: 150, width: 200, height: 100 },
+        tagName: "button",
+        selector: "#action",
+        htmlPreview: "<button>Go</button>",
+        styles: "display: block",
+      }),
+    );
+    await userEvent.fill(page.getByRole("textbox", { name: "Add a comment" }), "Move this");
+    await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const [annotation, image] = send.mock.calls[0]!;
+    expect(annotation).toMatchObject({
+      pageTitle: "Example",
+      pageUrl: "http://example.com/",
+      comment: "Move this",
+      elements: [{ element: { selector: "#action" } }],
+      screenshot: { cropRect: { x: 268, y: 118, width: 264, height: 164 }, width: 132, height: 82 },
+    });
+    expect(image).toMatchObject({ id: annotation.id, mimeType: "image/png" });
+    expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, annotation);
+    expect(mocks.addImage).toHaveBeenCalledWith(TEST_THREAD_REF, image);
+    await userEvent.click(annotate);
+    await act(() => events.onControl?.({ ...control, controller: "agent" }));
+    await expect.element(capture).toBeDisabled();
+    await expect.element(annotate).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(page.getByRole("textbox", { name: "Add a comment" }))
+      .not.toBeInTheDocument();
+    expect(mocks.pickElement).not.toHaveBeenCalled();
   });
 
   it("disables Float preview over chat on an idle server tab until a page loads", async () => {

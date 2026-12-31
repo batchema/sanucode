@@ -3069,7 +3069,7 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
 );
 
 /** A controlling viewer on a real Chromium page; `click` presses and releases at a point. */
-const realSelectPage = (html: string) =>
+const realViewerPage = (html: string) =>
   Effect.gen(function* () {
     const chromiumBrowser = yield* Effect.acquireRelease(
       Effect.promise(() => chromium.launch({ headless: true })),
@@ -3097,11 +3097,40 @@ const realSelectPage = (html: string) =>
     return { page, viewer, click, output, evaluate };
   });
 
+it.live(
+  "a streamed pick reads the actual element without clicking or exposing its form value",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { page, viewer, output, evaluate } = yield* realViewerPage(
+          `<input id="pin" type="password" value="private" style="position:absolute;left:40px;top:30px;width:120px;height:30px;box-sizing:border-box">
+         <script>document.elementFromPoint = () => document.body;</script>`,
+        );
+        const pick = { type: "pick", id: "point", x: 60, y: 40, ...page.viewportSize() };
+        yield* viewer.input(pick);
+        expect(yield* output("pick")).toMatchObject([
+          {
+            id: pick.id,
+            element: {
+              selector: "#pin",
+              tagName: "input",
+              htmlPreview: expect.not.stringContaining("private"),
+              rect: { x: 40, y: 30, width: 120, height: 30 },
+            },
+          },
+        ]);
+        expect(yield* evaluate("document.activeElement.id")).not.toBe("pin");
+        yield* viewer.input({ ...pick, width: 1 });
+        expect(yield* output("pick")).toMatchObject([{ id: pick.id, element: null }]);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.live("a click on a native select offers its options to the viewer and takes its choice", () =>
   Effect.scoped(
     Effect.gen(function* () {
       // Chromium draws the select popup outside the page, so the screencast never shows it.
-      const { viewer, click, output, evaluate } = yield* realSelectPage(
+      const { viewer, click, output, evaluate } = yield* realViewerPage(
         `<select style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
           <option>One</option><option disabled>Two</option><option selected>Three</option>
           <option>${"a".repeat(149)}😀</option>
@@ -3152,7 +3181,7 @@ it.live("a select in a same-origin frame is offered where the viewer sees it", (
   Effect.scoped(
     Effect.gen(function* () {
       const frame = `<body style='margin: 0'><select style='position: absolute; left: 10px; top: 20px; width: 100px; height: 20px'><option>One</option><option selected>Two</option></select>`;
-      const { viewer, click, output, evaluate } = yield* realSelectPage(
+      const { viewer, click, output, evaluate } = yield* realViewerPage(
         `<iframe style="position: absolute; left: 20px; top: 30px; width: 300px; height: 200px; border: 5px solid; padding: 0; transform: scale(2); transform-origin: 0 0" srcdoc="${frame}"></iframe>
         <iframe sandbox style="position: absolute; left: 20px; top: 500px; width: 300px; height: 200px; border: 0" srcdoc="${frame}"></iframe>`,
       );
@@ -3178,7 +3207,7 @@ it.live("a select in a same-origin frame is offered where the viewer sees it", (
 it.live("a select that page handlers leave empty or unopenable offers no menu", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { click, output } = yield* realSelectPage(
+      const { click, output } = yield* realViewerPage(
         `<select id="emptied" style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
           <option>One</option><option>Two</option>
         </select>

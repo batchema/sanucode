@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts/browserProfile";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
+  PreviewStreamElement,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
   FILL_PREVIEW_VIEWPORT,
   PreviewViewportSetting as PreviewViewportSettingSchema,
@@ -182,6 +183,8 @@ const DESKTOP_MISSED_WARNING =
 const sleepUntil = (deadline: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
 
+const PICK_AT_POINT_SCRIPT = rawAsset("preview/pickAtPoint.raw.js");
+const isStreamElement = Schema.is(PreviewStreamElement);
 const EDITABLE_AT_POINT_SCRIPT = rawAsset("preview/editableAtPoint.raw.js");
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
@@ -248,6 +251,7 @@ export type ServerBrowserViewerOutput =
   | { readonly _tag: "viewport"; readonly width: number; readonly height: number }
   | {
       readonly _tag: "control";
+      readonly canPickElement?: boolean;
       readonly canOperate: boolean;
       readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
       readonly generation: number;
@@ -265,6 +269,7 @@ export type ServerBrowserViewerOutput =
       readonly y: number;
       readonly editable: boolean;
     }
+  | { readonly _tag: "pick"; readonly id: string; readonly element: PreviewStreamElement | null }
   | { readonly _tag: "clipboard"; readonly text: string }
   | {
       readonly _tag: "pointer";
@@ -754,6 +759,7 @@ const make = Effect.gen(function* () {
     for (const viewer of tab.viewers)
       viewer.push({
         _tag: "control",
+        canPickElement: true,
         canOperate: viewer.canOperate,
         controller:
           tab.control.controller === viewer.id
@@ -3745,6 +3751,29 @@ const make = Effect.gen(function* () {
           })
           .catch(Function.constVoid);
         releaseSelectHandle(viewer, session, offer.objectId);
+        return;
+      }
+      case "pick": {
+        const { id } = message;
+        if (typeof id !== "string" || id.length > 64) return;
+        const pick = async () => {
+          if (tab.dialog) return null;
+          const { frameTree } = await session.send("Page.getFrameTree");
+          const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+            frameId: frameTree.frame.id,
+            worldName: "t3-preview-pick",
+          });
+          const args = [message.x, message.y, message.width, message.height].map((n) => num(n));
+          const { result } = await session.send("Runtime.evaluate", {
+            expression: `(${PICK_AT_POINT_SCRIPT})(${args.join(",")})`,
+            contextId: executionContextId,
+            returnByValue: true,
+            timeout: 1000,
+          });
+          return isStreamElement(result.value) ? result.value : null;
+        };
+        const element = await pick().catch(() => null);
+        if (tab.control.controller === viewer.id) viewer.push({ _tag: "pick", id, element });
         return;
       }
       case "probe": {
