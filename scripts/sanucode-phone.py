@@ -1,7 +1,8 @@
 """Builds Sanu Code's Nitro app (apps/mobile-nitro) for release and installs it over the copy on an iPhone.
 
 Run it through `sn phone`. Personal values (the phone, the signing team) are found at run time and
-never written to the repository.
+never written to the repository. Build artifacts stay cached in ~/.sanucode/phone-build so repeat
+installs are incremental.
 """
 
 import argparse
@@ -23,10 +24,10 @@ BUNDLE_ID = "com.batchema.sanucode.local"
 GITHUB = "https://github.com/batchema/sanucode.git"
 REPO = Path(__file__).resolve().parent.parent
 HOME = Path.home() / ".sanucode"
+CACHE = HOME / "phone-build"
 LOG = HOME / "phone.log"
 NITRO = Path("apps/mobile-nitro")
 PROJECT = NITRO / "ios/ReactNitro.xcodeproj/project.pbxproj"
-ENTITLEMENTS = NITRO / "ios/ReactNitro/ReactNitro.entitlements"
 VENDOR = NITRO / "Modules/T3Markdown/vendor"
 
 
@@ -123,18 +124,13 @@ def require_unlocked(phone, phone_name, temp, wait=False):
         return
     if not wait:
         raise Failure(f"{phone_name} is locked. Unlock it and try again.")
-    # Phones usually lock during the build, so wait rather than throw the build away.
+    # Phones can lock during a cold build, so wait rather than throw the build away.
     say(f"Unlock {phone_name} to install. Waiting up to 10 minutes.")
     deadline = time.time() + 600
     while locked():
         if time.time() > deadline:
             raise Failure(f"{phone_name} stayed locked, so nothing was installed.")
         time.sleep(2)
-
-
-def installed_build(phone, temp):
-    apps = devicectl(["device", "info", "apps", "--device", phone, "--bundle-id", BUNDLE_ID], temp).get("apps", [])
-    return apps[0].get("bundleVersion") if apps else None
 
 
 def signing_team(choice):
@@ -156,35 +152,33 @@ def signing_team(choice):
     raise Failure(f"Xcode has several developer teams. Choose one with --team:\n{names}")
 
 
-def export_source(ref, temp):
-    """Writes the ref's files, without the vendored .repos, to temp/source and describes the commit."""
-    source = temp / "source"
-    source.mkdir()
-    git_dir = REPO
+def sync_source(ref, source):
+    """Keep unchanged paths and timestamps stable so Xcode can reuse compiled objects."""
+    git = ["git", "-C", str(source)]
+    if not (source / ".git").is_dir():
+        run(["git", "init", "-q", str(source)])
+        run([*git, "sparse-checkout", "set", "--no-cone", "/*", "!/.repos/"])
+
     commit = None
-    label = ref
-    if ref is not None:
-        verify = subprocess.run(
-            ["git", "-C", str(REPO), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-            capture_output=True,
-            text=True,
-        )
-        commit = verify.stdout.strip() or None
-    if commit is None:
-        label = f"GitHub {ref or 'main'}"
-        ref = ref or "main"
-        git_dir = temp / "clone"
-        if run(["git", "clone", "--depth", "1", "--no-checkout", "--single-branch", "--branch", ref, GITHUB, str(git_dir)], logged=True):
-            raise Failure(f"{ref} is neither a commit in {REPO} nor a branch or tag on GitHub.")
-        commit = "HEAD"
-    summary = run(["git", "-C", str(git_dir), "log", "-1", "--format=%h %s", commit]).strip()
-    archive = subprocess.Popen(["git", "-C", str(git_dir), "archive", commit, "--", ".", ":!.repos"], stdout=subprocess.PIPE)
-    extracted = subprocess.run(["tar", "-x", "-C", str(source)], stdin=archive.stdout)
-    archive.stdout.close()
-    if archive.wait() or extracted.returncode:
-        raise Failure(f"Could not export {ref}.")
-    shutil.rmtree(temp / "clone", ignore_errors=True)
-    return source, f"{label} at {summary}"
+    if ref:
+        commit = subprocess.run(
+            ["git", "-C", str(REPO), "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"],
+            capture_output=True, text=True,
+        ).stdout.strip()
+
+    # Fetch missing blobs from the same place as the commit, even for an offline local ref.
+    run([*git, "config", "remote.origin.url", REPO.as_uri() if commit else GITHUB])
+    if commit:
+        git.extend(["-c", "remote.origin.uploadpack=git -c uploadpack.allowFilter=true upload-pack"])
+    label = ref if commit else f"GitHub {ref or 'main'}"
+    target = commit or ref or "main"
+    if run([*git, "fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", "origin", target], logged=True):
+        raise Failure(f"Could not fetch {label}. Check the ref and connection. The full log is {LOG}.")
+    if run([*git, "checkout", "-qf", "--detach", "FETCH_HEAD"], logged=True):
+        raise Failure(f"Could not check out {label}. The full log is {LOG}.")
+    run([*git, "clean", "-qfd", "-e", "project.xcworkspace/"])
+    summary = run([*git, "log", "-1", "--format=%h %s"]).strip()
+    return f"{label} at {summary}"
 
 
 def clone(source, destination):
@@ -199,27 +193,37 @@ def lockfile_body(path):
 
 
 def install_dependencies(source, node):
+    lockfile = source / "pnpm-lock.yaml"
+    stamp = CACHE / "installed-lock.yaml"
+    cli = source / NITRO / "node_modules/.bin/nitro-ui"
+    if cli.exists() and stamp.exists() and stamp.read_bytes() == lockfile.read_bytes():
+        return
+
+    # Only mark the cache usable once every workspace package has been copied or installed.
+    stamp.unlink(missing_ok=True)
     installed = REPO / "node_modules/.pnpm/lock.yaml"
-    ours = source / "pnpm-lock.yaml"
-    if installed.exists() and ours.read_text() == (REPO / "pnpm-lock.yaml").read_text() and lockfile_body(ours) == installed.read_text():
-        say("Reusing the checkout's installed dependencies.")
-        packages = []
-        for directory, children, files in os.walk(source):
-            children[:] = [child for child in children if child != "node_modules"]
-            if "package.json" in files:
-                packages.append(Path(directory).relative_to(source) / "node_modules")
-        for relative in packages:
+    if (
+        installed.exists()
+        and lockfile.read_bytes() == (REPO / "pnpm-lock.yaml").read_bytes()
+        and lockfile_body(lockfile) == installed.read_text()
+    ):
+        say("Copying the checkout's installed dependencies into the build cache.")
+        manifests = run(["git", "ls-files", "package.json", "*/package.json", ":!.repos"], cwd=source)
+        for manifest in manifests.splitlines():
+            relative = Path(manifest).parent / "node_modules"
+            if (source / relative).exists():
+                shutil.rmtree(source / relative)
             if (REPO / relative).is_dir():
                 clone(REPO / relative, source / relative)
     else:
         step(
-            "Installing dependencies, because the checkout's don't match this ref's lockfile.",
+            "Installing dependencies for this ref.",
             ["vp", "env", "exec", "--node", node, "vp", "i", "--frozen-lockfile", "--filter", "@t3tools/mobile-nitro..."],
             source,
         )
-    # vendor.sh refetches the Markdown sources only when its stamp differs from the ref's archive.
-    if (REPO / VENDOR).is_dir():
+    if not (source / VENDOR).exists() and (REPO / VENDOR).is_dir():
         clone(REPO / VENDOR, source / VENDOR)
+    shutil.copyfile(lockfile, stamp)
 
 
 def replace_once(text, pattern, replacement, what):
@@ -246,9 +250,8 @@ def is_extension(text, dependency):
     return 'productType = "com.apple.product-type.app-extension";' in target.group(0)
 
 
-def edit_project(source, team, build):
-    """Signs the app target's Release build as Sanu Code and leaves out the widget and share extensions,
-    whose App Group and capabilities need provisioning the personal app doesn't have."""
+def patch_project(source):
+    """Drops widget and share extensions and sets Sanu Code's bundle ID on the app's Release config."""
     path = source / PROJECT
     text = path.read_text()
     start, end = block(text, "ReactNitro", "the ReactNitro target", "PBXNativeTarget")
@@ -262,13 +265,12 @@ def edit_project(source, team, build):
     text = text[:start] + target + text[end:]
     start, end = block(text, r'Release configuration for PBXNativeTarget "ReactNitro"', "the app's Release configuration")
     release = text[start:end]
-    for key, value in (("PRODUCT_BUNDLE_IDENTIFIER", BUNDLE_ID), ("DEVELOPMENT_TEAM", team), ("CURRENT_PROJECT_VERSION", build)):
-        release = replace_once(release, rf"\b{key} = [^;\n]*;", f"{key} = {value};", key)
+    release = replace_once(release, r"\bPRODUCT_BUNDLE_IDENTIFIER = [^;\n]*;", f"PRODUCT_BUNDLE_IDENTIFIER = {BUNDLE_ID};", "PRODUCT_BUNDLE_IDENTIFIER")
     path.write_text(text[:start] + release + text[end:])
-    entitlements = plistlib.loads((source / ENTITLEMENTS).read_bytes())
-    if "keychain-access-groups" not in entitlements:
-        raise Failure("The app's entitlements no longer have keychain-access-groups. Update scripts/sanucode-phone.py.")
-    (source / ENTITLEMENTS).write_bytes(plistlib.dumps({"keychain-access-groups": entitlements["keychain-access-groups"]}))
+    entitlements = source / NITRO / "ios/ReactNitro/ReactNitro.entitlements"
+    entitlements.write_bytes(plistlib.dumps({
+        "keychain-access-groups": ["$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)"]
+    }))
 
 
 def show_errors(since):
@@ -284,7 +286,13 @@ def step(message, command, cwd):
     since = len(LOG.read_text(errors="replace").splitlines())
     if run(command, cwd=cwd, logged=True):
         show_errors(since)
-        raise Failure(f"{message.split(',')[0].rstrip('.')} failed. The full log is {LOG}.")
+        raise Failure(f"{message.split('.')[0]} failed. The full log is {LOG}.")
+
+
+def format_duration(seconds):
+    total = max(1, round(seconds))
+    minutes, secs = divmod(total, 60)
+    return f"{minutes}m {secs}s" if minutes else f"{secs}s"
 
 
 def main():
@@ -305,43 +313,46 @@ def main():
     except BlockingIOError:
         raise Failure("Another sn phone is running.")
     LOG.write_text("")
-    node = json.loads((REPO / "package.json").read_text())["engines"]["node"]
 
-    temp = Path(tempfile.mkdtemp(prefix="sanu-phone-build."))
+    source = CACHE / "source"
+    derived = CACHE / "derived"
+    temp = Path(tempfile.mkdtemp(prefix="sanu-phone."))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
-    started = time.time()
+    started = time.monotonic()
     try:
         phone, phone_name = pick_phone(args.device, temp)
         require_unlocked(phone, phone_name, temp)
-        current = installed_build(phone, temp)
-        if current is not None and not current.isdigit():
-            raise Failure(f"Sanu Code on {phone_name} has build {current!r}, which isn't a number.")
-        build = str(int(current) + 1) if current else "1"
         team = signing_team(args.team)
-        say(f"{phone_name} has build {current}. Building {build}." if current else f"Sanu Code isn't on {phone_name} yet. Building 1.")
 
-        source, summary = export_source(args.ref, temp)
+        summary = sync_source(args.ref, source)
         say(f"Building {summary}.")
+        node = json.loads((source / "package.json").read_text())["engines"]["node"]
         install_dependencies(source, node)
-        edit_project(source, team, build)
+        patch_project(source)
+
         nitro = source / NITRO
         # The nitro-ui CLI runs on Bun and needs a newer one than many machines have installed.
         tools = ["vp", "env", "exec", "--node", node, "--package-manager", "bun@1"]
         step("Preparing native code.", [*tools, "vp", "run", "prepare:native"], nitro)
+        app = derived / "Build/Products/Release-iphoneos/ReactNitro.app"
+        cold = not (app / "Info.plist").exists()
         step(
-            "Building the app. This takes several minutes.",
+            "Building the app. First build takes several minutes." if cold else "Building the app.",
             [
                 *tools, "xcodebuild", "-project", "ios/ReactNitro.xcodeproj", "-scheme", "ReactNitro",
                 "-configuration", "Release", "-destination", "generic/platform=iOS",
-                "-derivedDataPath", str(temp / "derived"), "-skipPackageUpdates", "-allowProvisioningUpdates", "build",
+                "-derivedDataPath", str(derived), "-allowProvisioningUpdates",
+                f"DEVELOPMENT_TEAM={team}",
+                "DEBUG_INFORMATION_FORMAT=dwarf",
+                "COMPILER_INDEX_STORE_ENABLE=NO",
+                "build",
             ],
             nitro,
         )
-        app = temp / "derived/Build/Products/Release-iphoneos/ReactNitro.app"
         info = plistlib.loads((app / "Info.plist").read_bytes())
-        if (info.get("CFBundleIdentifier"), info.get("CFBundleVersion")) != (BUNDLE_ID, build):
-            raise Failure(f"The build is {info.get('CFBundleIdentifier')} {info.get('CFBundleVersion')}, not {BUNDLE_ID} {build}.")
+        if info.get("CFBundleIdentifier") != BUNDLE_ID:
+            raise Failure(f"The built app is {info.get('CFBundleIdentifier')}, not {BUNDLE_ID}.")
 
         require_unlocked(phone, phone_name, temp, wait=True)
         say(f"Installing on {phone_name}.")
@@ -349,22 +360,23 @@ def main():
             devicectl(["device", "install", "app", "--device", phone, str(app)], temp)
         except Failure as error:
             raise Failure(f"Installing on {phone_name} failed: {error}")
-        installed = installed_build(phone, temp)
-        if installed != build:
-            raise Failure(f"{phone_name} reports build {installed} of {BUNDLE_ID} after installing {build}.")
-        minutes = round((time.time() - started) / 60)
-        say(f"{phone_name} now has {BUNDLE_ID} build {installed} ({minutes} min).")
+        apps = devicectl(["device", "info", "apps", "--device", phone, "--bundle-id", BUNDLE_ID], temp).get("apps", [])
+        version = info["CFBundleVersion"]
+        if not apps or apps[0].get("bundleVersion") != version:
+            raise Failure(f"{phone_name} does not report {BUNDLE_ID} build {version} after installing.")
+        say(f"{phone_name} updated to {BUNDLE_ID} build {version} ({format_duration(time.monotonic() - started)}).")
+        try:
+            devicectl(["device", "process", "launch", "--device", phone, BUNDLE_ID], temp)
+        except Failure as error:
+            say(f"Installed, but could not open Sanu Code: {error}")
     finally:
         shutil.rmtree(temp, ignore_errors=True)
-        # Swift Package Manager leaves lock files named after the derived data path.
-        for leftover in Path(tempfile.gettempdir()).glob(os.path.realpath(temp).replace("/", "_") + "_*"):
-            leftover.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Failure as error:
+    except (Failure, OSError, ValueError, KeyError) as error:
         print(f"sn phone: {error}", file=sys.stderr)
         sys.exit(1)
     except KeyboardInterrupt:

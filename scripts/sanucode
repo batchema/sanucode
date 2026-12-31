@@ -5,7 +5,7 @@
 #   sanucode build     build this checkout for macOS (--sign auto|adhoc|identity) or Linux
 #   sanucode install   install the local Mac build from sn build and restart Sanu Code
 #   sanucode update    build and install GitHub main on macOS (optional --latest-sanuwriter)
-#   sanucode phone     build GitHub main or a ref's mobile app and install it on your iPhone
+#   sanucode phone     build, install and open the iPhone app from GitHub main or a given ref
 #   sanucode import    replace Sanu Code's threads and preferences with a fresh copy of T3 Code's
 #   sanucode link      link `sanucode` and `sn` in ~/.local/bin to this checkout
 #   sanucode up        install and start the Linux server on the tailnet

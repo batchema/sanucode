@@ -122,10 +122,14 @@ unlock it first: the command checks before building and stops with a message if 
 missing or locked. If several iPhones are connected, it asks which one; `--device <name>` picks
 one. If Xcode has several teams, choose one with `--team <team ID>`.
 
-Each install takes the build number after the one on the phone. The build runs in a temporary
-folder that is removed afterwards, so your checkout stays untouched. It reuses your checkout's
-dependencies when the lockfiles match and installs the ref's own otherwise. A build takes several
-minutes. The log is in `~/.sanucode/phone.log`.
+The first build takes several minutes. Later builds reuse a separate checkout, dependencies and
+Xcode build products in `~/.sanucode/phone-build`. Your working copy stays untouched. When the
+lockfile changes, the command copies matching dependencies from your checkout or installs the
+ref's own. To reclaim disk space, delete `~/.sanucode/phone-build` between runs. The next build
+will start from scratch. The log is in `~/.sanucode/phone.log`.
+
+If the phone locks during the build, the command waits up to ten minutes for you to unlock it.
+It keeps the project's build number, checks the installed copy and opens Sanu Code.
 
 The app has no widget or share extension, because those need provisioning the personal app
 doesn't have.
