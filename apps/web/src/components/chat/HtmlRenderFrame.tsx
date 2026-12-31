@@ -55,7 +55,7 @@ function ExpandedHtmlRender(
 
 export function HtmlRenderFrame(props: {
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string, comment?: string) => boolean) | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;

@@ -291,11 +291,12 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           citeDraft &&
           !saving &&
           pendingSendOwnerKey !== citeDraft
-            ? (text) => {
+            ? (text, comment) => {
                 const citation = htmlRenderCitation(
                   { environmentId, threadId },
                   params.citeItemId!,
                   text,
+                  comment,
                 );
                 const inserted = insertComposerCitation(citeDraft, citation);
                 if (inserted) handleBack();

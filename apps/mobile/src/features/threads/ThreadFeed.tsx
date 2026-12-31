@@ -2522,8 +2522,9 @@ function renderFeedEntry(
         citeItemId={props.canCiteInThread ? entry.itemId : undefined}
         onCite={
           props.onCiteAssistantText &&
-          ((text) =>
-            props.onCiteAssistantText?.(htmlRenderCitation(props, entry.itemId, text)) ?? false)
+          ((text, comment) =>
+            props.onCiteAssistantText?.(htmlRenderCitation(props, entry.itemId, text, comment)) ??
+            false)
         }
         environmentId={props.environmentId}
         threadId={props.threadId}

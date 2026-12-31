@@ -1,6 +1,8 @@
+import { listenForAnnotations } from "./annotation.js";
 import { SELECTION_METHOD } from "./protocol.ts";
 
 if (window.parent !== window || window.ReactNativeWebView) {
+  listenForAnnotations();
   let pending = false;
   let shown = false;
   function report() {
