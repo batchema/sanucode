@@ -1,3 +1,5 @@
+import { msg } from "gt-i18n";
+import type { HtmlRenderTool } from "@t3tools/shared/htmlRender";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -6,6 +8,7 @@ export function htmlRenderCitation(
   thread: ScopedThreadRef,
   itemId: string,
   text: string,
+  comment?: string,
 ): AssistantCitation {
   return {
     version: 1,
@@ -13,6 +16,7 @@ export function htmlRenderCitation(
     threadId: thread.threadId,
     messageId: MessageId.make(itemId),
     text,
+    ...(comment?.trim() ? { comment: comment.trim() } : {}),
     start: 0,
     end: text.length,
     prefix: "",
@@ -50,4 +54,35 @@ export function htmlRenderCiteTop(input: {
   const onScreen = Math.max(min, Math.min(y, max));
   // A short page at the screen's edge has no such spot; inside the page Cite can still be tapped.
   return Math.max(0, Math.min(onScreen - offset, frame.height - HTML_RENDER_CITE_HEIGHT));
+}
+
+export const attachAnnotation = msg("Attach");
+export const htmlRenderAnnotationActions = [
+  { id: "draw", label: msg("Draw freehand"), icon: "pencil" },
+  { id: "select", label: msg("Select element"), icon: "cursorarrow.click" },
+  { id: "region", label: msg("Select region"), icon: "square" },
+  { id: "undo", label: msg("Undo"), icon: "arrow.uturn.backward" },
+  { id: "cancel", label: msg("Cancel"), icon: "xmark" },
+  { id: "attach", label: attachAnnotation, icon: "checkmark" },
+] as const;
+
+export const annotateRender = msg("Annotate");
+const startRenderAnnotation = [{ id: "draw", label: annotateRender, icon: "pencil" }] as const;
+export const annotationComment = msg("Add comment");
+
+export function mobileRenderAnnotationActions(
+  tool: HtmlRenderTool | null,
+  targets: string,
+  canAttach: boolean,
+) {
+  return (tool ? htmlRenderAnnotationActions : startRenderAnnotation).map((action) => ({
+    ...action,
+    active: action.id === tool,
+    disabled:
+      (action.id === "attach" && (!canAttach || !targets)) || (action.id === "undo" && !targets),
+  }));
+}
+
+export function htmlRenderAnnotationText(title: string, targets: string) {
+  return "HTML render: " + title + "\n" + targets;
 }
