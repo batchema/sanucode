@@ -33,6 +33,7 @@ const TOMBSTONE_TTL_MS = 24 * 60 * 60 * 1000;
 interface CanvasContent {
   readonly canvas: CanvasSummary;
   readonly elements: ReadonlyArray<CanvasElement>;
+  readonly fileIds: ReadonlyArray<string>;
   readonly files: ReadonlyArray<CanvasFile>;
 }
 
@@ -55,7 +56,12 @@ export class CanvasService extends Context.Service<
         elements: ReadonlyArray<CanvasElement>,
       ) => Effect.Effect<ReadonlyArray<CanvasElement>, CanvasError>,
     ) => Effect.Effect<CanvasSummary, CanvasError>;
-    readonly read: (input: CanvasDeleteInput) => Effect.Effect<CanvasContent, CanvasError>;
+    readonly read: (
+      input: CanvasDeleteInput & {
+        /** Whether to load the images too, which can be hundreds of megabytes. */
+        readonly files: boolean;
+      },
+    ) => Effect.Effect<CanvasContent, CanvasError>;
     readonly rename: (input: CanvasRenameInput) => Effect.Effect<CanvasSummary, CanvasError>;
     readonly delete: (input: CanvasDeleteInput) => Effect.Effect<void, CanvasError>;
   }
@@ -80,6 +86,7 @@ const decodeFiles = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ json: Schema.fromJsonString(CanvasFile) })),
 );
 const encodeElement = Schema.encodeEffect(Schema.fromJsonString(CanvasElement));
+const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeFile = Schema.encodeEffect(Schema.fromJsonString(CanvasFile));
 
 const toSummary = ({ id, threadId, title, createdBy, createdAt }: CanvasRow): CanvasSummary => ({
@@ -156,6 +163,10 @@ const make = Effect.gen(function* () {
   yield* sql`
     CREATE INDEX IF NOT EXISTS sanu_canvas_files_by_revision
     ON sanu_canvas_files (canvas_id, revision)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS sanu_canvas_elements_deleted
+    ON sanu_canvas_elements (canvas_id, saved_at_ms) WHERE is_deleted = 1
   `;
   const deleteContent = (canvasId: CanvasId) =>
     Effect.all([
@@ -323,12 +334,10 @@ const make = Effect.gen(function* () {
     if (elements.length > MAX_ELEMENTS) return yield* tooLarge;
     const revision = row.revision + 1;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const ids = yield* encodeIds(elements.map(({ id }) => id));
     const [known] = yield* sql<{ count: number }>`
       SELECT COUNT(*) AS "count" FROM sanu_canvas_elements
-      WHERE canvas_id = ${row.id} AND ${sql.in(
-        "element_id",
-        elements.map(({ id }) => id),
-      )}
+      WHERE canvas_id = ${row.id} AND element_id IN (SELECT value FROM json_each(${ids}))
     `;
     for (const element of elements) {
       const json = yield* encodeElement(element);
@@ -354,12 +363,10 @@ const make = Effect.gen(function* () {
       `;
     }
     yield* sql`UPDATE sanu_canvases SET revision = ${revision} WHERE canvas_id = ${row.id}`;
-    if (elements.some(({ isDeleted }) => isDeleted)) {
-      yield* sql`
-        DELETE FROM sanu_canvas_elements
-        WHERE canvas_id = ${row.id} AND is_deleted = 1 AND saved_at_ms < ${now - TOMBSTONE_TTL_MS}
-      `;
-    }
+    yield* sql`
+      DELETE FROM sanu_canvas_elements
+      WHERE canvas_id = ${row.id} AND is_deleted = 1 AND saved_at_ms < ${now - TOMBSTONE_TTL_MS}
+    `;
     // Most saves only change shapes that are already there, which cannot pass a limit.
     if ((known?.count ?? 0) < elements.length) {
       const [count] = yield* sql<{ count: number }>`
@@ -471,10 +478,20 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const row = yield* findSaved(input);
           const elements = yield* readElements(row.id);
-          const files = yield* sql`
-            SELECT file_json AS "json" FROM sanu_canvas_files WHERE canvas_id = ${row.id}
-          `.pipe(Effect.flatMap(decodeFiles));
-          return { canvas: toSummary(row), elements, files: files.map(({ json }) => json) };
+          const ids = yield* sql<{ id: string }>`
+            SELECT file_id AS "id" FROM sanu_canvas_files WHERE canvas_id = ${row.id}
+          `;
+          const files = input.files
+            ? yield* sql`
+                SELECT file_json AS "json" FROM sanu_canvas_files WHERE canvas_id = ${row.id}
+              `.pipe(Effect.flatMap(decodeFiles))
+            : [];
+          return {
+            canvas: toSummary(row),
+            elements,
+            fileIds: ids.map(({ id }) => id),
+            files: files.map(({ json }) => json),
+          };
         }),
       )
       .pipe(NodeSqliteClient.readOnly, storage("Could not read this canvas."));

@@ -505,10 +505,10 @@ const inOrder = (elements: ReadonlyArray<CanvasElement>): ReadonlyArray<Draft> =
 /** The canvas in the agent's vocabulary, back to front. Labels are folded into their shapes. */
 export function describeCanvas(
   elements: ReadonlyArray<CanvasElement>,
-  files: ReadonlyArray<CanvasFile>,
+  fileIds: ReadonlyArray<string>,
 ) {
   const ordered = inOrder(elements);
-  const stored = new Set(files.map(({ id }) => id));
+  const stored = new Set(fileIds);
   const byId = new Map(ordered.map((element) => [element.id, element]));
   const labels = new Map(
     ordered.flatMap((element) =>

@@ -187,10 +187,8 @@ export function createCanvasOutbox(options: {
         setStatus("saved");
         return;
       }
-      if (event.snapshot) {
-        synced.clear();
-        syncedFiles.clear();
-      }
+      // The server never drops an image, and a phone gets a snapshot's images after its shapes.
+      if (event.snapshot) synced.clear();
       for (const element of event.elements) {
         const revision = revisionOf(element);
         if (!event.snapshot && !isNewer(revision, synced.get(element.id)?.revision)) continue;

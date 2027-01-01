@@ -103,12 +103,11 @@ function ThreadCanvas(props: {
   const canOperate = useAtomValue(canvasEnvironment.save.permissionAtom(environmentId));
   const saved = canvases.find(({ id }) => id === canvas.id);
   const title = saved?.title ?? canvas.title;
-  const session = canvasSession(appAtomRegistry, {
-    environmentId,
-    threadId,
-    canvasId: canvas.id,
-    title,
-  });
+  const [session] = useState(() =>
+    canvasSession(appAtomRegistry, { environmentId, threadId, canvasId: canvas.id, title }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- names the canvas its first save creates
+  useEffect(() => session.setTitle(title), [session, title]);
   const status = useSyncExternalStore(session.outbox.subscribe, session.outbox.status);
 
   const [screen] = useState(() =>

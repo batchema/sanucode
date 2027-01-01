@@ -15,7 +15,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { T, useGT, useLocale, useMessages } from "gt-react";
-import { use, useRef, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { readLocalApi } from "~/localApi";
@@ -54,12 +54,11 @@ export function CanvasPanel(props: {
   const deleteCanvas = useAtomCommand(canvasEnvironment.delete, { reportFailure: false });
   const list = useAtomValue(canvasEnvironment.list({ environmentId, input: { threadId } }));
   const canvases = AsyncResult.getOrElse(list, () => null)?.canvases ?? [];
-  const session = canvasSession(registry, {
-    environmentId,
-    threadId,
-    canvasId,
-    title: surface.title,
-  });
+  const [session] = useState(() =>
+    canvasSession(registry, { environmentId, threadId, canvasId, title: surface.title }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- names the canvas its first save creates
+  useEffect(() => session.setTitle(surface.title), [session, surface.title]);
   const status = useSyncExternalStore(session.outbox.subscribe, session.outbox.status);
   const saved = canvases.some(({ id }) => id === canvasId);
 

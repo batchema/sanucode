@@ -116,10 +116,10 @@ export const layerRead = McpToolAccess.toLayer(CanvasReadToolkit, {
         const listed = yield* canvases.list(threadId).pipe(Effect.mapError(toFailure));
         return { canvases: listed.canvases.map(summary) };
       }
-      const { canvas, elements, files } = yield* canvases
-        .read({ threadId, canvasId })
+      const { canvas, elements, fileIds, files } = yield* canvases
+        .read({ threadId, canvasId, files: image === true })
         .pipe(Effect.mapError(toFailure));
-      const described = { canvas: { ...summary(canvas), ...describeCanvas(elements, files) } };
+      const described = { canvas: { ...summary(canvas), ...describeCanvas(elements, fileIds) } };
       const picture = image === true ? canvasPicture(elements, files) : null;
       if (picture === null) return described;
       const htmlRender = yield* HtmlRender.HtmlRender;

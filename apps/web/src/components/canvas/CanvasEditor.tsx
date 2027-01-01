@@ -115,7 +115,9 @@ const fontsOf = (elements: ReadonlyArray<SceneElement>) => {
   const fonts = new Map<string, string>();
   for (const element of elements) {
     if (element.type !== "text") continue;
-    const font = `20px "${FONT_NAMES.get(element.fontFamily)}"`;
+    const name = FONT_NAMES.get(element.fontFamily);
+    // Excalifont has no Chinese, Japanese or Korean, which Excalidraw draws in Xiaolai.
+    const font = name === "Excalifont" ? `20px "${name}", "Xiaolai"` : `20px "${name}"`;
     fonts.set(font, (fonts.get(font) ?? "") + element.text);
   }
   return [...fonts];

@@ -108,8 +108,9 @@ export function createCanvasScreen<R, E>(options: {
     },
     receive: (data: string) => host?.receive(data),
     addToChat() {
+      if (!host || state.page !== "ready" || state.attaching) return;
       update({ attaching: true });
-      host?.exportImage();
+      host.exportImage();
     },
     /** A page that goes away takes the picture it was making with it. */
     reload: () => update({ page: "loading", attempt: state.attempt + 1, attaching: false }),
