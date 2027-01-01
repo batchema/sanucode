@@ -338,7 +338,8 @@ it("runs a practice edit without replacing the notebook source or saved output",
   await button("Edit cell 1").click();
   await vi.waitFor(() => expect(deepActiveElement()?.ariaLabel).toBe("Cell 1.py"));
   const selectAll = isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}";
-  await userEvent.keyboard(`${selectAll}print(2)`);
+  // The cell opens in Vim's normal mode, so `i` starts typing.
+  await userEvent.keyboard(`i${selectAll}print(2)`);
   await button("Run cell 1").click();
   await expect.element(screen.getByText("variation")).toBeVisible();
   await button("Practice").click();

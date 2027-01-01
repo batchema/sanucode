@@ -26,9 +26,12 @@ switches to normal mode, and the composer footer shows the current mode. When a
 menu or prompt suggestion is open, Escape closes it first. In normal mode, Escape
 does what it does without vim mode.
 
-The same setting gives notebook cells Vim keys while you edit them. A cell starts
-in insert mode, its header shows the current mode, and Escape in normal mode stops
-editing the cell. Text you yank in one cell can be put in another.
+The same setting gives notebook cells Vim keys while you edit them. Click a cell and
+press **Enter** to edit it where you clicked; with vim mode on, it opens in normal
+mode, and its header shows the current mode. `j` on a cell's last line moves into the
+next cell and `k` on its first line into the previous one, so you can move through
+the notebook without leaving the keyboard. Escape in normal mode stops editing, and
+Enter goes back in. Text you yank in one cell can be put in another.
 
 Normal mode supports:
 

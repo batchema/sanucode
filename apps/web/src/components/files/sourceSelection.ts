@@ -204,6 +204,17 @@ function columnAt(row: HTMLElement, length: number, x: number, y: number) {
   return lastIndexWhere(length, before) + 1;
 }
 
+/** The line and column of the source text at a place on screen, when a row of code is there. */
+export function sourcePositionAt(root: ShadowRoot, x: number, y: number) {
+  const hit = root.elementFromPoint(x, y);
+  const row = hit && root.contains(hit) ? rowOf(hit) : null;
+  if (!row?.closest("[data-content]")) return undefined;
+  return {
+    line: Number(row.dataset.line) - 1,
+    character: columnAt(row, row.textContent?.length ?? 0, x, y),
+  };
+}
+
 /**
  * An end drawn at a node, or, because its row is not mounted, before a child of the code: one of
  * its columns, or none for an end after them all. Those stay while rows come and go.

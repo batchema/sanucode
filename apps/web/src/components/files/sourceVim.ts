@@ -18,6 +18,8 @@ import type { SourceEditor } from "./ReadOnlySourcePreview";
 export interface SourceVim {
   readonly state: { current: VimState };
   readonly onModeChange: (mode: VimMode) => void;
+  /** `j` on the last line or `k` on the first, with the column to keep (Infinity after `$`). */
+  readonly onEdge?: (direction: "down" | "up", column: number) => void;
 }
 
 function editorText(editor: SourceEditor) {
@@ -126,6 +128,20 @@ function applyOutcome(editor: SourceEditor, text: string, outcome: VimOutcome, v
   if (mode === "insert") vim.onModeChange("insert");
 }
 
+/** Moves past the document's first or last line to the owner, as a notebook moves between cells. */
+function crossEdge(editor: SourceEditor, direction: "down" | "up", vim: SourceVim) {
+  const state = vim.state.current;
+  if (!vim.onEdge || !state.pending.every((key) => /^[0-9]$/.test(key))) return false;
+  const text = editorText(editor);
+  const cursor = clampNormalCursor(text, caretOffset(editor, text));
+  const lineStart = text.lastIndexOf("\n", cursor - 1) + 1;
+  const atEdge = direction === "down" ? !text.includes("\n", cursor) : lineStart === 0;
+  if (!atEdge) return false;
+  vim.state.current = { ...state, pending: [] };
+  vim.onEdge(direction, state.column ?? cursor - lineStart);
+  return true;
+}
+
 function normalKey(editor: SourceEditor, key: string, vim: SourceVim) {
   const text = editorText(editor);
   const cursor = clampNormalCursor(text, caretOffset(editor, text));
@@ -165,6 +181,7 @@ export function handleSourceVimKeyDown(
   }
   if (event.key === "Enter" && plain) {
     consume(event);
+    if (crossEdge(editor, "down", vim)) return true;
     // Vim's Enter moves to the first non-blank of the next line.
     normalKey(editor, "j", vim);
     if (vim.state.current.pending.length === 0) normalKey(editor, "^", vim);
@@ -173,6 +190,9 @@ export function handleSourceVimKeyDown(
   const key = vimKey(event);
   if (key === null) return false;
   consume(event);
+  if ((key === "j" || key === "k") && crossEdge(editor, key === "j" ? "down" : "up", vim)) {
+    return true;
+  }
   normalKey(editor, key, vim);
   return true;
 }
