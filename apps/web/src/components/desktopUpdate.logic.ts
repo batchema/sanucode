@@ -4,7 +4,7 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
 } from "@t3tools/contracts/ipc";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf, isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -42,6 +42,8 @@ export function getDesktopUpdateReleaseUrl(
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
+  if (isSanuCodeVersion(normalizedVersion))
+    return `https://github.com/batchema/sanucode/commit/${normalizedVersion.slice(-12)}`;
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 

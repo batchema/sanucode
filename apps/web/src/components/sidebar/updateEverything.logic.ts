@@ -9,7 +9,11 @@ import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+  isSanuCodeVersion,
+} from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
@@ -89,7 +93,8 @@ export function resolveFleetTargetVersion(
   appTarget: string,
   registryVersion: string | null,
 ): string {
-  return registryVersion !== null &&
+  return !isSanuCodeVersion(appTarget) &&
+    registryVersion !== null &&
     cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(appTarget) &&
     compareSemverVersions(registryVersion, appTarget) > 0
     ? registryVersion
@@ -443,6 +448,8 @@ function trackSwitchMove(
   sameTrack: boolean,
   resolve: MessageResolver,
 ): { readonly selfUpdate: ServerSelfUpdateCapability } | { readonly skip: string } {
+  if (isSanuCodeVersion(config.environment.serverVersion))
+    return { skip: resolve(UPDATE_ON_THAT_MACHINE) };
   if (cliReleaseChannelOf(config.environment.serverVersion) === "preview") {
     return { skip: resolve(msg("runs a preview build")) };
   }

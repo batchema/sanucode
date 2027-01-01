@@ -1,7 +1,9 @@
+import { findSanuCodeUpdate } from "@t3tools/client-runtime/sanu-code-update";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   CLI_RELEASES_PAGE_URL,
   cliReleaseChannelOf,
+  isSanuCodeVersion,
   cliReleaseIndexPageUrl,
 } from "@t3tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
@@ -35,6 +37,9 @@ const get = (url: string, accept: string) =>
 const findEnvironmentUpdate = Effect.fn("NitroSettings.findEnvironmentUpdate")(function* (
   currentVersion: string,
 ) {
+  if (isSanuCodeVersion(currentVersion)) {
+    return yield* findSanuCodeUpdate(currentVersion);
+  }
   const stable = cliReleaseChannelOf(currentVersion) === "stable";
   const first = stable
     ? [

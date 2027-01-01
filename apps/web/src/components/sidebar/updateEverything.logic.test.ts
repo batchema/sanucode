@@ -78,6 +78,22 @@ describe("resolveFleetTargetVersion", () => {
 });
 
 describe("collectServerUpdateTargets", () => {
+  it("keeps Sanu Code source updates separate from published T3 releases", () => {
+    const previous = "0.1.17-sanu.1798774944.g98242762ef06";
+    const target = "0.1.17-sanu.1798774945.g0123456789ab";
+    const hosts = [
+      machine("linux", previous, "boot-service"),
+      machine("mac", previous, "desktop-managed"),
+      machine("current", target, "boot-service"),
+      machine("upstream", "0.1.16", "boot-service"),
+    ];
+    expect(resolveFleetTargetVersion(target, "0.1.18")).toBe(target);
+    const names = (version: string) =>
+      collectServerUpdateTargets(hosts, version).targets.map((host) => host.serverLabel);
+    expect(names(target)).toEqual(["linux", "mac"]);
+    expect(names("0.1.18")).toEqual(["upstream"]);
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [

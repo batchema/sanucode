@@ -1,7 +1,13 @@
+import { findSanuCodeUpdate } from "@t3tools/client-runtime/sanu-code-update";
+import * as Effect from "effect/Effect";
 import { getMessages, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+  isSanuCodeVersion,
+} from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -59,6 +65,11 @@ export function isHostedByThisApp(
 
 export type ReportLocalUpdateError = (title: string, description: string) => void;
 
+const sourceUpdateAtom = Atom.make(
+  isSanuCodeVersion(APP_VERSION) && !isElectron
+    ? findSanuCodeUpdate(APP_VERSION)
+    : Effect.succeed(null),
+);
 const noRegistryLookupAtom = Atom.make(AsyncResult.initial<null>());
 
 /**
@@ -93,13 +104,15 @@ export function useUpdateEverything(
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
+      !isSanuCodeVersion(APP_VERSION) &&
       cliReleaseChannelOf(APP_VERSION) !== "preview" &&
       machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
   );
+  const sourceUpdate = useAtomValue(sourceUpdateAtom);
   const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? APP_VERSION,
+    localUpdateVersion ?? AsyncResult.getOrElse(sourceUpdate, () => null) ?? APP_VERSION,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
   const { targets: servers, skipped } = channelSwitch

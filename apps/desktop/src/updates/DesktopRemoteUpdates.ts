@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf, isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -343,6 +343,21 @@ export const listen: Effect.Effect<
                   {
                     outcome: "failed",
                     reason: "The desktop app lost the downloaded update.",
+                  },
+                  request.requestId,
+                );
+                return true;
+              }
+              if (
+                request.targetVersion &&
+                isSanuCodeVersion(request.targetVersion) &&
+                state.downloadedVersion !== request.targetVersion
+              ) {
+                yield* publishReport(
+                  state,
+                  {
+                    outcome: "failed",
+                    reason: "Sanu Code main changed. Check for updates again.",
                   },
                   request.requestId,
                 );

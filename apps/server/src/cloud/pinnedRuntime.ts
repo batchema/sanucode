@@ -138,6 +138,7 @@ interface PinnedRuntimeInstallInput {
   readonly githubToken?: string | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
+  readonly sourceBuilder?: string;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
 }
 
@@ -634,7 +635,10 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  const source =
+    input.sourceBuilder === undefined
+      ? { archive: yield* downloadArchive(input) }
+      : { builder: input.sourceBuilder };
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,
@@ -656,7 +660,21 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   };
 
   return yield* Effect.gen(function* () {
-    yield* installFromArchive(input, stagingDir, archive);
+    if ("archive" in source) {
+      yield* installFromArchive(input, stagingDir, source.archive);
+    } else {
+      const step = "building Sanu Code from main";
+      const result = yield* input.runner
+        .run({
+          command: "/bin/sh",
+          args: [source.builder, "fleet-stage", stagingDir, input.version],
+          timeout: "30 minutes",
+        })
+        .pipe(Effect.mapError((cause) => new PinnedRuntimeInstallError({ step, cause })));
+      if (result.code !== 0) {
+        return yield* new PinnedRuntimeInstallError({ step, exitCode: Number(result.code) });
+      }
+    }
 
     input.onProgress?.({ stage: "validate" });
     yield* input.validate(stagingPaths);

@@ -85,6 +85,11 @@ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
   "preview",
 ];
 
+/** Source builds have their own release history, independent of the upstream registry. */
+export function isSanuCodeVersion(version: string): boolean {
+  return /^\d+\.\d+\.\d+-sanu\.\d+\.g[0-9a-f]{12}$/.test(version);
+}
+
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
   const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
   return channel === "nightly" || channel === "preview" ? channel : "stable";

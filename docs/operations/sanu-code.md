@@ -39,7 +39,31 @@ only while their command does; keep its terminal open while you need it, includi
 Sanu Code installs beside T3 Code in `/Applications`. Building takes several minutes and needs
 Rust and the Xcode Command Line Tools. Installing needs `tmux` (`brew install tmux`).
 
-### Update from GitHub
+### Update connected machines
+
+When **Update** appears in the sidebar, open it to review the machines and the commit on
+`main`. Confirm to update the Mac app and connected Sanu Code servers you can maintain.
+Finish active turns first. Restarting a machine can interrupt its threads and terminals.
+Offline machines can catch up when they reconnect. A separate T3 Code installation keeps
+its own update path.
+
+Each machine needs GitHub access and enough space to build a fresh checkout. Linux servers
+keep running during the build, then restart after the new server passes its checks. If
+`main` moves before a machine starts its build, check for updates again. For build failures,
+see `~/.sanucode/build.log` on that machine.
+
+**Upgrading an existing installation** takes one manual update per machine. On the Mac, run
+`git pull --ff-only` in the linked `main` checkout, then `sn update`. On each Linux host,
+open an independent SSH session and run these commands in the dedicated `main` checkout.
+
+```sh
+sn down
+git pull --ff-only
+sn build
+sn up
+```
+
+### Update only the Mac from GitHub
 
 Run `sn update` to build the fork’s `main` branch in a temporary folder. Your checkout and
 local build stay untouched. Once the build succeeds the app restarts immediately, interrupting
@@ -165,7 +189,8 @@ unique to this fork only work on machines that run Sanu Code.
 
 ## Day to day
 
-- Update the Mac app with `sn update`. For the web app, pull changes in the checkout and restart `sn`.
+- Use the sidebar to update connected machines. To update a foreground `sn` session, pull
+  changes in the checkout and restart it. Install iPhone updates with `sn phone`.
 - Keep T3 Code installed as a fallback, but never run agents in the same worktree from both apps.
 - Once you stop using T3 Code, remove its environment from your phone and other clients.
 
@@ -191,11 +216,11 @@ additional device. From a Mac, `ssh your-host '~/.local/bin/sn pair'` also works
 
 The service starts at login. To start at boot and stay up after logout, enable lingering with
 `loginctl enable-linger "$USER"`. Inspect logs with `journalctl --user -u sanucode.service`.
-To update, finish active turns, run `sn down`, pull the latest changes, then run `sn build`
-and `sn up`. `sn build` runs only once the service has fully stopped and no other Sanu Code
-server uses `~/.sanucode`; a crashed server does not block it. `sn up` installs the current
-service file and restarts the service, so it always runs the latest build.
-The service has no automatic updates. `sn down` stops it and disables startup.
+Use [Update connected machines](#update-connected-machines) for subsequent updates. Keep the
+dedicated checkout and its dependencies in place. The service starts its launcher there and
+keeps updated server builds under `~/.sanucode/runtime/versions`. Restarting the service
+preserves the active version. To rebuild manually, stop the service with `sn down` first.
+This also disables startup until you run `sn up` again.
 
 Sanu Code uses its own `~/.sanucode` directory. Starting the service leaves an existing
 `t3code.service` and its projects untouched. The desktop import above skips some thread
