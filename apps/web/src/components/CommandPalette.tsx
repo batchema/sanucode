@@ -2,6 +2,7 @@ import { useThreadPopout } from "../threadPopoutStore";
 import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 import { dockFloatingPreviewInPanel } from "./preview/agentOpenedPreviews";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { CANVAS_SEARCH_TERMS } from "@t3tools/client-runtime/state/canvas";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
@@ -77,6 +78,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   MessagesSquareIcon,
+  ShapesIcon,
   PanelsLeftRightIcon,
   FolderInputIcon,
   ServerIcon,
@@ -103,6 +105,7 @@ import { toggleComposerVimMode } from "./chat/composerVimMode";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
+  use,
   useDeferredValue,
   useEffect,
   useId,
@@ -115,7 +118,7 @@ import {
   type RefObject,
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useStore } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -216,6 +219,8 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { openNewCanvas } from "../hooks/useThreadCanvases";
+import { canvasEnvironment } from "../state/canvas";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -631,6 +636,18 @@ function OpenCommandPaletteDialog(props: {
         : previewPanelThreadRef;
   const activeCopyThreadOrDraft = activeThread ?? activeDraftThread;
   const poppedOut = useThreadPopout(previewPanelThreadRef);
+  const canvasEnvironmentConfig = environments.find(
+    ({ environmentId }) => environmentId === previewPanelThreadRef?.environmentId,
+  )?.serverConfig;
+  const canSaveCanvas = useAtomValue(
+    canvasEnvironment.save.permissionAtom(previewPanelThreadRef?.environmentId ?? null),
+  );
+  // A pop-out has no panel to open one in.
+  const canvasThreadRef =
+    !poppedOut && canSaveCanvas && canvasEnvironmentConfig?.environment.capabilities.canvases
+      ? previewPanelThreadRef
+      : null;
+  const registry = use(RegistryContext);
   const panelsStack = useRightPanelSheetLayout();
   const activeCopyProject = activeCopyThreadOrDraft
     ? projects.find(
@@ -1905,6 +1922,17 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
+    });
+  }
+
+  if (canvasThreadRef !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:new-canvas",
+      searchTerms: CANVAS_SEARCH_TERMS,
+      title: gt`New canvas`,
+      icon: <ShapesIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openNewCanvas(registry, canvasThreadRef, gt`Canvas`),
     });
   }
 

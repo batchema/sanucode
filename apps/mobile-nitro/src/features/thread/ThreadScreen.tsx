@@ -14,6 +14,7 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
 import { freshSessionAtom, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import { useHasCanvases } from "../../state/canvas.ts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   finishThreadMessageJump,
@@ -726,6 +727,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
+  const hasCanvases = useHasCanvases(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
   const hasSubagents = useThreadHasSubagents(threadRef);
@@ -825,6 +827,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const threadMenuItems = [
     ...tabItems,
     ...activityMenuItems,
+    ...(hasCanvases
+      ? [
+          {
+            id: "thread-canvas",
+            title: m(msg("Canvas")),
+            icon: "paintbrush",
+            onPress: () => navigation.push("ThreadCanvas", threadRef),
+          },
+        ]
+      : []),
     ...(hasDevin && editorCwd !== null
       ? [
           {

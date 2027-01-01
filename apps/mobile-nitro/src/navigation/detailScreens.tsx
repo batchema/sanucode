@@ -57,6 +57,7 @@ import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
+import { ThreadCanvasScreen } from "../features/thread/ThreadCanvasScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
@@ -231,6 +232,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadLocalPreview"
         component={LocalPreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
+      />
+      <DetailStack.Screen
+        name="ThreadCanvas"
+        component={ThreadCanvasScreen}
+        options={{ title: m(msg("Canvas")) }}
       />
       <DetailStack.Screen
         name="ThreadReviewComment"

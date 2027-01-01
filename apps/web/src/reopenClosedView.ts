@@ -174,6 +174,13 @@ function reopenPanelTab(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
+    case "canvas":
+      panels.openCanvas(
+        ref,
+        { id: surface.canvasId, title: surface.title },
+        surface.saved === true,
+      );
+      break;
     case "workflow-run":
       return false;
     default:

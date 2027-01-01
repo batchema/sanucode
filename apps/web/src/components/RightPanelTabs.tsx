@@ -4,6 +4,7 @@ import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
+  preloadCanvasPanel,
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
@@ -42,6 +43,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
   CircleDotIcon,
+  Shapes,
   Smartphone,
   ChevronDown,
   ChevronLeft,
@@ -75,7 +77,11 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import {
+  type CanvasSurface,
+  isPreviewFileSurface,
+  type RightPanelSurface,
+} from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -162,6 +168,7 @@ export interface RightPanelTabsProps {
   onActivate: (surface: RightPanelSurface) => void;
   onKeepFile?: (relativePath: string) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
+  onRenameCanvas?: ((surface: CanvasSurface, title: string) => void) | undefined;
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseSelectedSurfaces: (surfaces: readonly RightPanelSurface[]) => void;
   /** Moves a subagent, side chat or linked thread tab to the main screen. */
@@ -185,6 +192,8 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where canvases are not offered (e.g. non-thread pages, older servers). */
+  onAddCanvas?: (() => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -196,6 +205,7 @@ export interface RightPanelTabsProps {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  canvasAvailable?: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   sideChatAvailable?: boolean;
@@ -227,6 +237,7 @@ const SURFACE_DISABLED_REASONS = {
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
+  canvas: msg("You do not have permission to edit this thread."),
   subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
@@ -255,6 +266,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
+  canvas: msg("You do not have permission to edit this thread."),
   subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
 } as const;
@@ -380,6 +392,8 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where canvases are not offered (e.g. non-thread pages, older servers). */
+  onAddCanvas?: (() => void) | undefined;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -391,6 +405,7 @@ function RightPanelEmptyState(props: {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  canvasAvailable?: boolean;
   subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
@@ -459,6 +474,20 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddCanvas
+      ? [
+          {
+            label: msg("Canvas"),
+            description: msg("Sketch on a whiteboard your agents can draw on too."),
+            icon: Shapes,
+            shortcut: "C",
+            available: props.canvasAvailable === true,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.canvas),
+            onPreload: preloadCanvasPanel,
+            onClick: props.onAddCanvas,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -691,6 +720,8 @@ function surfaceTitle(
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
+    case "canvas":
+      return surface.title;
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -809,6 +840,8 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
+    case "canvas":
+      return <Shapes className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "device":
@@ -1215,7 +1248,7 @@ function RightPanelTab(
                 if (!event.shiftKey && isPreviewFileSurface(surface)) {
                   onKeepFile(surface.relativePath);
                 }
-                if (!event.shiftKey && surface.kind === "device" && props.canRename) {
+                if (!event.shiftKey && props.canRename) {
                   onStartRename(surface.id);
                 }
               }}
@@ -1433,6 +1466,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddCanvas
+      ? [
+          {
+            label: msg("Canvas"),
+            icon: Shapes,
+            shortcut: "C",
+            available: props.canvasAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.canvas),
+            onPreload: preloadCanvasPanel,
+            onClick: props.onAddCanvas,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -1541,8 +1587,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
       items.push({ id: "keep-open", label: gt`Keep open` });
     }
-    if (surface.kind === "device" && props.onRenameDevice)
-      items.push({ id: "rename", label: gt`Rename` });
+    if (canRename(surface)) items.push({ id: "rename", label: gt`Rename` });
     if (surface.kind === "file" && surface.attachment === undefined) {
       items.push({ id: "copy-path", label: gt`Copy path` });
     }
@@ -1667,6 +1712,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const onKeepFileTab = useStableCallback((relativePath: string) => {
     props.onKeepFile?.(relativePath);
   });
+  const canRename = (surface: RightPanelSurface) =>
+    (surface.kind === "device" && props.onRenameDevice !== undefined) ||
+    (surface.kind === "canvas" && props.onRenameCanvas !== undefined);
   const onTabAuxClick = useStableCallback(handleTabAuxClick);
   const onTabContextMenu = useStableCallback(
     (event: ReactMouseEvent, surface: RightPanelSurface) => {
@@ -1675,7 +1723,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   );
   const onStartRenameTab = useStableCallback((surfaceId: string) => setRenamingDevice(surfaceId));
   const onFinishRenameTab = useStableCallback((surfaceId: string, title: string) => {
-    props.onRenameDevice?.(surfaceId, title);
+    const surface = props.surfaces.find(({ id }) => id === surfaceId);
+    if (surface?.kind === "canvas") props.onRenameCanvas?.(surface, title);
+    else props.onRenameDevice?.(surfaceId, title);
     setRenamingDevice(null);
   });
 
@@ -1844,7 +1894,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                       subagentsStatus={props.subagentsStatus}
                       renaming={renamingDevice === surface.id}
-                      canRename={props.onRenameDevice !== undefined}
+                      canRename={canRename(surface)}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
                       onActivate={onActivateTab}
                       onKeepFile={onKeepFileTab}
@@ -2030,6 +2080,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
+            onAddCanvas={props.onAddCanvas}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
@@ -2039,6 +2090,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
+            canvasAvailable={props.canvasAvailable === true}
             subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}

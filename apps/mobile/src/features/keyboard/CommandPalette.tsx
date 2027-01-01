@@ -9,6 +9,7 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import { CANVAS_SEARCH_TERMS } from "@t3tools/client-runtime/state/canvas";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import {
   foldSearchQuery,
@@ -54,6 +55,7 @@ import {
   useProjects,
   useQuietThreadShell,
 } from "../../state/entities";
+import { useHasCanvases } from "../../state/canvas";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -113,6 +115,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
+  canvas: "paintbrush",
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
@@ -321,6 +324,7 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
+  const hasCanvases = useHasCanvases(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
@@ -489,6 +493,15 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      if (hasCanvases) {
+        actions.push({
+          key: "canvas",
+          kind: "action",
+          title: gt`Canvas`,
+          searchTerms: CANVAS_SEARCH_TERMS,
+          run: () => navigation.navigate("ThreadCanvas", activeThreadRef),
+        });
+      }
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",
@@ -599,6 +612,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canShareWithGuest,
+    hasCanvases,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

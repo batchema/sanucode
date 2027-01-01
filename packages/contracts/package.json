@@ -21,6 +21,7 @@
     "./browserImport": "./src/browserImport.ts",
     "./browserProfile": "./src/browserProfile.ts",
     "./canonicalDigest": "./src/canonicalDigest.ts",
+    "./canvas": "./src/canvas.ts",
     "./chatAttachment": "./src/chatAttachment.ts",
     "./checkpointDiff": "./src/checkpointDiff.ts",
     "./clientRpcPermissions": "./src/clientRpcPermissions.ts",

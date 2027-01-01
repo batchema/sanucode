@@ -655,6 +655,21 @@ export async function insertImageAnnotation(
   return { error: null };
 }
 
+/** Adds a picture of a canvas to the draft the thread's composer shows. */
+export async function attachCanvasImage(
+  ref: ScopedThreadRef,
+  input: Pick<Parameters<typeof addAnnotatedImage>[0], "name" | "image" | "signal">,
+): Promise<{ readonly error: string | null }> {
+  const key = composerDraftKey(ref);
+  const added = await addAnnotatedImage({
+    key,
+    environmentId: ref.environmentId,
+    existingCount: readQueuedEditAttachmentCount(ref, key),
+    ...input,
+  });
+  return { error: "error" in added ? added.error : null };
+}
+
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
   const key = draftKeyOf(ref);

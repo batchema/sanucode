@@ -514,6 +514,17 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  CanvasDeleteInput,
+  CanvasError,
+  CanvasEvent,
+  CanvasListInput,
+  CanvasListResult,
+  CanvasRenameInput,
+  CanvasSaveInput,
+  CanvasSubscribeInput,
+  CanvasSummary,
+} from "./canvas.ts";
+import {
   HomeWidgetApplyEditsInput,
   HomeWidgetApplyEditsResult,
   HomeWidgetDeleteInput,
@@ -744,6 +755,11 @@ export const WS_METHODS = {
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  canvasesSubscribeList: "canvases.subscribeList",
+  canvasesSubscribe: "canvases.subscribe",
+  canvasesSave: "canvases.save",
+  canvasesRename: "canvases.rename",
+  canvasesDelete: "canvases.delete",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
@@ -2788,6 +2804,38 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const WsCanvasesSubscribeListRpc = Rpc.make(WS_METHODS.canvasesSubscribeList, {
+  payload: CanvasListInput,
+  success: CanvasListResult,
+  error: Schema.Union([CanvasError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsCanvasesSubscribeRpc = Rpc.make(WS_METHODS.canvasesSubscribe, {
+  payload: CanvasSubscribeInput,
+  success: CanvasEvent,
+  error: Schema.Union([CanvasError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsCanvasesSaveRpc = Rpc.make(WS_METHODS.canvasesSave, {
+  payload: CanvasSaveInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([CanvasError, EnvironmentAuthorizationError]),
+});
+
+const WsCanvasesRenameRpc = Rpc.make(WS_METHODS.canvasesRename, {
+  payload: CanvasRenameInput,
+  success: CanvasSummary,
+  error: Schema.Union([CanvasError, EnvironmentAuthorizationError]),
+});
+
+const WsCanvasesDeleteRpc = Rpc.make(WS_METHODS.canvasesDelete, {
+  payload: CanvasDeleteInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([CanvasError, EnvironmentAuthorizationError]),
+});
+
 const WsHomeWidgetsSubscribeRpc = Rpc.make(WS_METHODS.homeWidgetsSubscribe, {
   payload: HomeWidgetListInput,
   success: HomeWidgetListResult,
@@ -2969,6 +3017,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
+  WsCanvasesSubscribeListRpc,
+  WsCanvasesSubscribeRpc,
+  WsCanvasesSaveRpc,
+  WsCanvasesRenameRpc,
+  WsCanvasesDeleteRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
