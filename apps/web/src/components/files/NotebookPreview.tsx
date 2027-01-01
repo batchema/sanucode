@@ -39,6 +39,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import ReadOnlySourcePreview, { type SourceEditor } from "./ReadOnlySourcePreview";
+import { sourcePositionAt } from "./sourceSelection";
 import {
   handleSourceVimKeyDown,
   renderSourceVimBlock,
@@ -64,6 +65,8 @@ const savedPositions = createPositionMemory<{
 }>();
 const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > div > section");
 
+const INTERACTIVE = "button, a, input, textarea, select, [role=button], [contenteditable=true]";
+
 // Saved notebooks must not load URLs or turn authored links into app actions.
 const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
 
@@ -82,14 +85,22 @@ function notebookCellExtension(kind: "code" | "markdown" | "raw", language: stri
   return FORMAT_TO_EXTENSION.get(normalized) ?? normalized;
 }
 
+/** Where editing starts in a cell. `last` is its last line, for moving up into it. */
+interface CellCaret {
+  readonly line: number | "last";
+  readonly character: number;
+}
+
 interface NotebookCellEdit {
   /** Vim keys, or null when the Vim setting is off. */
   readonly vim: SourceVim | null;
   readonly vimMode: VimMode;
+  readonly caret: CellCaret | null;
   readonly change: (source: string) => void;
   /** Shift+Enter: runs the cell and moves on. */
   readonly run: () => void;
-  readonly leave: () => void;
+  /** Escape: stops editing, keeping where the caret was for the next Enter. */
+  readonly leave: (caret: CellCaret | null) => void;
 }
 
 function NotebookSource(props: {
@@ -158,7 +169,8 @@ function NotebookSource(props: {
     if (key.key === "Escape" && !key.shiftKey && !modified) {
       event.preventDefault();
       event.stopPropagation();
-      edit.leave();
+      const head = editor.getViewState().selections?.at(-1);
+      edit.leave(head ? (head.direction === -1 ? head.start : head.end) : null);
     }
   };
   const normal = edit?.vim !== null && edit?.vimMode === "normal";
@@ -183,7 +195,14 @@ function NotebookSource(props: {
             onChange: edit.change,
             onAttach: (editor) => {
               editorRef.current = editor;
-              editor.focus({ lineNumber: 1 });
+              const lastLine = props.text.split("\n").length - 1;
+              const line = edit.caret?.line ?? 0;
+              wrapper.current?.scrollIntoView({ block: "nearest" });
+              // Without preventScroll, the editor also scrolls a long cell to the caret.
+              editor.focus({
+                lineNumber: (line === "last" ? lastLine : Math.min(line, lastLine)) + 1,
+                character: edit.caret?.character ?? 0,
+              });
             },
             onComplete: () => {
               editorRef.current = null;
@@ -254,24 +273,29 @@ export default function NotebookPreview(props: {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const editor = props.editor;
-  const [editing, setEditing] = useState<number | null>(null);
+  // Jupyter's selected cell: Enter edits it at `caret`, and leaving an edit returns to it.
+  const [selected, setSelected] = useState<{
+    readonly index: number;
+    readonly caret: CellCaret | null;
+    readonly editing: boolean;
+  } | null>(null);
+  const editing = selected?.editing ? selected.index : null;
+  const root = useRef<HTMLDivElement>(null);
   const vimEnabled = useClientSettings((settings) => settings.composerVimMode);
-  const [vimMode, setVimMode] = useState<VimMode>("insert");
+  const [vimMode, setVimMode] = useState<VimMode>("normal");
   // One engine for the notebook, so a yank in one cell can be put in another.
   const vimState = useRef(INITIAL_VIM_STATE);
-  const vim: SourceVim | null = vimEnabled ? { state: vimState, onModeChange: setVimMode } : null;
-  const editCell = (index: number | null) => {
-    if (index !== null) {
-      vimState.current = {
-        ...vimState.current,
-        mode: "insert",
-        pending: [],
-        insert: null,
-        column: null,
-      };
-      setVimMode("insert");
-    }
-    setEditing(index);
+  const editCell = (
+    index: number,
+    caret: CellCaret | null = null,
+    column: number | null = null,
+  ) => {
+    vimState.current = { ...vimState.current, mode: "normal", pending: [], insert: null, column };
+    setVimMode("normal");
+    setSelected({ index, caret, editing: true });
+  };
+  const selectCell = (index: number, caret: CellCaret | null = null) => {
+    setSelected({ index, caret, editing: false });
   };
   const positionKey = useContext(PreviewPositionKey);
   const cells = props.notebook.cells;
@@ -295,7 +319,7 @@ export default function NotebookPreview(props: {
   const first = anchor.first < cells.length ? anchor.first : 0;
   const [visible, setVisible] = useState(anchor.visible);
   const jump = (index: number) => {
-    editCell(null);
+    selectCell(index);
     setAnchor({ first: index, cell: index, visible: index + 20, offset: 0 });
     setVisible(index + 20);
     if (positionKey)
@@ -306,6 +330,21 @@ export default function NotebookPreview(props: {
         ReadingPoint,
       );
   };
+  const vim: SourceVim | null = vimEnabled
+    ? {
+        state: vimState,
+        onModeChange: setVimMode,
+        onEdge: (direction, column) => {
+          if (editing === null) return;
+          const next = editing + (direction === "down" ? 1 : -1);
+          if (next < 0 || next >= cells.length) return;
+          if (next >= visible) setVisible(visible + 20);
+          if (next < first)
+            setAnchor({ first: Math.max(0, first - 20), cell: next, visible, offset: 0 });
+          editCell(next, { line: direction === "down" ? 0 : "last", character: column }, column);
+        },
+      }
+    : null;
   const outline = cells.length ? (
     <NotebookOutline cells={cells} bookmarks={bookmarks} jump={jump} />
   ) : null;
@@ -484,9 +523,19 @@ export default function NotebookPreview(props: {
         onScroll={(event) => savePosition(event.currentTarget, visible)}
       >
         <div
+          ref={root}
           tabIndex={-1}
-          aria-keyshortcuts="Space Shift+Space"
-          className="min-h-full outline-none"
+          aria-keyshortcuts={editor ? "Enter Space Shift+Space" : "Space Shift+Space"}
+          className="group/notebook min-h-full outline-none"
+          onKeyDown={(event) => {
+            if (!editor || !selected || selected.editing) return;
+            const { key, shiftKey, altKey, metaKey, ctrlKey, target } = event;
+            if (key !== "Enter" || shiftKey || altKey || metaKey || ctrlKey) return;
+            // A focused button, link or field keeps its own Enter.
+            if (!isElementOfAnyWindow(target) || target.closest(INTERACTIVE)) return;
+            event.preventDefault();
+            editCell(selected.index, selected.caret);
+          }}
         >
           <div className="mx-auto max-w-4xl space-y-5 px-5 py-6">
             {first > 0 ? (
@@ -510,21 +559,38 @@ export default function NotebookPreview(props: {
                   ? {
                       vim,
                       vimMode,
+                      caret: selected?.caret ?? null,
                       change: (source) => editor.change(index, source),
                       run: () => {
                         if (cell.kind === "code" && !editor.run(index)) return;
                         const next = index + 1;
                         if (next === visible) setVisible(visible + 20);
-                        editCell(next < props.notebook.cells.length ? next : null);
+                        if (next < props.notebook.cells.length) editCell(next);
+                        else selectCell(index);
                       },
-                      leave: () => editCell(null),
+                      leave: (caret) => {
+                        selectCell(index, caret);
+                        root.current?.focus({ preventScroll: true });
+                      },
                     }
                   : undefined;
               return (
                 <section
                   key={index}
                   aria-label={gt`Cell ${{ number: String(index + 1) }}`}
-                  className="min-w-0 overflow-hidden rounded-md border border-border/60"
+                  className={
+                    editor && selected?.index === index
+                      ? "min-w-0 overflow-hidden rounded-md border border-border/60 group-focus-within/notebook:border-ring"
+                      : "min-w-0 overflow-hidden rounded-md border border-border/60"
+                  }
+                  onClick={(event) => {
+                    if (!editor || editing === index) return;
+                    const { target } = event;
+                    if (!isElementOfAnyWindow(target) || target.closest(INTERACTIVE)) return;
+                    const code = target.closest("diffs-container")?.shadowRoot;
+                    const caret = code && sourcePositionAt(code, event.clientX, event.clientY);
+                    selectCell(index, caret ?? null);
+                  }}
                 >
                   <div className="flex items-center gap-1 border-b border-border/60 bg-muted/30 px-2 py-1 text-xs text-muted-foreground">
                     {editor && cell.kind === "code" ? (
@@ -608,7 +674,7 @@ export default function NotebookPreview(props: {
                             ? gt`Done editing`
                             : gt`Edit cell ${{ number: String(index + 1) }}`
                         }
-                        onPress={() => editCell(editing === index ? null : index)}
+                        onPress={() => (editing === index ? selectCell(index) : editCell(index))}
                       >
                         {editing === index ? <CheckIcon /> : <PencilIcon />}
                       </FileSurfaceAction>

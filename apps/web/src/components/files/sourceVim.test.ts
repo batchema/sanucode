@@ -59,9 +59,11 @@ function fakeEditor(start: string) {
 
 function press(start: string, keys: string) {
   const { editor, type, show } = fakeEditor(start);
+  const edges: string[] = [];
   const vim: SourceVim = {
     state: { current: { ...INITIAL_VIM_STATE, mode: "normal" } },
     onModeChange: () => {},
+    onEdge: (direction, column) => edges.push(`${direction}@${column}`),
   };
   for (const key of keys.match(/<Esc>|[\s\S]/gu) ?? []) {
     const event = {
@@ -76,7 +78,7 @@ function press(start: string, keys: string) {
     } as unknown as KeyboardEvent;
     if (!handleSourceVimKeyDown(editor, event, vim)) type(key);
   }
-  return show();
+  return [show(), ...edges].join(" ");
 }
 
 describe("source vim", () => {
@@ -88,6 +90,11 @@ describe("source vim", () => {
     ["|x = 1", "A2<Esc>", "x = 1|2"],
     ["def f(|a, b):", "ci(x<Esc>", "def f(|x):"],
     ["|😀😁ab", "x", "|😁ab"],
+    // At the first or last line, j and k leave the document, keeping the column.
+    ["one\ntw|o", "j", "one\ntw|o down@2"],
+    ["o|ne\ntwo", "$k", "on|e\ntwo up@Infinity"],
+    ["one\n|two", "dj", "one\n|two"],
+    ["|\ntwo", "k", "|\ntwo up@0"],
   ])("%j with %j gives %j", (start, keys, expected) => {
     expect(press(start, keys)).toBe(expected);
   });
