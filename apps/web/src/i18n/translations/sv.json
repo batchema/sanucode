@@ -10425,7 +10425,7 @@
   "1c1ab7ec5097e10c": ["Alltid ", ["modifierLabel"], " + Enter"],
   "0c806b0d379af99e": "Visa formaterad Markdown medan du skriver.",
   "38eb041dfa98da64": "Återställ inmatningsfält med formaterad text till standard",
-  "21b960880b6ee2ff": "Redigera promptar med Vim-tangenter. Escape växlar till normalläge.",
+  "08def37e48c970e7": "Redigera promptar och notebook-celler med Vim-tangenter. Escape växlar till normalläge.",
   "79dacb61fe768044": "Återställ Vim-läge till standard",
   "eeaf7e17a6924e98": "Välj när Enter skickar en prompt eller infogar en ny rad",
   "9258c0e31a62c306": "Återställ kortkommando för att skicka till standard",

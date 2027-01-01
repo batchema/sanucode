@@ -1,6 +1,6 @@
 /**
- * Vim keys for the composer over plain text: lines end with "\n" and a chip is
- * one character. Pure; the editor applies the returned steps to its document.
+ * Vim keys over plain text, for the composer and source editors: lines end with "\n" and a
+ * composer chip is one character. Pure; each editor applies the returned steps to its document.
  */
 
 export type VimMode = "insert" | "normal";
@@ -200,8 +200,25 @@ function parseCommand(keys: ReadonlyArray<string>): Command | "incomplete" | "in
   return { kind: "motion", motion, count: firstCount ?? 1, counted: firstCount !== null };
 }
 
-function lineStart(text: string, position: number): number {
+export function lineStart(text: string, position: number): number {
   return position <= 0 ? 0 : text.lastIndexOf("\n", position - 1) + 1;
+}
+
+// Offsets are UTF-16 units. Stepping by code point keeps a cursor, an edit or a yank from
+// splitting an emoji's surrogate pair, which would write a broken character.
+function nextChar(text: string, position: number): number {
+  return position + ((text.codePointAt(position) ?? 0) > 0xffff ? 2 : 1);
+}
+
+function previousChar(text: string, position: number): number {
+  return position >= 2 && (text.codePointAt(position - 2) ?? 0) > 0xffff
+    ? position - 2
+    : position - 1;
+}
+
+/** The start of the character at `position`, when it falls inside a surrogate pair. */
+function charStart(text: string, position: number): number {
+  return position > 0 && (text.codePointAt(position - 1) ?? 0) > 0xffff ? position - 1 : position;
 }
 
 function lineEnd(text: string, position: number): number {
@@ -225,7 +242,7 @@ export function clampNormalCursor(text: string, position: number): number {
   const bounded = Math.max(0, Math.min(position, text.length));
   const start = lineStart(text, bounded);
   const end = lineEnd(text, bounded);
-  return end > start && bounded >= end ? end - 1 : bounded;
+  return end > start && bounded >= end ? previousChar(text, end) : charStart(text, bounded);
 }
 
 /** 0 blank, 1 word, 2 punctuation, 3 chip. A WORD is any run of non-blanks. */
@@ -269,7 +286,7 @@ function previousWordStart(text: string, position: number, big: boolean): number
 }
 
 function wordEnd(text: string, position: number, big: boolean): number {
-  let index = position + 1;
+  let index = nextChar(text, position);
   while (index < text.length && isBlank(text[index])) index += 1;
   if (index >= text.length) return Math.max(position, text.length - 1);
   const kind = charClass(text[index], big);
@@ -288,15 +305,15 @@ function findInLine(
   if (kind === "f" || kind === "t") {
     const end = lineEnd(text, cursor);
     // Repeating `t` from just before a match would find that match again.
-    let index = cursor + (kind === "t" && repeat ? 1 : 0);
+    let index = kind === "t" && repeat ? nextChar(text, cursor) : cursor;
     for (let step = 0; step < count; step += 1) {
       index = text.indexOf(char, index + 1);
       if (index === -1 || index >= end) return null;
     }
-    return kind === "f" ? index : index - 1;
+    return kind === "f" ? index : previousChar(text, index);
   }
   const start = lineStart(text, cursor);
-  let index = cursor - (kind === "T" && repeat ? 1 : 0);
+  let index = kind === "T" && repeat ? previousChar(text, cursor) : cursor;
   for (let step = 0; step < count; step += 1) {
     if (index - 1 < start) return null;
     index = text.lastIndexOf(char, index - 1);
@@ -339,11 +356,28 @@ function motionTarget(
     for (let index = 0; index < count; index += 1) position = step(position);
     return position;
   };
+  const step = (move: (position: number) => number, stop: (position: number) => boolean) => {
+    let position = cursor;
+    for (let index = 0; index < count && !stop(position); index += 1) position = move(position);
+    return position;
+  };
   switch (motion.key) {
     case "h":
-      return { position: Math.max(start, cursor - count), type: "exclusive" };
+      return {
+        position: step(
+          (position) => previousChar(text, position),
+          (position) => position <= start,
+        ),
+        type: "exclusive",
+      };
     case "l":
-      return { position: Math.min(end, cursor + count), type: "exclusive" };
+      return {
+        position: step(
+          (position) => nextChar(text, position),
+          (position) => position >= end,
+        ),
+        type: "exclusive",
+      };
     case "0":
       return { position: start, type: "exclusive" };
     case "^":
@@ -559,21 +593,37 @@ export function applyVimSteps(
   return next;
 }
 
+/**
+ * The span of `before` that `after` replaces, and its replacement. It compares whole code
+ * points, so the span never starts or ends inside an emoji.
+ */
+export function changedRange(before: string, after: string) {
+  const shortest = Math.min(before.length, after.length);
+  let prefix = 0;
+  while (prefix < shortest && before.codePointAt(prefix) === after.codePointAt(prefix)) {
+    prefix = nextChar(before, prefix);
+  }
+  let suffix = 0;
+  while (suffix < shortest - prefix) {
+    const start = previousChar(before, before.length - suffix);
+    const size = before.length - suffix - start;
+    const otherStart = after.length - suffix - size;
+    if (suffix + size > shortest - prefix) break;
+    if (before.slice(start, start + size) !== after.slice(otherStart, otherStart + size)) break;
+    suffix += size;
+  }
+  return {
+    from: prefix,
+    to: before.length - suffix,
+    text: after.slice(prefix, after.length - suffix),
+  };
+}
+
 /** The text typed into `baseline` to produce `text`, or null when it was not a plain insertion. */
 function insertedText(baseline: string, text: string): string | null {
-  const shortest = Math.min(baseline.length, text.length);
-  let prefix = 0;
-  while (prefix < shortest && baseline[prefix] === text[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < shortest - prefix &&
-    baseline[baseline.length - 1 - suffix] === text[text.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  if (prefix + suffix !== baseline.length) return null;
-  const inserted = text.slice(prefix, text.length - suffix);
-  return inserted.includes(VIM_CHIP) ? null : inserted;
+  const change = changedRange(baseline, text);
+  if (change.from !== change.to) return null;
+  return change.text.includes(VIM_CHIP) ? null : change.text;
 }
 
 /** Steps that type `text` at `at`, splitting lines the way Enter would. */
@@ -592,7 +642,7 @@ function typingSteps(at: number, text: string): VimStep[] {
 }
 
 function escapeCursor(text: string, cursor: number): number {
-  return Math.max(lineStart(text, cursor), cursor - 1);
+  return cursor > lineStart(text, cursor) ? previousChar(text, cursor) : cursor;
 }
 
 /** Leaves insert mode: the cursor steps back onto the last typed character. */
@@ -652,7 +702,7 @@ function operate(
       to = lineEnd(text, to);
       linewise = true;
     } else if (motion.type === "inclusive") {
-      to = Math.min(text.length, to + 1);
+      to = Math.min(text.length, nextChar(text, to));
     } else if (target.key === "w" || target.key === "W") {
       // A word motion that crosses into the next line stops at the end of this one.
       const lastBreak = text.lastIndexOf("\n", to - 1);
@@ -729,7 +779,7 @@ function act(
     case "i":
       return enterInsert(cursor);
     case "a":
-      return enterInsert(Math.min(cursor + 1, end));
+      return enterInsert(Math.min(nextChar(text, cursor), end));
     case "I":
       return enterInsert(firstNonBlank(text, cursor));
     case "A":
@@ -755,7 +805,7 @@ function act(
         ];
         return change(steps, firstNonBlank(applyVimSteps(text, steps, register), lineAt));
       }
-      const at = key === "p" ? Math.min(cursor + 1, end) : cursor;
+      const at = key === "p" ? Math.min(nextChar(text, cursor), end) : cursor;
       return change([{ type: "put", at, count }], at + register.text.length * count - 1);
     }
     case "J": {
@@ -790,9 +840,14 @@ function act(
       return change(steps, position);
     }
     case "r": {
-      if (cursor + count > end || !char) return null;
+      if (!char) return null;
+      let to = cursor;
+      for (let index = 0; index < count; index += 1) {
+        if (to >= end) return null;
+        to = nextChar(text, to);
+      }
       return change(
-        [{ type: "replace", from: cursor, to: cursor + count, text: char.repeat(count) }],
+        [{ type: "replace", from: cursor, to, text: char.repeat(count) }],
         cursor + count - 1,
       );
     }
@@ -860,6 +915,15 @@ function run(
     steps: [],
     cursor: clampNormalCursor(text, motion.position),
   };
+}
+
+/** The engine's name for a pressed key, or null for a key it does not take. */
+export function vimKey(event: KeyboardEvent): string | null {
+  if (event.metaKey) return null;
+  if (event.ctrlKey) return !event.altKey && event.key.toLowerCase() === "r" ? "<C-r>" : null;
+  if (event.key === "Backspace") return "<BS>";
+  if (event.key === "Delete") return "<Del>";
+  return event.key.length === 1 ? event.key : null;
 }
 
 /**

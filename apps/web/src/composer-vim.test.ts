@@ -124,6 +124,15 @@ describe("vim edits", () => {
     ["|ab", "Ax<Esc>", "ab|x"],
     ["|a\nb", "ox<Esc>", "a\n|x\nb"],
     ["a\n|b", "Ox<Esc>", "a\n|x\nb"],
+    // An emoji is two UTF-16 units; splitting it would write a broken character.
+    ["|😀ab", "xp", "a|😀b"],
+    ["a|😀b", "lx", "a|😀"],
+    ["a😀|b", "hX", "|😀b"],
+    ["|😀😀b", "2rx", "x|xb"],
+    ["|😀", "ax<Esc>", "😀|x"],
+    ["a|b😀", "$x", "a|b"],
+    ["|😀abc", "e", "😀ab|c"],
+    ["|a😀xax", "tx;", "a😀x|ax"],
   ])("%j %j -> %j", (start, keys, expected) => {
     expect(vim(start, keys)).toBe(expected);
   });
@@ -164,6 +173,7 @@ describe("vim repeat", () => {
     ["|a\nb", "Ax<CR>y<Esc>j.", "ax\ny\nbx\n|y"],
     ["|abc", ".", "|abc"],
     ["|ab cd", "yw.", "|ab cd"],
+    ["|😁ab", "i😀<Esc>l.", "😀|😀😁ab"],
   ])("%j %j -> %j", (start, keys, expected) => {
     expect(vim(start, keys)).toBe(expected);
   });

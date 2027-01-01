@@ -10684,7 +10684,7 @@
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter siempre"],
   "0c806b0d379af99e": "Muestra el Markdown con formato mientras escribes.",
   "38eb041dfa98da64": "Restablecer el cuadro de mensaje con texto enriquecido al valor predeterminado",
-  "21b960880b6ee2ff": "Edita prompts con las teclas de Vim. Escape cambia al modo normal.",
+  "08def37e48c970e7": "Edita prompts y celdas de notebook con las teclas de Vim. Escape cambia al modo normal.",
   "79dacb61fe768044": "Restablecer el modo Vim al valor predeterminado",
   "eeaf7e17a6924e98": "Elige cuándo Enter envía un prompt o inserta una línea nueva",
   "9258c0e31a62c306": "Restablecer el atajo de envío al valor predeterminado",

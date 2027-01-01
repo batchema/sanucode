@@ -10740,7 +10740,7 @@
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter toujours"],
   "0c806b0d379af99e": "Affiche le Markdown mis en forme pendant la saisie.",
   "38eb041dfa98da64": "Réinitialiser la zone de saisie en texte enrichi à la valeur par défaut",
-  "21b960880b6ee2ff": "Modifiez les prompts avec les touches Vim. Échap passe en mode normal.",
+  "08def37e48c970e7": "Modifiez les prompts et les cellules de notebook avec les touches Vim. Échap passe en mode normal.",
   "79dacb61fe768044": "Réinitialiser le mode Vim à la valeur par défaut",
   "eeaf7e17a6924e98": "Choisissez quand Enter envoie un prompt ou insère une nouvelle ligne",
   "9258c0e31a62c306": "Réinitialiser le raccourci d’envoi à la valeur par défaut",

@@ -10645,7 +10645,7 @@
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter sempre"],
   "0c806b0d379af99e": "Mostra o Markdown formatado enquanto você digita.",
   "38eb041dfa98da64": "Redefinir o editor de mensagens com rich text para o padrão",
-  "21b960880b6ee2ff": "Edite prompts com as teclas do Vim. Escape muda para o modo normal.",
+  "08def37e48c970e7": "Edite prompts e células de notebook com as teclas do Vim. Escape muda para o modo normal.",
   "79dacb61fe768044": "Redefinir o modo Vim para o padrão",
   "eeaf7e17a6924e98": "Escolha quando Enter envia um prompt ou insere uma nova linha",
   "9258c0e31a62c306": "Redefinir o atalho de envio para o padrão",

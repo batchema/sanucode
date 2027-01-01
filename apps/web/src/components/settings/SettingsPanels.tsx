@@ -1420,7 +1420,7 @@ export function ChatSettingsPanel() {
         />
         <SettingsRow
           {...setting("composer-vim-mode")}
-          description={gt`Edit prompts with Vim keys. Escape switches to normal mode.`}
+          description={gt`Edit prompts and notebook cells with Vim keys. Escape switches to normal mode.`}
           resetAction={
             settings.composerVimMode !== DEFAULT_UNIFIED_SETTINGS.composerVimMode ? (
               <SettingResetButton

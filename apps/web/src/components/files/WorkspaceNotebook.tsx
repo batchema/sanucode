@@ -19,6 +19,8 @@ import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { projectEnvironment } from "~/state/projects";
 import { useAtom } from "@effect/atom-react";
+import { Editor, type EditorFactory } from "@pierre/diffs/edit";
+import { EditProvider } from "@pierre/diffs/react";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
@@ -40,6 +42,9 @@ import { notebookOutputs, openNotebook } from "./extendedDocumentPreview";
 import type { NotebookCell } from "./officePreviewProtocol";
 import { fnv1a32 } from "~/lib/diffRendering";
 import { notebookCellKeys } from "./NotebookOutline";
+
+const createCellEditor: EditorFactory<unknown, undefined> = (editorType, options, editStateKey) =>
+  new Editor(editorType, options, editStateKey);
 
 const PracticeSources = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodePracticeSources = Schema.decodeSync(PracticeSources);
@@ -393,70 +398,72 @@ export function NotebookEditor({
     </>
   );
   return (
-    <NotebookPreview
-      key={(practice ? "practice" : "edit") + key}
-      notebook={notebook}
-      editor={{
-        keys,
-        study: practice ? study : undefined,
-        quote: (index, includeOutput) => {
-          const cell = notebook.cells[index]!;
-          const output = (includeOutput ? cell.outputs : [])
-            .filter((o) => o.kind === "text")
-            .map((o) => o.text)
-            .join("\n");
-          const excerpt = (text: string) =>
-            text.length > 12000 ? text.slice(0, 6000) + "\n[…]\n" + text.slice(-6000) : text;
-          const body = [excerpt(cell.source), output ? "Output:\n" + excerpt(output) : ""]
-            .filter(Boolean)
-            .join("\n\n");
-          onQuote(
-            relativePath +
-              " · Cell " +
-              (index + 1) +
-              (practice ? " (practice)" : "") +
-              "\n" +
-              body.replace(/^/gm, "> "),
-          );
-        },
-        toolbar,
-        notice: (
-          <>
-            {practice ? (
-              <div className="border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">{gt`Practice`}</span> ·{" "}
-                {gt`Edits stay in this tab. Code runs in the live kernel and can change variables and files.`}
-              </div>
-            ) : null}
-            {unmatched.length ? (
-              <details className="max-h-48 overflow-y-auto border-b border-border/60 px-3 py-2 text-xs">
-                <summary className="cursor-pointer font-medium">{gt`The notebook changed. Recover earlier practice edits`}</summary>
-                {unmatched.map(([id, draft]) => (
-                  <pre
-                    className="mt-2 rounded bg-muted/40 p-2 whitespace-pre-wrap break-words select-text"
-                    key={id}
-                  >
-                    {draft.source}
-                  </pre>
-                ))}
-              </details>
-            ) : null}
-            {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
-          </>
-        ),
-        changed,
-        reset: practice ? (i) => updatePractice(i, null) : undefined,
-        running,
-        run,
-        change: (index, source) => {
-          if (practice) {
-            const cell = notebook.cells[index];
-            if (!cell || running !== null) return;
-            const { executionCount: _, ...base } = cell;
-            updatePractice(index, { ...base, source, outputs: [] });
-          } else save(index, source);
-        },
-      }}
-    />
+    <EditProvider createEditor={createCellEditor}>
+      <NotebookPreview
+        key={(practice ? "practice" : "edit") + key}
+        notebook={notebook}
+        editor={{
+          keys,
+          study: practice ? study : undefined,
+          quote: (index, includeOutput) => {
+            const cell = notebook.cells[index]!;
+            const output = (includeOutput ? cell.outputs : [])
+              .filter((o) => o.kind === "text")
+              .map((o) => o.text)
+              .join("\n");
+            const excerpt = (text: string) =>
+              text.length > 12000 ? text.slice(0, 6000) + "\n[…]\n" + text.slice(-6000) : text;
+            const body = [excerpt(cell.source), output ? "Output:\n" + excerpt(output) : ""]
+              .filter(Boolean)
+              .join("\n\n");
+            onQuote(
+              relativePath +
+                " · Cell " +
+                (index + 1) +
+                (practice ? " (practice)" : "") +
+                "\n" +
+                body.replace(/^/gm, "> "),
+            );
+          },
+          toolbar,
+          notice: (
+            <>
+              {practice ? (
+                <div className="border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground">{gt`Practice`}</span> ·{" "}
+                  {gt`Edits stay in this tab. Code runs in the live kernel and can change variables and files.`}
+                </div>
+              ) : null}
+              {unmatched.length ? (
+                <details className="max-h-48 overflow-y-auto border-b border-border/60 px-3 py-2 text-xs">
+                  <summary className="cursor-pointer font-medium">{gt`The notebook changed. Recover earlier practice edits`}</summary>
+                  {unmatched.map(([id, draft]) => (
+                    <pre
+                      className="mt-2 rounded bg-muted/40 p-2 whitespace-pre-wrap break-words select-text"
+                      key={id}
+                    >
+                      {draft.source}
+                    </pre>
+                  ))}
+                </details>
+              ) : null}
+              {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
+            </>
+          ),
+          changed,
+          reset: practice ? (i) => updatePractice(i, null) : undefined,
+          running,
+          run,
+          change: (index, source) => {
+            if (practice) {
+              const cell = notebook.cells[index];
+              if (!cell || running !== null) return;
+              const { executionCount: _, ...base } = cell;
+              updatePractice(index, { ...base, source, outputs: [] });
+            } else save(index, source);
+          },
+        }}
+      />
+    </EditProvider>
   );
 }
