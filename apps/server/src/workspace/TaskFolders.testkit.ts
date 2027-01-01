@@ -162,7 +162,15 @@ export const layerTaskFoldersWithGit = (
     ),
   ).pipe(
     Layer.provide(ChatWorkspaces.layer),
-    Layer.provide(Layer.mergeAll(layerWorkflow, layerProjectStore, sqlite, NodeCrypto.layer)),
+    Layer.provide(
+      Layer.mergeAll(
+        layerWorkflow,
+        layerProjectStore,
+        TaskFolderStore.layer.pipe(Layer.provide(sqlite)),
+        sqlite,
+        NodeCrypto.layer,
+      ),
+    ),
   );
   return TaskFolders.layer.pipe(
     Layer.provide(layerChatWorkspaces),

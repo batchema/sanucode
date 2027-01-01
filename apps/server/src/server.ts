@@ -702,7 +702,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
 );
 
 const layerChatWorkspaces = ChatWorkspaces.layer.pipe(
-  Layer.provide(ProjectStore.layer),
+  Layer.provide(Layer.merge(ProjectStore.layer, TaskFolderStore.layer)),
   Layer.provide(layerGitWorkflow),
 );
 

@@ -630,12 +630,25 @@ it.live("refuses to remove a task folder while one of its checkouts is open as a
         projectCommands: "permitted",
       });
 
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const check = (target: string) =>
+        taskFolders.checkRemoveWorktree({
+          cwd: state.workspaceRoot!,
+          path: target,
+          exceptThreadIds: [],
+        });
       state.workspaceFolders = [nested];
+      assert.deepInclude(yield* check(taskFolder.root), { type: "workspace", name: "Memo" });
       const removal = yield* Effect.exit(remove);
       assert.isTrue(yield* fileSystem.exists(file));
       assert.include((yield* Effect.flip(removal)).message, 'still open as the workspace "Memo"');
 
+      // One open around a checkout keeps it too: removing it loses files the workspace shows.
+      state.workspaceFolders = [taskFolder.projectPath];
+      assert.deepInclude(yield* check(nested), { type: "workspace", name: "Memo" });
+
       state.workspaceFolders = [];
+      assert.isNull(yield* check(taskFolder.root));
       yield* remove;
       assert.isFalse(yield* fileSystem.exists(nested));
     }),
@@ -664,6 +677,11 @@ it.live("keeps a nested checkout until the thread using its task folder is delet
       yield* projections.apply(threadCreatedEvent("parent", thread));
       const file = path.join(nested, "draft.txt");
       yield* fileSystem.writeFileString(file, "unsaved work");
+      const check = (exceptThreadIds: ReadonlyArray<ThreadId>) =>
+        taskFolders.checkRemoveWorktree({ cwd: api, path: nested, exceptThreadIds });
+      assert.deepStrictEqual(yield* check([]), { type: "thread", threadIds: [threadId] });
+      // A thread deleted along with the worktree does not keep it.
+      assert.isNull(yield* check([threadId]));
       const removal = yield* Effect.exit(remove);
       assert.isTrue(yield* fileSystem.exists(file));
       assert.include((yield* Effect.flip(removal)).message, "still used by a thread");

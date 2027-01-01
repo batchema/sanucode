@@ -91,7 +91,13 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { openNewWorkspace } from "../workspaces/newWorkspaceDraft.ts";
-import { WORKSPACE_ICON } from "../workspaces/workspaceActions.ts";
+import {
+  closeWorkspace,
+  readThreadWorkspaceAction,
+  runThreadWorkspaceAction,
+  threadWorkspaceMenuEntry,
+  WORKSPACE_ICON,
+} from "../workspaces/workspaceActions.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -631,6 +637,33 @@ function OpenCommandPaletteContent() {
           searchTerms: ["move", "project", "workspace", "folder"],
           run: () =>
             openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
+        });
+      }
+      // The palette lives briefly, so permissions read as it opens are current enough.
+      const workspaceAction = activeThread ? readThreadWorkspaceAction(activeThread) : null;
+      if (activeThread && workspaceAction) {
+        const entry = threadWorkspaceMenuEntry(workspaceAction, m);
+        actions.push({
+          key: workspaceAction.type === "leave" ? "returnToThreads" : "moveToWorkspace",
+          kind: "action",
+          icon: entry.icon,
+          title: entry.title,
+          searchTerms:
+            workspaceAction.type === "leave"
+              ? ["workspace", "leave workspace", "inbox", "thread list"]
+              : ["workspace", "move", "documents", "folder"],
+          run: () => runThreadWorkspaceAction(activeThread, workspaceAction),
+        });
+      }
+      if (workspaceAction?.type === "leave") {
+        const { workspace } = workspaceAction;
+        actions.push({
+          key: "closeWorkspace",
+          kind: "action",
+          icon: "xmark",
+          title: m(msg("Close workspace")),
+          searchTerms: ["workspace", "close workspace", workspace.name],
+          run: () => void closeWorkspace(workspace),
         });
       }
     }

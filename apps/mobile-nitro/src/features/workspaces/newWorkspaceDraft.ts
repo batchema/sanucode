@@ -19,6 +19,7 @@ const BLANK: NewWorkspaceDraft = {
   baseBranch: "",
   newBranch: "",
   startFromOrigin: null,
+  existingWorktree: null,
 };
 
 /** The New workspace form, which its branch page edits too. */

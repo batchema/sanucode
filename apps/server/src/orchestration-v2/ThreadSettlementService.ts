@@ -474,14 +474,20 @@ export const make = Effect.gen(function* () {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
     // Settling files a thread away from the thread list, which never shows a workspace's chats.
-    const workspaceChatIds = new Set(
-      Option.isNone(chatWorkspaces)
-        ? []
-        : (yield* chatWorkspaces.value
-            .list()
-            .pipe(Effect.orElseSucceed(() => ({ workspaces: [] })))).workspaces.flatMap(
-            (workspace) => workspace.threadIds,
+    // Without the list, no thread is known to be outside a workspace, so none settles this sweep.
+    const workspaceList = Option.isNone(chatWorkspaces)
+      ? Option.some({ workspaces: [] })
+      : yield* chatWorkspaces.value.list().pipe(
+          Effect.asSome,
+          Effect.catch((cause) =>
+            Effect.logWarning("settlement sweep skipped: could not read workspaces", {
+              cause,
+            }).pipe(Effect.as(Option.none())),
           ),
+        );
+    if (Option.isNone(workspaceList)) return;
+    const workspaceChatIds = new Set(
+      workspaceList.value.workspaces.flatMap((workspace) => workspace.threadIds),
     );
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
@@ -984,6 +990,23 @@ export const make = Effect.gen(function* () {
       if (worktreeUsedByOtherThread(threadId, worktree)) {
         heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
         return;
+      }
+      // A workspace keeps its folder open after its chats settle, so nothing there is torn down.
+      // A failed read fails the run, which drops the script too.
+      if (Option.isSome(chatWorkspaces)) {
+        const { workspaces } = yield* chatWorkspaces.value.list();
+        const [workspace] = yield* ChatWorkspaces.workspacesAt(workspaces, [worktreePath]).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        if (workspace !== undefined) {
+          yield* Effect.logInfo("settle script skipped: the folder is open as a workspace", {
+            threadId,
+            worktreePath,
+            workspaceId: workspace.id,
+          });
+          return yield* dequeue;
+        }
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
       // A ready shell can check permission before runForThread returns.

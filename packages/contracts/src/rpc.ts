@@ -186,6 +186,8 @@ import {
   VcsPullInput,
   GitPullRequestRefInput,
   VcsPullResult,
+  VcsRemoveWorktreeCheckInput,
+  VcsRemoveWorktreeCheckResult,
   VcsRemoveWorktreeInput,
   GitResolvePullRequestResult,
   GitRunStackedActionInput,
@@ -522,6 +524,8 @@ import {
   ChatWorkspaceMutationResult,
   ChatWorkspaceRenameInput,
   ChatWorkspaceSetChatInput,
+  ChatWorkspaceListWorktreesInput,
+  ChatWorkspaceListWorktreesResult,
 } from "./chatWorkspace.ts";
 import {
   CanvasDeleteInput,
@@ -650,6 +654,7 @@ export const WS_METHODS = {
   vcsListRefs: "vcs.listRefs",
   vcsCreateWorktree: "vcs.createWorktree",
   vcsRemoveWorktree: "vcs.removeWorktree",
+  vcsCheckRemoveWorktree: "vcs.checkRemoveWorktree",
   vcsCreateRef: "vcs.createRef",
   vcsSwitchRef: "vcs.switchRef",
   vcsInit: "vcs.init",
@@ -770,6 +775,7 @@ export const WS_METHODS = {
   chatWorkspacesRename: "chatWorkspaces.rename",
   chatWorkspacesClose: "chatWorkspaces.close",
   chatWorkspacesSetChat: "chatWorkspaces.setChat",
+  chatWorkspacesListWorktrees: "chatWorkspaces.listWorktrees",
   canvasesSubscribeList: "canvases.subscribeList",
   canvasesSubscribe: "canvases.subscribe",
   canvasesSave: "canvases.save",
@@ -2253,6 +2259,12 @@ const WsVcsRemoveWorktreeRpc = Rpc.make(WS_METHODS.vcsRemoveWorktree, {
   error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsVcsCheckRemoveWorktreeRpc = Rpc.make(WS_METHODS.vcsCheckRemoveWorktree, {
+  payload: VcsRemoveWorktreeCheckInput,
+  success: VcsRemoveWorktreeCheckResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsVcsCreateRefRpc = Rpc.make(WS_METHODS.vcsCreateRef, {
   payload: VcsCreateRefInput,
   success: VcsCreateRefResult,
@@ -2850,6 +2862,12 @@ const WsChatWorkspacesSetChatRpc = Rpc.make(WS_METHODS.chatWorkspacesSetChat, {
   error: Schema.Union([ChatWorkspaceError, EnvironmentAuthorizationError]),
 });
 
+const WsChatWorkspacesListWorktreesRpc = Rpc.make(WS_METHODS.chatWorkspacesListWorktrees, {
+  payload: ChatWorkspaceListWorktreesInput,
+  success: ChatWorkspaceListWorktreesResult,
+  error: Schema.Union([ChatWorkspaceError, EnvironmentAuthorizationError]),
+});
+
 const WsCanvasesSubscribeListRpc = Rpc.make(WS_METHODS.canvasesSubscribeList, {
   payload: CanvasListInput,
   success: CanvasListResult,
@@ -3068,6 +3086,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsChatWorkspacesRenameRpc,
   WsChatWorkspacesCloseRpc,
   WsChatWorkspacesSetChatRpc,
+  WsChatWorkspacesListWorktreesRpc,
   WsCanvasesSubscribeListRpc,
   WsCanvasesSubscribeRpc,
   WsCanvasesSaveRpc,
@@ -3196,6 +3215,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsVcsListRefsRpc,
   WsVcsCreateWorktreeRpc,
   WsVcsRemoveWorktreeRpc,
+  WsVcsCheckRemoveWorktreeRpc,
   WsVcsCreateRefRpc,
   WsVcsSwitchRefRpc,
   WsVcsInitRpc,

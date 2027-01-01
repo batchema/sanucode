@@ -24,7 +24,8 @@ export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
   onNewThread: (event: ReactMouseEvent) => void;
-  onNewWorkspace: () => void;
+  /** Absent where this client may not open workspaces. */
+  onNewWorkspace?: (() => void) | undefined;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
   newThreadInProjectShortcutLabel: string | null | undefined;
@@ -96,14 +97,16 @@ export function SidebarThreadHeader({
       </div>
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
-        <SidebarHeaderIconButton
-          label={gt`New workspace`}
-          tooltip={gt`New workspace`}
-          disabled={newThreadDisabled}
-          onClick={onNewWorkspace}
-        >
-          <PanelsLeftRightIcon />
-        </SidebarHeaderIconButton>
+        {onNewWorkspace ? (
+          <SidebarHeaderIconButton
+            label={gt`New workspace`}
+            tooltip={gt`New workspace`}
+            disabled={newThreadDisabled}
+            onClick={onNewWorkspace}
+          >
+            <PanelsLeftRightIcon />
+          </SidebarHeaderIconButton>
+        ) : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
           tooltip={

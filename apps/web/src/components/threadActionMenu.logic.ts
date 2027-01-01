@@ -38,6 +38,8 @@ export type ThreadActionMenuId =
   | "hand-off"
   | "share-guest"
   | "move-workspace"
+  | "join-chat-workspace"
+  | "leave-chat-workspace"
   | "continue-elsewhere"
   | "copy"
   | "copy-path"
@@ -153,6 +155,8 @@ export interface ThreadActionMenuState {
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
   readonly canMoveWorkspace?: boolean;
+  /** Join the workspace of the thread's folder, or leave the one it is a chat of. */
+  readonly chatWorkspace?: "join" | "leave" | null;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
   readonly moveTargets?: ReadonlyArray<{ readonly id: string; readonly title: string }>;
@@ -442,6 +446,33 @@ function machineMoveItems(
     : [];
 }
 
+function chatWorkspaceItems(
+  state: Pick<ThreadActionMenuState, "chatWorkspace">,
+  resolve: MessageResolver,
+  withIcons: boolean,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  switch (state.chatWorkspace) {
+    case "join":
+      return [
+        {
+          id: "join-chat-workspace",
+          label: resolve(msg("Move to workspace")),
+          ...(withIcons ? { icon: "folder-input" } : {}),
+        },
+      ];
+    case "leave":
+      return [
+        {
+          id: "leave-chat-workspace",
+          label: resolve(msg("Return to threads")),
+          ...(withIcons ? { icon: "message-square" } : {}),
+        },
+      ];
+    default:
+      return [];
+  }
+}
+
 /**
  * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
@@ -525,6 +556,7 @@ export function buildSidebarThreadMenuItems(
           },
         ]
       : []),
+    ...chatWorkspaceItems(state, resolve, false),
   ];
   const handOff: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canContinueElsewhere
@@ -739,6 +771,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...chatWorkspaceItems(state, resolve, true),
     ...projectMoveItems(state, resolve, true),
     ...machineMoveItems(state, resolve, true),
     ...(state.supports.autoSettleOptOut

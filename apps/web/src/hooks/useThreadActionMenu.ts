@@ -36,6 +36,11 @@ import {
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import {
+  moveThreadToWorkspace,
+  readThreadWorkspaceAction,
+  returnThreadToThreads,
+} from "../lib/workspaces";
 import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -195,6 +200,7 @@ export function useThreadActionMenu(input: {
         snoozePresets,
         canShareWithGuest,
         canMoveWorkspace: canMoveThreadWorkspace(thread),
+        chatWorkspace: readThreadWorkspaceAction(thread),
         canContinueElsewhere:
           threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
@@ -383,6 +389,12 @@ export function useThreadActionMenu(input: {
         }
         case "mark-unread":
           markThreadUnread(threadRef);
+          return;
+        case "join-chat-workspace":
+          await moveThreadToWorkspace(thread);
+          return;
+        case "leave-chat-workspace":
+          await returnThreadToThreads(threadRef);
           return;
         case "move-workspace":
           openThreadWorkspaceDialog(threadRef, "project");

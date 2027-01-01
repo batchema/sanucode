@@ -8,7 +8,7 @@ import {
 import { resolveDiscoveredServerUrl } from "~/browser/browserTargetResolver";
 import type { BrowserSettingsReadError, OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { recordVisitForThread } from "~/browserHistoryStore";
-import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
+import { sideChatHostRef, startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { openPreviewSession } from "./openPreviewSession";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
 
@@ -17,8 +17,8 @@ export async function openDiscoveredPort<E>(input: {
   readonly port: DiscoveredLocalServer;
   readonly openPreview: OpenPreviewMutation<E>;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
-  // The panel lists only its own thread's browsers.
-  const threadRef = rightPanelHostRef(input.threadRef);
+  // A side chat pane's browsers open in, and belong to, the chat that shows it.
+  const threadRef = sideChatHostRef(input.threadRef);
   const openPanel = startPanelOpen();
   const resolvedUrl =
     previewRuntimeFor(threadRef.environmentId) === "server"

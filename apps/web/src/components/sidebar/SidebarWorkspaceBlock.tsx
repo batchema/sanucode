@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { workspaceActivity } from "@t3tools/client-runtime/state/chat-workspaces";
@@ -15,6 +16,7 @@ import { cn } from "~/lib/utils";
 import { closeWorkspace, workspaceChats } from "../../lib/workspaces";
 import { requestRenameWorkspace } from "../../newWorkspaceDialogStore";
 import { type PanelWorkspace, useRightPanelStore } from "../../rightPanelStore";
+import { chatWorkspaceEnvironment } from "../../state/chatWorkspaces";
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";
 import { textDirection } from "~/textDirection";
@@ -28,12 +30,13 @@ export function SidebarWorkspaceBlock(props: {
   readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
   readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
   readonly routeThreadKey: string | null;
-  readonly onOpenWorkspace: (checkout: string, workspace: PanelWorkspace) => void;
-  readonly onNewChat: (checkout: string, workspace: PanelWorkspace) => void;
+  readonly onOpenWorkspace: (workspace: PanelWorkspace) => void;
+  readonly onNewChat: (workspace: PanelWorkspace) => void;
   readonly onNewWorkspace: () => void;
 }) {
   const gt = useGT();
   const workspaces = useRightPanelStore((state) => state.workspacesByCheckout);
+  const canCreate = useAtomValue(chatWorkspaceEnvironment.manageableEnvironmentIdsAtom).size > 0;
   const entries = Object.entries(workspaces)
     .flatMap(([checkout, workspace]) => {
       const project = props.projectByKey.get(`${workspace.environmentId}:${workspace.projectId}`);
@@ -47,19 +50,21 @@ export function SidebarWorkspaceBlock(props: {
         <span className="flex-1">
           <T>Workspaces</T>
         </span>
-        <SharedTooltipTrigger
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`New workspace`}
-              onClick={props.onNewWorkspace}
-            />
-          }
-          label={gt`New workspace`}
-        >
-          <PlusIcon />
-        </SharedTooltipTrigger>
+        {canCreate ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`New workspace`}
+                onClick={props.onNewWorkspace}
+              />
+            }
+            label={gt`New workspace`}
+          >
+            <PlusIcon />
+          </SharedTooltipTrigger>
+        ) : null}
       </div>
       {entries.map(({ checkout, workspace, project }) => (
         <SidebarWorkspace
@@ -75,8 +80,8 @@ export function SidebarWorkspaceBlock(props: {
           active={
             props.routeThreadKey !== null && workspace.chatKeys.includes(props.routeThreadKey)
           }
-          onOpen={() => props.onOpenWorkspace(checkout, workspace)}
-          onNewChat={() => props.onNewChat(checkout, workspace)}
+          onOpen={() => props.onOpenWorkspace(workspace)}
+          onNewChat={() => props.onNewChat(workspace)}
         />
       ))}
       <div className="mt-2 flex h-7 items-center ps-2 text-xs font-medium text-sidebar-muted-foreground">
@@ -105,6 +110,7 @@ function SidebarWorkspace(props: {
   );
   const branch = status.data?.refName ?? null;
   const { waiting, working } = workspaceActivity(props.chats);
+  const canManage = useAtomValue(chatWorkspaceEnvironment.canManageAtom(workspace.environmentId));
   return (
     <div className="group/workspace relative flex items-center">
       <button
@@ -164,15 +170,19 @@ function SidebarWorkspace(props: {
             <SquarePenIcon />
             <T>New chat</T>
           </MenuItem>
-          <MenuItem onClick={() => requestRenameWorkspace(props.checkout)}>
-            <PencilIcon />
-            <T>Rename</T>
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem onClick={() => void closeWorkspace(workspace)}>
-            <XIcon />
-            <T>Close workspace</T>
-          </MenuItem>
+          {canManage ? (
+            <>
+              <MenuItem onClick={() => requestRenameWorkspace(props.checkout)}>
+                <PencilIcon />
+                <T>Rename</T>
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem onClick={() => void closeWorkspace(workspace)}>
+                <XIcon />
+                <T>Close workspace</T>
+              </MenuItem>
+            </>
+          ) : null}
         </MenuPopup>
       </Menu>
     </div>

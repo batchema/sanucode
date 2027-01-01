@@ -247,6 +247,8 @@ import {
   type RightPanelSurface,
   rightPanelCheckoutKey,
   selectWorkspaceOfThread,
+  selectWorkspacePanelRef,
+  surfaceOwnerRef,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   withoutConversationSurfaces,
@@ -1341,17 +1343,26 @@ export default function ChatView(props: ChatViewProps) {
     useShallow((state) => selectWorkspaceOfThread(state.workspacesByCheckout, activeThreadKey)),
   );
   const inWorkspace = workspaceEntry !== null;
-  // Every chat in a workspace shows one chat's panel, which also owns its browser tabs.
-  const workspacePanelKey = workspaceEntry?.workspace.panelKey ?? null;
-  const panelThreadRef =
-    (workspacePanelKey === null ? null : parseScopedThreadKey(workspacePanelKey)) ??
-    activeThreadRef;
+  // Every chat in a workspace shows its layout's panel. That ref only names storage: actions take
+  // the chat, and each browser tab, device or canvas keeps the thread that owns it.
+  const panelRef = useRightPanelStore((state) =>
+    selectWorkspacePanelRef(state.workspacesByCheckout, activeThreadRef),
+  );
   const storedRightPanelState = useRightPanelStore((state) =>
-    selectThreadRightPanelState(state.byThreadKey, panelThreadRef),
+    selectThreadRightPanelState(state.byThreadKey, panelRef),
   );
   const rightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
+  // Other chats' browser tabs in a workspace's panel keep their sessions in step here too.
+  const panelPreviewOwners = new Map<string, ScopedThreadRef>();
+  if (panelRef !== null && panelRef !== activeThreadRef) {
+    for (const surface of rightPanelState.surfaces) {
+      const owner = surface.kind === "preview" ? surfaceOwnerRef(panelRef, surface) : null;
+      if (owner) panelPreviewOwners.set(scopedThreadKey(owner), owner);
+    }
+  }
+  if (activeThreadKey !== null) panelPreviewOwners.delete(activeThreadKey);
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activePreviewMiniPlayer = usePreviewMiniPlayerStore((state) =>
     selectThreadPreviewMiniPlayer(state.byThreadKey, activeThreadRef),
@@ -1410,7 +1421,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelOpen && activeThreadRef !== null,
     storedRightPanelState,
     panelAnimationsActive,
-    workspacePanelKey ?? activeThreadKey,
+    panelRef ? scopedThreadKey(panelRef) : activeThreadKey,
     panelAnimationDurationMs,
   );
   const rightPanelPresent = rightPanelPresence.present;
@@ -1560,9 +1571,9 @@ export default function ChatView(props: ChatViewProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives this thread's stored panel its checkout's file tabs before paint, also when another window changes them, and drops them once bootstrap shows it has no workspace
   useLayoutEffect(() => {
     // A side chat pane has no panel; its files open in its parent's.
-    if (embedded || !panelThreadRef || !activeEnvironmentBootstrapComplete) return;
+    if (embedded || !activeThreadRef || !activeEnvironmentBootstrapComplete) return;
     const showCheckoutFiles = () =>
-      useRightPanelStore.getState().reconcileFileSurfaces(panelThreadRef, checkoutKey);
+      useRightPanelStore.getState().reconcileFileSurfaces(activeThreadRef, checkoutKey);
     showCheckoutFiles();
     return useRightPanelStore.subscribe((state, previous) => {
       if (
@@ -1572,7 +1583,7 @@ export default function ChatView(props: ChatViewProps) {
         showCheckoutFiles();
       }
     });
-  }, [activeEnvironmentBootstrapComplete, panelThreadRef, checkoutKey, embedded]);
+  }, [activeEnvironmentBootstrapComplete, activeThreadRef, checkoutKey, embedded]);
 
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
@@ -2126,7 +2137,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const onCancelWorktreeSetupStable = useStableCallback(() => void cancelWorktreeSetup());
   const toggleWorkspaceChatStable = useStableCallback(() => {
-    if (panelThreadRef) useRightPanelStore.getState().toggleChat(panelThreadRef);
+    if (activeThreadRef) useRightPanelStore.getState().toggleChat(activeThreadRef);
   });
   const [dockedDraftHeroThreadKey, setDockedDraftHeroThreadKey] = useState<string | null>(null);
   const draftHeroDockRequested =
@@ -2662,7 +2673,7 @@ export default function ChatView(props: ChatViewProps) {
     closeSurfacesToRight: closeRightPanelSurfacesToRightStable,
     closeAllSurfaces: closeAllRightPanelSurfacesStable,
   } = useRightPanelSurfaceClose({
-    threadRef: panelThreadRef,
+    threadRef: activeThreadRef,
     terminalLabelsById: activeTerminalLabelsById,
   });
   const closeRightPanelSurfaceStable = closeRightPanelSurface;
@@ -3047,8 +3058,7 @@ export default function ChatView(props: ChatViewProps) {
     toggleThreadPanelStable,
     shortcuts: rightPanelShortcuts,
   } = useRightPanelActions({
-    activeThreadRef: panelThreadRef,
-    detailsThreadRef: activeThreadRef,
+    activeThreadRef,
     activeProject,
     activeRightPanelSurface,
     serverSettings: serverConfig?.settings ?? null,
@@ -3501,10 +3511,27 @@ export default function ChatView(props: ChatViewProps) {
   });
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
+  const sidePanelTabsRef = useRef<RightPanelTabsHandle>(null);
+  // A workspace has two tab strips. Closing acts on the one used last, which focus inside it says.
+  const lastTabStripRef = useRef<"main" | "side">("main");
+  const engageMainStripStable = useStableCallback(() => {
+    lastTabStripRef.current = "main";
+  });
+  const engageSideStripStable = useStableCallback(() => {
+    lastTabStripRef.current = "side";
+  });
+  // A desktop browser page holds focus outside the DOM, and only the side strip shows pages.
+  const closingSideStrip = (fromBrowserPage = false) =>
+    sidePanelShown &&
+    (fromBrowserPage
+      ? workspaceSideSurface?.kind === "preview"
+      : lastTabStripRef.current === "side");
   const turnNavigationRef = useRef<TimelineTurnNavigation>(null);
-  const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
-    if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
-    if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
+  const closeActiveRightPanelSurfaceStable = useStableCallback((fromBrowserPage?: boolean) => {
+    const side = closingSideStrip(fromBrowserPage);
+    if ((side ? sidePanelTabsRef : rightPanelTabsRef).current?.closeSelectedTabs()) return;
+    const surface = side ? workspaceSideSurface : activeRightPanelSurface;
+    if (surface) closeRightPanelSurface(surface);
   });
 
   const restartAgentSession = useRestartAgentSession();
@@ -3559,7 +3586,7 @@ export default function ChatView(props: ChatViewProps) {
         if (!event.repeat) toggleWorkspaceChatStable();
       },
       "rightPanel.close": ({ event }) => {
-        if (!activeRightPanelSurface) return false;
+        if (!(closingSideStrip() ? workspaceSideSurface : activeRightPanelSurface)) return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
       },
       "thread.copyReference": ({ event }) => {
@@ -3639,7 +3666,7 @@ export default function ChatView(props: ChatViewProps) {
       if (action === "rightPanel.toggle") toggleRightPanelStable();
       else if (action === "rightPanel.toggleMaximized") toggleRightPanelMaximizedStable();
       else if (action === "chat.toggle") toggleWorkspaceChatStable();
-      else if (action === "rightPanel.close") closeActiveRightPanelSurfaceStable();
+      else if (action === "rightPanel.close") closeActiveRightPanelSurfaceStable(true);
       else if (action === "thread.copyReference" && !isCommandPaletteOpen()) {
         copyActiveThreadReferenceStable();
       }
@@ -3672,7 +3699,7 @@ export default function ChatView(props: ChatViewProps) {
     // A pop-out shows one conversation, and a side chat's panel belongs to its parent.
     !embedded && !poppedOut && serverConfig?.environment.capabilities.canvases === true;
   const openNewCanvas = useThreadCanvases({
-    threadRef: canvasesOffered ? panelThreadRef : null,
+    threadRef: canvasesOffered ? activeThreadRef : null,
     // Like the pages and devices an agent opens, not one of the optional proactive panels.
     autoOpen: !shouldUsePlanSidebarSheet,
   });
@@ -3692,7 +3719,7 @@ export default function ChatView(props: ChatViewProps) {
     embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
   // A maximized panel covers the terminal drawer the command runs in.
   const runSideChatShellCommandStable = useStableCallback((command: string) => {
-    if (panelThreadRef) useRightPanelStore.getState().setMaximized(panelThreadRef, false);
+    if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
     runShellCommandStable(command);
   });
   // Main-thread surfaces show this reason; `/side` sent anyway gets it as a toast.
@@ -4242,12 +4269,13 @@ export default function ChatView(props: ChatViewProps) {
     visible = rightPanelOpen,
     primary = panelPrimary,
   ) =>
-    panelThreadRef ? (
+    panelRef && activeThreadRef ? (
       <ThreadRightPanelSurfaceContent
         surface={surface}
         surfaces={surfaces}
         activeSurfaceId={activeSurfaceId}
-        threadRef={panelThreadRef}
+        threadRef={panelRef}
+        chatRef={activeThreadRef}
         serverThreadRef={routeKind === "server" ? routeThreadRef : null}
         environmentId={activeThread.environmentId}
         visible={visible}
@@ -4389,8 +4417,9 @@ export default function ChatView(props: ChatViewProps) {
     keybindings,
     getShortcutContext: getShortcutContextStable,
     onAddLocalFile: addLocalFileStable,
-    selectionScope: activeThreadKey,
-    environmentId: panelThreadRef?.environmentId ?? environmentId,
+    // A workspace's chats share its tab strips, so switching chats keeps them and their selection.
+    selectionScope: panelRef ? scopedThreadKey(panelRef) : activeThreadKey,
+    environmentId: activeThreadRef?.environmentId ?? environmentId,
     pendingSurfaceIds: pendingFileSurfaceIds,
     terminalLabelsById: activeTerminalLabelsById,
     onActivate: activateRightPanelSurfaceStable,
@@ -4399,11 +4428,11 @@ export default function ChatView(props: ChatViewProps) {
     onCloseSelectedSurfaces: closeSelectedRightPanelSurfaces,
     onOpenInMainView: openSurfaceInMainView,
     onRenameDevice: (surfaceId: string, title: string) => {
-      if (panelThreadRef)
+      if (activeThreadRef)
         useRightPanelStore
           .getState()
           .renameDevice(
-            panelThreadRef,
+            activeThreadRef,
             surfaceId,
             title,
             messages(msg({ context: "a simulator or emulator" })`Device`),
@@ -4412,17 +4441,14 @@ export default function ChatView(props: ChatViewProps) {
     onRenameCanvas: canOperateThread
       ? (surface: CanvasSurface, value: string) => {
           const title = changedCanvasTitle(value, surface.title);
-          if (!panelThreadRef || title === null) return;
-          useRightPanelStore.getState().renameCanvas(panelThreadRef, surface.id, title);
+          if (!activeThreadRef || !panelRef || title === null) return;
+          useRightPanelStore.getState().renameCanvas(activeThreadRef, surface.id, title);
+          const owner = surfaceOwnerRef(panelRef, surface);
           // An empty canvas is not on the server yet; its first save brings the name.
-          if (!surface.saved) return;
+          if (!surface.saved || !owner) return;
           void renameCanvas({
-            environmentId: panelThreadRef.environmentId,
-            input: {
-              threadId: panelThreadRef.threadId,
-              canvasId: surface.canvasId,
-              title,
-            },
+            environmentId: owner.environmentId,
+            input: { threadId: owner.threadId, canvasId: surface.canvasId, title },
           });
         }
       : undefined,
@@ -4449,7 +4475,7 @@ export default function ChatView(props: ChatViewProps) {
     filesAvailable: activeProject !== null,
     pullRequestAvailable: pullRequestSurfaceAvailable,
     pullRequestsAvailable: linkedItemsSurfaceAvailable,
-    deviceAvailable: panelThreadRef !== null,
+    deviceAvailable: activeThreadRef !== null,
     canvasAvailable: canOperateThread,
     subagentsAvailable: subagentsSurfaceAvailable,
     subagentsStatus: subagentsTabStatus,
@@ -4528,7 +4554,6 @@ export default function ChatView(props: ChatViewProps) {
                       />
                     ) : null}
                     <WorkspaceChatSwitcher
-                      checkout={workspaceEntry.checkout}
                       workspace={workspaceEntry.workspace}
                       project={activeProject ?? undefined}
                       activeThreadKey={activeThreadKey}
@@ -5119,6 +5144,11 @@ export default function ChatView(props: ChatViewProps) {
             {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
+            {canOperatePreview && activeEnvironmentServerBrowser
+              ? [...panelPreviewOwners].map(([key, owner]) => (
+                  <PreviewSessionSync key={key} threadRef={owner} />
+                ))
+              : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
               <ThreadPreviewMiniPlayerHost
                 key={`${activeThreadKey}:${previewMiniPlayerSourceKey(shownPreviewMiniPlayer.source)}`}
@@ -5228,13 +5258,14 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </ChatColumn>
 
-      {workspaceLayout && panelThreadRef ? (
+      {workspaceLayout && panelRef ? (
         <>
           <ChatRightPanel
             {...panelProps}
             {...closeWithin(workspaceMainSurfaces)}
-            threadRef={panelThreadRef}
+            threadRef={panelRef}
             ref={rightPanelTabsRef}
+            onEngage={engageMainStripStable}
             open
             primary
             maximized={mainRightmost}
@@ -5294,7 +5325,9 @@ export default function ChatView(props: ChatViewProps) {
             <ChatRightPanel
               {...panelProps}
               {...closeWithin(workspaceSideSurfaces)}
-              threadRef={panelThreadRef}
+              threadRef={panelRef}
+              ref={sidePanelTabsRef}
+              onEngage={engageSideStripStable}
               sideWidth
               open={sidePanelShown}
               primary={false}
@@ -5317,10 +5350,10 @@ export default function ChatView(props: ChatViewProps) {
             </ChatRightPanel>
           ) : null}
         </>
-      ) : rightPanelPresent && panelThreadRef && !embedded ? (
+      ) : rightPanelPresent && panelRef && !embedded ? (
         <ChatRightPanel
           {...panelProps}
-          threadRef={panelThreadRef}
+          threadRef={panelRef}
           ref={rightPanelTabsRef}
           open={rightPanelOpen}
           maximized={rightPanelMaximized}
@@ -5401,7 +5434,7 @@ export default function ChatView(props: ChatViewProps) {
         widthStorageKey={
           settings.sharedPanelWidth
             ? undefined
-            : `t3code:preview-panel-width:${workspaceEntry ? `workspace:${workspaceEntry.checkout}` : activeThreadKey}`
+            : `t3code:preview-panel-width:${panelRef ? scopedThreadKey(panelRef) : activeThreadKey}`
         }
       >
         <ChatToolsProvider

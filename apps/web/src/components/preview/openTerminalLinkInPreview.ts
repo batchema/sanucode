@@ -12,7 +12,7 @@ import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { applyPreviewServerSnapshot } from "~/previewStateStore";
-import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
+import { sideChatHostRef, startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 
 const terminalLinkErrorContext = {
   environmentId: Schema.String,
@@ -41,8 +41,8 @@ interface OpenTerminalLinkInPreviewInput<E> {
 export async function openTerminalLinkInPreview<E>(
   input: OpenTerminalLinkInPreviewInput<E>,
 ): Promise<void> {
-  // The panel lists only its own thread's browsers.
-  const threadRef = rightPanelHostRef(input.threadRef);
+  // A side chat pane's browsers open in, and belong to, the chat that shows it.
+  const threadRef = sideChatHostRef(input.threadRef);
   const openPanel = startPanelOpen();
   const supportsPreview =
     !input.forceBrowser &&

@@ -149,7 +149,10 @@ type SavedCaptureArtifact = Pick<
   Pick<SavedBrowserRecording, "blob">;
 
 interface Props {
+  /** The thread that owns the browser tab on the server. */
   threadRef: ScopedThreadRef;
+  /** The chat that captures and annotations go to, when another thread owns the tab. */
+  chatRef?: ScopedThreadRef | undefined;
   tabId?: string | null;
   configuredUrls?: ReadonlyArray<string> | undefined;
   visible: boolean;
@@ -217,6 +220,7 @@ function focusPreviewPage(runtimeTabId: string) {
 
 export function PreviewView({
   threadRef,
+  chatRef = threadRef,
   tabId: requestedTabId,
   configuredUrls,
   visible,
@@ -837,13 +841,13 @@ export function PreviewView({
         description: oversized
           ? fileAttachmentTooLargeMessage(file.name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, messages)
           : description,
-        data: { threadRef },
+        data: { threadRef: chatRef },
         ...(!oversized && { actionProps: { children: gt`Attach to chat`, onClick: attachToChat } }),
       }),
     );
     function attachToChat() {
       toastManager.close(id);
-      const staged = composerRef?.current?.attachFilesToThread(threadRef, [file]);
+      const staged = composerRef?.current?.attachFilesToThread(chatRef, [file]);
       if (!staged)
         toastManager.add({
           type: "error",
@@ -919,7 +923,7 @@ export function PreviewView({
   const handleCapture = (record: boolean) => {
     if (!previewBridge || !runtimeTabId || !tabId) return;
     const bridge = previewBridge;
-    const captureThreadRef = threadRef;
+    const captureThreadRef = chatRef;
     if (recordingRuntimeTabId) {
       void stopBrowserRecording(recordingRuntimeTabId).then(
         (artifact) => {
@@ -974,7 +978,7 @@ export function PreviewView({
             annotation.screenshot.dataUrl,
           )
         : null;
-    addPreviewAnnotation(threadRef, annotation);
+    addPreviewAnnotation(chatRef, annotation);
     if (cropDropped) {
       toastManager.add(
         stackedThreadToast({
@@ -985,7 +989,7 @@ export function PreviewView({
       );
     }
     if (image) {
-      addImage(threadRef, image);
+      addImage(chatRef, image);
     }
     if (
       submission === "send" &&

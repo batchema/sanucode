@@ -8,8 +8,10 @@ import {
   type ChatWorkspace,
   type ChatWorkspaceCreateInput,
   ChatWorkspaceListResult,
+  type ChatWorkspaceWorktree,
 } from "@t3tools/contracts/chatWorkspace";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
@@ -24,11 +26,12 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
-import type { EnvironmentThreadShell } from "./models.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { persistQuery } from "./queryPersistence.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -102,20 +105,55 @@ export function workspaceOfFolder(
   );
 }
 
+/** What a thread's menu offers: leaving its workspace, or joining or opening its folder's. */
+export function threadWorkspaceAction(input: {
+  readonly thread: EnvironmentThreadShell;
+  readonly workspaces: ReadonlyArray<EnvironmentChatWorkspace>;
+  readonly canManage: boolean;
+  /** Older machines can take a chat out of a workspace, but not make one from a thread. */
+  readonly canConvert: boolean;
+  readonly project: EnvironmentProject | null;
+}) {
+  const { thread, workspaces } = input;
+  if (!input.canManage || thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) {
+    return null;
+  }
+  const own = workspaceOfThread(workspaces, {
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
+  if (own) return { type: "leave" as const, workspace: own };
+  if (!input.canConvert || input.project === null || input.project.isScratch) return null;
+  const joined = workspaceOfFolder(workspaces, thread);
+  return joined ? { type: "join" as const, workspace: joined } : { type: "create" as const };
+}
+
 export interface NewWorkspaceForm {
   readonly name: string;
-  readonly folder: "project" | "worktree";
+  readonly folder: "project" | "worktree" | "existing_worktree";
   /** For a new worktree: the branch it starts from, and the one it creates. */
   readonly baseBranch: string;
   readonly newBranch: string;
   readonly startFromOrigin: boolean;
+  /** For an existing worktree: the one picked. */
+  readonly existingWorktree?: Pick<ChatWorkspaceWorktree, "worktreePath" | "refName"> | null;
+}
+
+const folderName = (path: string) => path.split(/[\\/]/).findLast((part) => part !== "") ?? "";
+
+export function worktreeLabel(path: string, refName: string | null): string {
+  return refName ?? (folderName(path) || path);
 }
 
 /** The name a workspace gets when the user leaves the field empty. */
 export function suggestedWorkspaceName(
-  form: Pick<NewWorkspaceForm, "folder" | "newBranch">,
+  form: Pick<NewWorkspaceForm, "folder" | "newBranch" | "existingWorktree">,
   project: { readonly title: string },
 ): string {
+  if (form.folder === "existing_worktree" && form.existingWorktree) {
+    const { refName, worktreePath } = form.existingWorktree;
+    return refName || folderName(worktreePath) || project.title;
+  }
   const branch = sanitizeNewRefName(form.newBranch);
   return form.folder === "worktree" && branch !== "" ? branch : project.title;
 }
@@ -125,25 +163,63 @@ export function newWorkspaceInput(
   form: NewWorkspaceForm,
   project: { readonly id: ProjectId; readonly title: string },
 ): ChatWorkspaceCreateInput | null {
-  const branch = sanitizeNewRefName(form.newBranch);
-  if (form.folder === "worktree" && (form.baseBranch === "" || branch === "")) return null;
+  const name = form.name.trim() || suggestedWorkspaceName(form, project);
+  switch (form.folder) {
+    case "project":
+      return { projectId: project.id, name, folder: { type: "project" } };
+    case "existing_worktree":
+      return form.existingWorktree
+        ? {
+            projectId: project.id,
+            name,
+            folder: {
+              type: "existing_worktree",
+              worktreePath: form.existingWorktree.worktreePath,
+            },
+          }
+        : null;
+    case "worktree": {
+      const branch = sanitizeNewRefName(form.newBranch);
+      if (form.baseBranch === "" || branch === "") return null;
+      return {
+        projectId: project.id,
+        name,
+        folder: {
+          type: "worktree",
+          branch,
+          baseRef: form.baseBranch,
+          startFromOrigin: form.startFromOrigin,
+        },
+      };
+    }
+  }
+}
+
+/**
+ * Turns a thread into a workspace in its own folder, with the thread as its first chat. Needs
+ * `lifecycleAtom`: older servers ignore `threadId`. The name defaults to the thread's title.
+ */
+export function workspaceInputForThread(
+  thread: Pick<EnvironmentThreadShell, "id" | "projectId" | "worktreePath">,
+  name?: string,
+): ChatWorkspaceCreateInput {
   return {
-    projectId: project.id,
-    name: form.name.trim() || suggestedWorkspaceName(form, project),
+    projectId: thread.projectId,
+    ...(name?.trim() ? { name: name.trim() } : {}),
     folder:
-      form.folder === "project"
+      thread.worktreePath === null
         ? { type: "project" }
-        : {
-            type: "worktree",
-            branch,
-            baseRef: form.baseBranch,
-            startFromOrigin: form.startFromOrigin,
-          },
+        : { type: "existing_worktree", worktreePath: thread.worktreePath },
+    threadId: thread.id,
   };
 }
 
 const supportsChatWorkspaces = (config: ServerConfig | null | undefined): boolean =>
   config?.environment.capabilities.chatWorkspaces === true;
+
+const supportsLifecycle = (config: ServerConfig | null | undefined): boolean =>
+  supportsChatWorkspaces(config) &&
+  config?.environment.capabilities.chatWorkspaceLifecycle === true;
 
 /** Moves each pending chat to where the user just put it, until the server's list says so too. */
 export function withPendingChats<T extends ChatWorkspace>(
@@ -250,6 +326,20 @@ export function createChatWorkspaceAtoms<R, E>(
     tag: WS_METHODS.chatWorkspacesCreate,
     scheduler,
     concurrency,
+    // A converted thread leaves the inbox and shows in its workspace in the same update.
+    onSuccess: ({ environmentId, input }, registry, { workspace }) =>
+      input.threadId === undefined
+        ? Effect.void
+        : AtomRegistry.toStream(registry, live({ environmentId, input: {} })).pipe(
+            Stream.filter((result) =>
+              Option.exists(AsyncResult.value(result), (list) =>
+                listsChat(list, input.threadId!, workspace.id),
+              ),
+            ),
+            Stream.runHead,
+            Effect.timeoutOption("5 seconds"),
+            Effect.asVoid,
+          ),
   });
   /** Whether this client may add and change workspaces on the machine. */
   const canManageAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -263,6 +353,21 @@ export function createChatWorkspaceAtoms<R, E>(
     environmentWorkspacesAtom,
     workspacesAtom,
     canManageAtom,
+    /**
+     * Whether the machine turns a thread into a workspace, lists its existing worktrees, and
+     * answers vcs.checkRemoveWorktree. Changing anything still needs `canManageAtom`.
+     */
+    lifecycleAtom: Atom.family((environmentId: EnvironmentId) =>
+      Atom.make((get) => supportsLifecycle(get(options.serverConfigValueAtom(environmentId)))).pipe(
+        Atom.withLabel(`environment-data:chat-workspaces:lifecycle:${environmentId}`),
+      ),
+    ),
+    /** A project's worktrees an existing-worktree workspace can open in, read fresh each time. */
+    worktrees: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:chat-workspaces:worktrees",
+      tag: WS_METHODS.chatWorkspacesListWorktrees,
+      staleTimeMs: 0,
+    }),
     /** The enabled machines `canManageAtom` holds for. */
     manageableEnvironmentIdsAtom: Atom.make(
       (get): ReadonlySet<EnvironmentId> =>

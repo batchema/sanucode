@@ -8,6 +8,7 @@ import {
   ClockIcon,
   CopyIcon,
   FolderIcon,
+  FolderInputIcon,
   FolderPlusIcon,
   GitBranchIcon,
   HashIcon,
@@ -45,6 +46,7 @@ const ICONS: Record<string, LucideIcon> = {
   clock: ClockIcon,
   copy: CopyIcon,
   folder: FolderIcon,
+  "folder-input": FolderInputIcon,
   "folder-plus": FolderPlusIcon,
   "git-branch": GitBranchIcon,
   hash: HashIcon,
@@ -71,6 +73,8 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
   "low-energy": ["low energy", "tired", "brief", "concise", "visual", "short answers"],
+  "join-chat-workspace": ["workspace", "move to workspace", "open as workspace", "keep open"],
+  "leave-chat-workspace": ["workspace", "return to threads", "leave workspace", "thread list"],
 };
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */

@@ -3,20 +3,21 @@ import {
   newWorkspaceInput,
   suggestedWorkspaceName,
   workspaceOfFolder,
+  worktreeLabel,
 } from "@t3tools/client-runtime/state/chat-workspaces";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openWorkspacePage } from "../../navigation/rootNavigation.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { chatWorkspaceEnvironment } from "../../state/chatWorkspaces.ts";
-import { commandError } from "../../state/forge.ts";
+import { commandError, formatQueryError } from "../../state/forge.ts";
 import { projectSettingsOf } from "../../state/newChat.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -28,20 +29,20 @@ import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { useTheme } from "../../ui/theme.ts";
-import { useTextRoles } from "../../ui/typography.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { BranchListPage } from "../newChat/NewChatBranchScreen.tsx";
 import { FieldRow, Note, SettingsPage, ValueRow } from "../settings/controls.tsx";
 import { newWorkspaceDraftAtom, updateNewWorkspace } from "./newWorkspaceDraft.ts";
 
 const NO_STATUS = Atom.make(null);
+const NO_FLAG = Atom.make(false);
+const NO_WORKTREES = Atom.make(null);
 const keyOf = (project: { readonly environmentId: string; readonly id: string }) =>
   `${project.environmentId}:${project.id}`;
 
 /** The form resolved against its project: what its fields show, and the request it makes. */
 function useNewWorkspace() {
+  const m = useMessages();
   const draft = useAtomValue(newWorkspaceDraftAtom);
   const manageable = useAtomValue(chatWorkspaceEnvironment.manageableEnvironmentIdsAtom);
   const workspaces = useAtomValue(chatWorkspaceEnvironment.workspacesAtom);
@@ -68,30 +69,73 @@ function useNewWorkspace() {
     (result) => (result === null ? null : AsyncResult.getOrElse(result, () => null)),
   );
   const canWorktree = status?.isRepo !== false;
+  // Older machines cannot open a workspace over a worktree that already exists.
+  const canReopen = useAtomValue(
+    project === null ? NO_FLAG : chatWorkspaceEnvironment.lifecycleAtom(project.environmentId),
+  );
+  const folder =
+    (draft.folder === "worktree" && !canWorktree) ||
+    (draft.folder === "existing_worktree" && !canReopen)
+      ? ("project" as const)
+      : draft.folder;
+  const worktrees = useAtomValue(
+    project === null || folder !== "existing_worktree"
+      ? NO_WORKTREES
+      : chatWorkspaceEnvironment.worktrees({
+          environmentId: project.environmentId,
+          input: { projectId: project.id },
+        }),
+    (result) => ({
+      list: result === null ? null : (AsyncResult.getOrElse(result, () => null)?.worktrees ?? null),
+      error: result?._tag === "Failure" ? formatQueryError(result.cause, m) : null,
+    }),
+  );
+  const choice =
+    worktrees.list?.find(
+      ({ worktreePath }) => worktreePath === draft.existingWorktree?.worktreePath,
+    ) ?? null;
   const form = {
     ...draft,
-    folder: canWorktree ? draft.folder : ("project" as const),
+    folder,
     baseBranch: draft.baseBranch || (status?.refName ?? ""),
     startFromOrigin:
       draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin,
+    existingWorktree: choice,
   };
+  const folderWorkspace = (worktreePath: string | null) =>
+    project &&
+    workspaceOfFolder(workspaces, {
+      environmentId: project.environmentId,
+      projectId: project.id,
+      worktreePath,
+    });
+  // The machine matches a worktree's workspace through symlinks too.
   const existing =
-    project === null || form.folder !== "project"
-      ? null
-      : workspaceOfFolder(workspaces, {
-          environmentId: project.environmentId,
-          projectId: project.id,
-          worktreePath: null,
-        });
-  return { projects, project, branch: status?.refName ?? null, canWorktree, form, existing };
+    folder === "project"
+      ? folderWorkspace(null)
+      : folder === "existing_worktree" && choice !== null
+        ? (workspaces.find(
+            ({ environmentId, id }) =>
+              environmentId === project?.environmentId && id === choice.workspaceId,
+          ) ?? folderWorkspace(choice.worktreePath))
+        : null;
+  return {
+    projects,
+    project,
+    branch: status?.refName ?? null,
+    canWorktree,
+    canReopen,
+    worktrees,
+    form,
+    existing,
+  };
 }
 
 export function NewWorkspaceScreen() {
   const m = useMessages();
-  const theme = useTheme();
-  const size = useTextRoles();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { projects, project, branch, canWorktree, form, existing } = useNewWorkspace();
+  const { projects, project, branch, canWorktree, canReopen, worktrees, form, existing } =
+    useNewWorkspace();
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,6 +185,17 @@ export function NewWorkspaceScreen() {
       ? `${entry.title} · ${machine.environmentLabel}`
       : entry.title;
   };
+  const folderChoices = (["project", "existing_worktree", "worktree"] as const).filter(
+    (folder) =>
+      folder === "project" ||
+      (folder === "worktree" && canWorktree) ||
+      (folder === "existing_worktree" && canReopen),
+  );
+  const folderLabels = {
+    project: m(msg("Project folder")),
+    existing_worktree: m(msg("Existing worktree")),
+    worktree: m(msg("New worktree")),
+  };
   const showsName = existing === null;
   const showsProject = projects.length > 1;
   return (
@@ -185,6 +240,7 @@ export function NewWorkspaceScreen() {
                         project: { environmentId: next.environmentId, id: next.id },
                         baseBranch: "",
                         startFromOrigin: null,
+                        existingWorktree: null,
                       });
                     }}
                   />
@@ -193,65 +249,126 @@ export function NewWorkspaceScreen() {
             ) : null}
           </GroupedSection>
         ) : null}
-        <View key="folder" layout={{ gap: 8 }}>
-          <Text
-            fontSize={size("footnote")}
-            fontWeight="medium"
-            color={theme.muted}
-            layout={{ paddingLeft: 8 }}
-          >
-            {m(msg("Folder"))}
-          </Text>
-          {canWorktree ? (
-            <SegmentedControl
-              options={[
-                { value: "project", label: m(msg("Project folder")) },
-                { value: "worktree", label: m(msg("New worktree")) },
-              ]}
-              selected={form.folder}
-              onSelect={(folder) => {
-                if (creating) return;
-                setError(null);
-                updateNewWorkspace({ folder });
+        {folderChoices.length > 1 ? (
+          <GroupedSection key="folder" separated>
+            <ValueRow
+              key="folder"
+              label={m(msg("Folder"))}
+              value={folderLabels[form.folder]}
+              chevron="down"
+              disabled={creating}
+              menu={
+                <MenuOverlay
+                  accessibilityTitle={`${m(msg("Folder"))}, ${folderLabels[form.folder]}`}
+                  items={folderChoices.map((folder) => ({
+                    id: folder,
+                    title: folderLabels[folder],
+                    group: "",
+                    on: folder === form.folder,
+                  }))}
+                  onSelect={(id) => {
+                    const folder = folderChoices.find((choice) => choice === id);
+                    if (folder === undefined) return;
+                    setError(null);
+                    updateNewWorkspace({ folder });
+                  }}
+                />
+              }
+            />
+            {form.folder === "existing_worktree" && (worktrees.list?.length ?? 0) > 0 ? (
+              <ValueRow
+                key="worktree"
+                label={m(msg("Worktree"))}
+                value={
+                  form.existingWorktree
+                    ? worktreeLabel(
+                        form.existingWorktree.worktreePath,
+                        form.existingWorktree.refName,
+                      )
+                    : m(msg("Choose a worktree"))
+                }
+                chevron="down"
+                disabled={creating}
+                menu={
+                  <MenuOverlay
+                    accessibilityTitle={m(msg("Worktree"))}
+                    items={(worktrees.list ?? []).map(({ worktreePath, refName }) => ({
+                      id: worktreePath,
+                      title: worktreeLabel(worktreePath, refName),
+                      subtitle: worktreePath,
+                      group: "",
+                      on: worktreePath === form.existingWorktree?.worktreePath,
+                    }))}
+                    onSelect={(path) => {
+                      const picked = worktrees.list?.find(
+                        ({ worktreePath }) => worktreePath === path,
+                      );
+                      if (picked === undefined) return;
+                      setError(null);
+                      updateNewWorkspace({
+                        existingWorktree: picked,
+                      });
+                    }}
+                  />
+                }
+              />
+            ) : null}
+          </GroupedSection>
+        ) : null}
+        {form.folder === "project" ? (
+          <Note key="folder-note">
+            {existing !== null
+              ? m(msg`This folder is already the workspace ${{ name: existing.name }}.`)
+              : branch !== null
+                ? m(msg`On ${{ branch }}. You can switch it later from the workspace.`)
+                : m(msg("Uses the project folder as it is."))}
+          </Note>
+        ) : form.folder === "existing_worktree" ? (
+          existing !== null ? (
+            <Note key="folder-note">
+              {m(msg`This folder is already the workspace ${{ name: existing.name }}.`)}
+            </Note>
+          ) : (worktrees.list?.length ?? 0) === 0 ? (
+            <Note key="folder-note" {...(worktrees.error === null ? {} : { tone: "danger" })}>
+              {worktrees.error ??
+                (worktrees.list === null
+                  ? m(msg("Looking for worktrees…"))
+                  : m(msg("This project has no other worktrees yet.")))}
+            </Note>
+          ) : null
+        ) : (
+          <GroupedSection key="new-worktree" separated>
+            <ValueRow
+              label={m(msg({ context: "label, the branch a new worktree starts from" })`From`)}
+              value={form.baseBranch || m(msg("Choose branch"))}
+              chevron="right"
+              disabled={creating}
+              onPress={() => {
+                dismissKeyboard();
+                navigation.push("NewWorkspaceBranch", undefined);
               }}
             />
-          ) : null}
-          {form.folder === "project" ? (
-            <Note>
-              {existing !== null
-                ? m(msg`This folder is already the workspace ${{ name: existing.name }}.`)
-                : branch !== null
-                  ? m(msg`On ${{ branch }}. You can switch it later from the workspace.`)
-                  : m(msg("Uses the project folder as it is."))}
-            </Note>
-          ) : (
-            <GroupedSection separated>
-              <ValueRow
-                label={m(msg({ context: "label, the branch a new worktree starts from" })`From`)}
-                value={form.baseBranch || m(msg("Choose branch"))}
-                chevron="right"
-                disabled={creating}
-                onPress={() => {
-                  dismissKeyboard();
-                  navigation.push("NewWorkspaceBranch", undefined);
-                }}
-              />
-              <FieldRow
-                label={m(msg("New branch"))}
-                placeholder={m(msg("feature-name"))}
-                defaultValue={form.newBranch}
-                verbatim
-                disabled={creating}
-                onChange={(newBranch) => updateNewWorkspace({ newBranch })}
-              />
-            </GroupedSection>
-          )}
-        </View>
+            <FieldRow
+              label={m(msg("New branch"))}
+              placeholder={m(msg("feature-name"))}
+              defaultValue={form.newBranch}
+              verbatim
+              disabled={creating}
+              onChange={(newBranch) => updateNewWorkspace({ newBranch })}
+            />
+          </GroupedSection>
+        )}
         {existing === null ? (
           <Note key="rules">
-            {m(
-              msg`Chats in this workspace work in its folder and stay out of your thread inbox. Only you switch its branch. New threads in ${{ project: project.title }} start in their own worktrees.`,
-            )}
+            {form.folder === "project"
+              ? m(
+                  msg`Chats in this workspace work in its folder and stay out of your thread inbox. Only you switch its branch. New threads in ${{ project: project.title }} start in their own worktrees.`,
+                )
+              : m(
+                  msg(
+                    "Chats in this workspace work in its folder and stay out of your thread inbox. Only you switch its branch.",
+                  ),
+                )}
           </Note>
         ) : null}
         {error === null ? null : (

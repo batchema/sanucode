@@ -20,7 +20,13 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ChatWorkspaceId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -1039,9 +1045,9 @@ describe("composerDraftStore project draft thread mapping", () => {
     const next = useComposerDraftStore.getState();
     expect(next.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(draftId);
     expect(next.getComposerDraft(draftId)?.prompt).toBe("ordinary draft");
-    expect(next.getDraftSessionByLogicalProjectKey(logicalKey, group.id)?.draftId).toBe(
-      otherDraftId,
-    );
+    expect(
+      next.getDraftSessionByLogicalProjectKey(logicalKey, { groupId: group.id })?.draftId,
+    ).toBe(otherDraftId);
 
     // The empty group draft keeps its group when it moves machine and when the app reloads.
     next.setDraftThreadContext(otherDraftId, { projectRef: remoteProjectRef });
@@ -1057,6 +1063,35 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
     expect(hydrated.draftThreadsByThreadKey[draftId]?.group).toBeUndefined();
     expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
+  });
+
+  it("keeps a workspace draft's membership on the client until it leaves the folder", () => {
+    const store = useComposerDraftStore.getState();
+    const chatWorkspaceId = ChatWorkspaceId.make("workspace-1");
+    const logicalKey = scopedProjectKey(projectRef);
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      worktreePath: "/repo/worktrees/docs",
+      chatWorkspaceId,
+    });
+
+    const next = useComposerDraftStore.getState();
+    expect(next.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(draftId);
+    expect(next.getDraftSessionByLogicalProjectKey(logicalKey, { chatWorkspaceId })?.draftId).toBe(
+      otherDraftId,
+    );
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(JSON.stringify(partializeComposerDraftStoreState(next))),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftThreadsByThreadKey[otherDraftId]?.chatWorkspaceId).toBe(chatWorkspaceId);
+
+    // Pointed at another folder, it is no longer one of the workspace's chats.
+    next.setDraftThreadContext(otherDraftId, { worktreePath: null, envMode: "local" });
+    expect(
+      useComposerDraftStore.getState().getDraftSession(otherDraftId)?.chatWorkspaceId,
+    ).toBeUndefined();
   });
 
   it("rotates a failed bootstrap thread id without losing its draft", () => {

@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  ChatWorkspaceId,
   GitRefName,
   ForwardCompatibleOptional,
   NonBlankString,
@@ -190,6 +191,36 @@ export const VcsRemoveWorktreeInput = Schema.Struct({
   force: Schema.optional(Schema.Boolean),
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
+
+export const VcsRemoveWorktreeCheckInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: NonBlankString,
+  /** Threads deleted along with the worktree, which therefore do not keep it. */
+  exceptThreadIds: Schema.optional(Schema.Array(ThreadId)),
+});
+export type VcsRemoveWorktreeCheckInput = typeof VcsRemoveWorktreeCheckInput.Type;
+
+/** What keeps a worktree, or the task folder it belongs to, from being removed. */
+export const VcsRemoveWorktreeBlocker = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("project"),
+    projectId: ProjectId,
+    title: TrimmedNonEmptyStringSchema,
+  }),
+  Schema.Struct({ type: Schema.Literal("thread"), threadIds: Schema.Array(ThreadId) }),
+  Schema.Struct({
+    type: Schema.Literal("workspace"),
+    workspaceId: ChatWorkspaceId,
+    name: TrimmedNonEmptyStringSchema,
+  }),
+]);
+export type VcsRemoveWorktreeBlocker = typeof VcsRemoveWorktreeBlocker.Type;
+
+/** `vcs.removeWorktree` checks the same again when it runs. */
+export const VcsRemoveWorktreeCheckResult = Schema.Struct({
+  blocker: Schema.NullOr(VcsRemoveWorktreeBlocker),
+});
+export type VcsRemoveWorktreeCheckResult = typeof VcsRemoveWorktreeCheckResult.Type;
 
 export const VcsCreateRefInput = Schema.Struct({
   cwd: NonBlankString,

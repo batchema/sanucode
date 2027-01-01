@@ -217,7 +217,6 @@ import {
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
-  rightPanelHostRef,
   selectWorkspaceOfThread,
   selectActiveRightPanel,
   selectThreadRightPanelState,
@@ -1023,7 +1022,7 @@ function OpenCommandPaletteDialog(props: {
   const manageableWorkspaceEnvironmentIds = useAtomValue(
     chatWorkspaceEnvironment.manageableEnvironmentIdsAtom,
   );
-  const workspaceMode = useRightPanelStore((state) => {
+  const panelPrimary = useRightPanelStore((state) => {
     const panel = selectThreadRightPanelState(state.byThreadKey, previewPanelThreadRef);
     return panel.isOpen && panel.panelPrimary === true;
   });
@@ -1954,7 +1953,8 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: CANVAS_SEARCH_TERMS,
       title: gt`New canvas`,
       icon: <ShapesIcon className={ITEM_ICON_CLASS} />,
-      run: async () => openNewCanvas(registry, rightPanelHostRef(canvasThreadRef), gt`Canvas`),
+      // The canvas belongs to the open chat; the store shows it in that chat's panel.
+      run: async () => openNewCanvas(registry, canvasThreadRef, gt`Canvas`),
     });
   }
 
@@ -2102,9 +2102,9 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:swap-panels",
-      searchTerms: ["swap", "mode", "layout", "workspace", "threads", "chat", "files", "editor"],
-      title: workspaceMode ? gt`Switch to threads mode` : gt`Switch to workspace mode`,
-      icon: workspaceMode ? (
+      searchTerms: ["swap", "wide side", "layout", "chat", "panel", "files", "editor"],
+      title: panelPrimary ? gt`Make the chat the wide side` : gt`Make the panel the wide side`,
+      icon: panelPrimary ? (
         <MessagesSquareIcon className={ITEM_ICON_CLASS} />
       ) : (
         <PanelsLeftRightIcon className={ITEM_ICON_CLASS} />

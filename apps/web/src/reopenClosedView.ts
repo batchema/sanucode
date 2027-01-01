@@ -1,3 +1,4 @@
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
@@ -126,6 +127,11 @@ function reopenPanelTab(
   const panels = useRightPanelStore.getState();
   const ref = view.threadRef;
   const surface = view.surface;
+  // In a workspace the chat that closed a tab need not own its device or canvas.
+  const owner =
+    "owner" in surface && surface.owner !== undefined
+      ? (parseScopedThreadKey(surface.owner) ?? undefined)
+      : undefined;
   if (
     !workspaceAvailable &&
     (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
@@ -158,7 +164,7 @@ function reopenPanelTab(
     }
     case "device":
       if (surface.target) {
-        panels.openDevice(ref, surface.target);
+        panels.openDevice(ref, surface.target, false, owner);
         if (surface.title) panels.renameDevice(ref, surface.id, surface.title, surface.title);
       } else panels.open(ref, "device");
       break;
@@ -179,6 +185,7 @@ function reopenPanelTab(
         ref,
         { id: surface.canvasId, title: surface.title },
         surface.saved === true,
+        owner,
       );
       break;
     case "workflow-run":

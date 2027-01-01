@@ -49,7 +49,11 @@ import {
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadRowStatus, threadRowStatusLabel } from "../threads/thread-list-items";
-import { newWorkspaceChatParams, useChatWorkspaceMenuItems } from "./chatWorkspaceActions";
+import {
+  newWorkspaceChatParams,
+  returnChatToThreads,
+  useChatWorkspaceMenuItems,
+} from "./chatWorkspaceActions";
 import { chatWorkspaceKey, type ChatWorkspaceParams } from "./chatWorkspaceParams";
 
 const LATEST_CHAT_COUNT = 3;
@@ -209,6 +213,12 @@ function WorkspaceChats(props: {
         title: m(msg("Rename")),
         icon: "pencil",
         onPress: () => renameThread(chat),
+      },
+      {
+        id: "return-to-threads",
+        title: m(msg("Return to threads")),
+        icon: "arrow.uturn.backward",
+        onPress: () => returnChatToThreads(chat),
       },
       {
         id: "archive",

@@ -20,7 +20,11 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { selectWorkspaceOfThread, useRightPanelStore } from "../rightPanelStore";
+import {
+  selectWorkspaceOfThread,
+  useRightPanelStore,
+  workspaceLayoutRef,
+} from "../rightPanelStore";
 import { isElectron } from "../env";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
@@ -142,7 +146,7 @@ export function ThreadRouteView({
       routeChatRef === null
         ? null
         : selectWorkspaceOfThread(state.workspacesByCheckout, scopedThreadKey(routeChatRef));
-    return entry === null ? undefined : `workspace:${entry.checkout}`;
+    return entry === null ? undefined : scopedThreadKey(workspaceLayoutRef(entry.workspace));
   });
   // Until the shell lists the thread, its own load (HTTP, then the socket)
   // decides whether it exists. Read only then: once listed, ChatView keeps

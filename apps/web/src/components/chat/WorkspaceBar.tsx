@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -19,6 +20,7 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { closeWorkspace, startWorkspaceChat, workspaceChats } from "../../lib/workspaces";
 import { requestRenameWorkspace } from "../../newWorkspaceDialogStore";
 import type { PanelWorkspace } from "../../rightPanelStore";
+import { chatWorkspaceEnvironment } from "../../state/chatWorkspaces";
 import { readVisibleThreadShells } from "../../state/entities";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -36,31 +38,41 @@ export function WorkspaceBar(props: {
 }) {
   const { checkout, workspace } = props;
   const gt = useGT();
+  const canManage = useAtomValue(chatWorkspaceEnvironment.canManageAtom(workspace.environmentId));
   return (
     <div className="flex min-w-0 items-center gap-0.5 border-e border-border pe-1.5 me-1 [-webkit-app-region:no-drag]">
-      <Menu>
-        <MenuTrigger
-          render={<Button variant="ghost" size="compact" />}
-          className="min-w-0 max-w-56"
-          aria-label={gt`Workspace ${{ name: workspace.name }}`}
+      {canManage ? (
+        <Menu>
+          <MenuTrigger
+            render={<Button variant="ghost" size="compact" />}
+            className="min-w-0 max-w-56"
+            aria-label={gt`Workspace ${{ name: workspace.name }}`}
+          >
+            <span className="truncate font-semibold" dir={textDirection(workspace.name)}>
+              {workspace.name}
+            </span>
+            <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+          </MenuTrigger>
+          <MenuPopup align="start">
+            <MenuItem onClick={() => requestRenameWorkspace(checkout)}>
+              <PencilIcon />
+              <T>Rename</T>
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem onClick={() => void closeWorkspace(workspace)}>
+              <XIcon />
+              <T>Close workspace</T>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      ) : (
+        <span
+          className="min-w-0 max-w-56 truncate px-2 text-sm font-semibold"
+          dir={textDirection(workspace.name)}
         >
-          <span className="truncate font-semibold" dir={textDirection(workspace.name)}>
-            {workspace.name}
-          </span>
-          <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
-        </MenuTrigger>
-        <MenuPopup align="start">
-          <MenuItem onClick={() => requestRenameWorkspace(checkout)}>
-            <PencilIcon />
-            <T>Rename</T>
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem onClick={() => void closeWorkspace(workspace)}>
-            <XIcon />
-            <T>Close workspace</T>
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+          {workspace.name}
+        </span>
+      )}
       <WorkspaceBranchMenu
         environmentId={workspace.environmentId}
         cwd={workspace.cwd}
@@ -73,19 +85,17 @@ export function WorkspaceBar(props: {
 
 /** The chat header's title in a workspace: the open chat, and a list of the workspace's others. */
 export function WorkspaceChatSwitcher(props: {
-  readonly checkout: string;
   readonly workspace: PanelWorkspace;
   readonly project: Pick<EnvironmentProject, "workspaceRoot"> | undefined;
   readonly activeThreadKey: string | null;
   readonly title: string;
 }) {
-  const { checkout, workspace } = props;
+  const { workspace } = props;
   const gt = useGT();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const [chats, setChats] = useState<ReadonlyArray<EnvironmentThreadShell>>([]);
-  const newChat = () =>
-    void startWorkspaceChat(handleNewThread, checkout, workspace, props.project);
+  const newChat = () => void startWorkspaceChat(handleNewThread, workspace, props.project);
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
       <Menu

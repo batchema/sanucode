@@ -4173,6 +4173,8 @@ const layerWsRpc = (
             chatWorkspaces.close(input.id).pipe(Effect.as({})),
           [WS_METHODS.chatWorkspacesSetChat]: (input) =>
             chatWorkspaces.setChat(input).pipe(Effect.as({})),
+          [WS_METHODS.chatWorkspacesListWorktrees]: (input) =>
+            chatWorkspaces.listWorktrees(input.projectId),
           [WS_METHODS.canvasesSubscribeList]: (input) => canvases.subscribeList(input.threadId),
           [WS_METHODS.canvasesSubscribe]: (input) => canvases.subscribe(input),
           [WS_METHODS.canvasesSave]: (input) => canvases.save(input).pipe(Effect.as({})),
@@ -5171,6 +5173,25 @@ const layerWsRpc = (
                   vcsStatusBroadcaster
                     .refreshLocalStatus(input.path)
                     .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
+                ),
+              ),
+          [WS_METHODS.vcsCheckRemoveWorktree]: (input) =>
+            taskFolders
+              .checkRemoveWorktree({
+                cwd: input.cwd,
+                path: input.path,
+                exceptThreadIds: input.exceptThreadIds ?? [],
+              })
+              .pipe(
+                Effect.map((blocker) => ({ blocker })),
+                Effect.mapError(
+                  (cause) =>
+                    new GitCommandError({
+                      operation: "TaskFolders.checkRemove",
+                      command: "git worktree remove",
+                      cwd: input.cwd,
+                      detail: cause.detail,
+                    }),
                 ),
               ),
           [WS_METHODS.vcsCreateRef]: (input) =>

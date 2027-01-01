@@ -131,6 +131,11 @@ import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regenerati
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
+  runThreadWorkspaceAction,
+  useThreadWorkspaceAction,
+} from "../chat-workspaces/chatWorkspaceActions";
+import { CHAT_WORKSPACE_ICON } from "../chat-workspaces/chatWorkspaceParams";
+import {
   addThreadToNewGroup,
   joinThreadGroup,
   removeThreadFromGroup,
@@ -1708,6 +1713,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     useCanMoveThreadWorkspace(thread.environmentId) &&
     threadCanChangeProject(thread) &&
     thread.archivedAt === null;
+  const workspaceAction = useThreadWorkspaceAction(props.preview ? null : thread);
+  const workspaceActionId = workspaceAction?.id;
+  const workspaceActionTitle = workspaceAction?.title;
   const navigation = useNavigation();
   const handleOpenIssues = useCallback(() => {
     const issues = thread.issues;
@@ -2003,6 +2011,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ];
     const organizeBase: MenuAction[] = [
       ...(groupsUnderMore ? [] : [...groupMenuItems, ...moveMenus]),
+      ...(workspaceActionId && workspaceActionTitle
+        ? [
+            {
+              id: workspaceActionId,
+              title: workspaceActionTitle,
+              image:
+                workspaceActionId === "return-to-threads"
+                  ? "arrow.uturn.backward"
+                  : CHAT_WORKSPACE_ICON,
+            } satisfies MenuAction,
+          ]
+        : []),
       ...(canMoveWorkspace
         ? [
             {
@@ -2134,6 +2154,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     machineMoveTargets,
     moveTargets,
     canTurnIntoProject,
+    workspaceActionId,
+    workspaceActionTitle,
     groupMenuItems,
     onStartMultiSelect,
     thread.runtime,
@@ -2179,6 +2201,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
+      if (nativeEvent.event === "move-to-workspace" || nativeEvent.event === "return-to-threads") {
+        runThreadWorkspaceAction(thread, nativeEvent.event);
+      }
       const machinePick = /^move-to-machine:(\d+):(\d+)$/.exec(nativeEvent.event);
       if (machinePick) {
         const machine = machineMoveTargets[Number(machinePick[1])];

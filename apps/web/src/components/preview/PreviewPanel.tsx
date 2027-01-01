@@ -13,6 +13,7 @@ import { PreviewView } from "./PreviewView";
 interface Props {
   mode: PreviewPanelMode;
   threadRef: ScopedThreadRef;
+  chatRef?: ScopedThreadRef | undefined;
   tabId?: string | null;
   configuredUrls?: ReadonlyArray<string> | undefined;
   visible: boolean;
@@ -26,6 +27,7 @@ interface Props {
 export function PreviewPanel({
   mode,
   threadRef,
+  chatRef,
   tabId,
   configuredUrls,
   visible,
@@ -53,6 +55,7 @@ export function PreviewPanel({
     <PreviewPanelShell mode={mode}>
       <PreviewView
         threadRef={threadRef}
+        chatRef={chatRef}
         {...(tabId !== undefined ? { tabId } : {})}
         configuredUrls={configuredUrls}
         visible={visible}

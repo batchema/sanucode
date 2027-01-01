@@ -508,33 +508,33 @@ export const ChatHeader = memo(function ChatHeader({
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
       {onSwapPanels ? (
         <ToggleGroup
-          aria-label={gt`Layout mode`}
+          aria-label={gt`Wide side`}
           className="shrink-0 [-webkit-app-region:no-drag]"
           variant="segmented"
-          value={[panelPrimary ? "workspace" : "threads"]}
+          value={[panelPrimary ? "panel" : "chat"]}
           onValueChange={(value) => {
             const next = value[0];
-            if (next && (next === "workspace") !== panelPrimary) onSwapPanels();
+            if (next && (next === "panel") !== panelPrimary) onSwapPanels();
           }}
         >
           <SharedTooltipTrigger
-            render={<Toggle value="threads" />}
-            label={gt`Threads mode: the chat is the wide side`}
+            render={<Toggle value="chat" />}
+            label={gt`The chat is the wide side`}
             side="bottom"
           >
             <MessagesSquareIcon className="size-3.5" />
             <span className={modeLabelClass(!panelPrimary)}>
-              <T>Threads</T>
+              <T>Chat</T>
             </span>
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
-            render={<Toggle value="workspace" />}
-            label={gt`Workspace mode: the panel is the wide side`}
+            render={<Toggle value="panel" />}
+            label={gt`The panel is the wide side`}
             side="bottom"
           >
             <PanelsLeftRightIcon className="size-3.5" />
             <span className={modeLabelClass(panelPrimary)}>
-              <T>Workspace</T>
+              <T>Panel</T>
             </span>
           </SharedTooltipTrigger>
         </ToggleGroup>

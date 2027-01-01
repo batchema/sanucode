@@ -29,8 +29,8 @@ import {
 } from "../../previewStateStore";
 import {
   type RightPanelSurface,
-  selectActiveRightPanelSurface,
-  showsOtherChatsPanel,
+  selectShownRightPanelSurface,
+  selectThreadRightPanelState,
   sideChatHostRef,
   useRightPanelStore,
 } from "../../rightPanelStore";
@@ -53,11 +53,9 @@ export function revealServerTabs(
 ): void {
   if (!readEnvironmentSupportsServerBrowser(threadRef.environmentId)) return;
   const hostRef = sideChatHostRef(threadRef);
-  // With no panel tab to fall back on, these float even when automatic floating is off.
-  const floatsOnly = showsOtherChatsPanel(threadRef);
   for (const session of sessions) {
     const force = session.revealRequest?.force === true;
-    if (!options.autoShowFloatingPreview && !force && !floatsOnly) continue;
+    if (!options.autoShowFloatingPreview && !force) continue;
     if (hostRef !== threadRef) {
       // The host's panel cannot hold another thread's browser, so the tab floats over its chat.
       usePreviewMiniPlayerStore
@@ -65,19 +63,16 @@ export function revealServerTabs(
         .open(hostRef, browserMiniPlayerSource(session.tabId, threadRef.threadId));
       continue;
     }
-    if (floatsOnly) {
-      usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
-      continue;
-    }
-    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
-    const surface = panel?.surfaces.find(
+    // In a workspace, the panel is its layout's, which holds every chat's tabs.
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    const surface = panel.surfaces.find(
       (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
     );
     if (surface && force) {
       useRightPanelStore.getState().revealSurface(threadRef, surface.id);
       setActivePreviewTab(threadRef, session.tabId);
       dockFloatingPreviewInPanel(threadRef);
-    } else if (!surface || !panel?.isOpen) {
+    } else if (!surface || !panel.isOpen) {
       usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
     }
   }
@@ -121,7 +116,7 @@ export function followPreviewSessions(
     if (closed.openerTabId && !state.sessions[closed.tabId] && state.sessions[closed.openerTabId])
       openerTabIds.set(closed.tabId, closed.openerTabId);
   }
-  const panelSurface = selectActiveRightPanelSurface(
+  const panelSurface = selectShownRightPanelSurface(
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   );
@@ -138,10 +133,7 @@ export function followPreviewSessions(
   );
   if (panelTabId && !state.sessions[panelTabId]) {
     // The preview store picks its own fallback tab, which can differ from the panel's.
-    const next = selectActiveRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
-      threadRef,
-    );
+    const next = selectShownRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef);
     if (next?.kind === "preview" && next.resourceId)
       setActivePreviewTab(threadRef, next.resourceId);
   }
@@ -299,18 +291,19 @@ export function applyDeviceSnapshot(
       platform: device.platform,
       name: device.name,
     };
-    if (options.autoShowFloatingPreview || showsOtherChatsPanel(threadRef)) {
+    if (options.autoShowFloatingPreview) {
       usePreviewMiniPlayerStore.getState().open(threadRef, { kind: "device", ...target });
       continue;
     }
-    const existing = useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.some(
-        (surface) =>
-          surface.kind === "device" &&
-          surface.target?.hostId === session.hostId &&
-          surface.target.deviceId === session.deviceId,
-      );
+    const existing = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      threadRef,
+    ).surfaces.some(
+      (surface) =>
+        surface.kind === "device" &&
+        surface.target?.hostId === session.hostId &&
+        surface.target.deviceId === session.deviceId,
+    );
     if (existing) continue;
     useRightPanelStore.getState().openDevice(threadRef, target, true);
   }
@@ -358,7 +351,7 @@ export function dockFloatingPreviewInPanel(threadRef: ScopedThreadRef): void {
   const floating = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
   if (!floating) return;
   const docked = panelSurfaceMiniPlayerSource(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
+    selectShownRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
   );
   if (docked && previewMiniPlayerSourceKey(docked) === previewMiniPlayerSourceKey(floating)) {
     miniPlayer.close(threadRef);

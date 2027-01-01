@@ -23,7 +23,7 @@ import { workspaceFolderAtom } from "../files/threadWorkspace.ts";
 import { PendingTaskRow } from "../home/PendingTaskRow.tsx";
 import { archiveThread, confirmDeleteThread, renameThread } from "../home/threadListActions.ts";
 import { threadStatusEntry } from "../home/ThreadListRow.tsx";
-import { workspaceMenuItems } from "./workspaceActions.ts";
+import { returnChatToThreads, workspaceMenuItems } from "./workspaceActions.ts";
 import { useWorkspacePlace, workspaceChatsAtom } from "./workspaceState.ts";
 
 const LATEST_CHAT_COUNT = 3;
@@ -131,6 +131,11 @@ function ChatRow(props: {
       items={[
         { id: "rename", title: m(msg("Rename")), systemImage: "pencil" },
         {
+          id: "return-to-threads",
+          title: m(msg("Return to threads")),
+          systemImage: "arrow.uturn.backward",
+        },
+        {
           id: "archive",
           title: m(msg({ context: "verb, thread action" })`Archive`),
           systemImage: "archivebox",
@@ -144,6 +149,7 @@ function ChatRow(props: {
       ]}
       onSelect={(id) => {
         if (id === "rename") void renameThread(chat);
+        if (id === "return-to-threads") void returnChatToThreads(chat);
         if (id === "archive") void archiveThread(chat);
         if (id === "delete") void confirmDeleteThread(chat);
       }}

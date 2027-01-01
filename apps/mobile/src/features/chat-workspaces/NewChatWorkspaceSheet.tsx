@@ -7,6 +7,7 @@ import {
   newWorkspaceInput,
   suggestedWorkspaceName,
   workspaceOfFolder,
+  worktreeLabel,
 } from "@t3tools/client-runtime/state/chat-workspaces";
 import {
   isAtomCommandInterrupted,
@@ -27,7 +28,6 @@ import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { chatWorkspaceEnvironment, chatWorkspaceListed } from "../../state/chatWorkspaces";
@@ -58,7 +58,10 @@ const newWorkspaceDraftAtom = Atom.make<NewWorkspaceDraft>({
   baseBranch: "",
   newBranch: "",
   startFromOrigin: null,
+  existingWorktree: null,
 }).pipe(Atom.withLabel("mobile:new-chat-workspace"));
+
+const NO_LIFECYCLE_ATOM = Atom.make(false);
 
 /** The form resolved against its project: what its fields show, and the request it makes. */
 function useNewWorkspace() {
@@ -85,26 +88,59 @@ function useNewWorkspace() {
         }),
   );
   const canWorktree = status.data?.isRepo !== false;
+  // Older machines cannot open a workspace over a worktree that already exists.
+  const canReopen = useAtomValue(
+    project === null
+      ? NO_LIFECYCLE_ATOM
+      : chatWorkspaceEnvironment.lifecycleAtom(project.environmentId),
+  );
   const branch = status.data?.refName ?? null;
+  const folder =
+    (draft.folder === "worktree" && !canWorktree) ||
+    (draft.folder === "existing_worktree" && !canReopen)
+      ? "project"
+      : draft.folder;
+  const worktrees = useEnvironmentQuery(
+    project === null || folder !== "existing_worktree"
+      ? null
+      : chatWorkspaceEnvironment.worktrees({
+          environmentId: project.environmentId,
+          input: { projectId: project.id },
+        }),
+  );
+  const choice =
+    worktrees.data?.worktrees.find(
+      ({ worktreePath }) => worktreePath === draft.existingWorktree?.worktreePath,
+    ) ?? null;
   const form: NewWorkspaceForm = {
     ...draft,
-    folder: canWorktree ? draft.folder : "project",
+    folder,
     baseBranch: draft.baseBranch || (branch ?? ""),
     startFromOrigin: draft.startFromOrigin ?? projectSettings.settings.newWorktreesStartFromOrigin,
+    existingWorktree: choice,
   };
+  const folderWorkspace = (worktreePath: string | null) =>
+    project &&
+    workspaceOfFolder(workspaces, {
+      environmentId: project.environmentId,
+      projectId: project.id,
+      worktreePath,
+    });
+  // The machine matches a worktree's workspace through symlinks too.
   const existing =
-    project === null || form.folder === "worktree"
-      ? null
-      : workspaceOfFolder(workspaces, {
-          environmentId: project.environmentId,
-          projectId: project.id,
-          worktreePath: null,
-        });
+    folder === "project"
+      ? folderWorkspace(null)
+      : folder === "existing_worktree" && choice !== null
+        ? (workspaces.find(
+            ({ environmentId, id }) =>
+              environmentId === project?.environmentId && id === choice.workspaceId,
+          ) ?? folderWorkspace(choice.worktreePath))
+        : null;
   const projectKey = project && scopedProjectKey(project.environmentId, project.id);
   // An edited form keeps its project when the list's order changes.
   const change = (patch: Partial<NewWorkspaceDraft>) =>
     setDraft((current) => ({ ...current, projectKey, ...patch }));
-  return { projects, project, branch, canWorktree, form, existing, change };
+  return { projects, project, branch, canWorktree, canReopen, worktrees, form, existing, change };
 }
 
 export function NewChatWorkspaceSheet() {
@@ -116,7 +152,8 @@ export function NewChatWorkspaceSheet() {
   const createWorkspace = useAtomCommand(chatWorkspaceEnvironment.create, {
     reportFailure: false,
   });
-  const { projects, project, branch, canWorktree, form, existing, change } = useNewWorkspace();
+  const { projects, project, branch, canWorktree, canReopen, worktrees, form, existing, change } =
+    useNewWorkspace();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const edit = (patch: Partial<NewWorkspaceDraft>) => {
@@ -155,6 +192,17 @@ export function NewChatWorkspaceSheet() {
     if (navigation.isFocused()) open(environmentId, id);
   };
   const severalMachines = new Set(projects.map((entry) => entry.environmentId)).size > 1;
+  const folderChoices = (["project", "existing_worktree", "worktree"] as const).filter(
+    (folder) =>
+      folder === "project" ||
+      (folder === "worktree" && canWorktree) ||
+      (folder === "existing_worktree" && canReopen),
+  );
+  const folderLabels: Record<NewWorkspaceForm["folder"], string> = {
+    project: gt`Project folder`,
+    existing_worktree: gt`Existing worktree`,
+    worktree: gt`New worktree`,
+  };
 
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
@@ -201,29 +249,79 @@ export function NewChatWorkspaceSheet() {
                             }))
                       }
                       onSelect={(projectKey) =>
-                        edit({ projectKey, baseBranch: "", startFromOrigin: null })
+                        edit({
+                          projectKey,
+                          baseBranch: "",
+                          startFromOrigin: null,
+                          existingWorktree: null,
+                        })
                       }
                     />
                   )}
                 </ListSection>
               )}
               <View className="gap-3">
-                {canWorktree ? (
-                  <View className="gap-2">
-                    <Text textRole="footnote" className="px-4 font-t3-medium text-foreground-muted">
-                      <T>Folder</T>
-                    </Text>
-                    <SegmentedControl
-                      options={[
-                        { value: "project", label: gt`Project folder` },
-                        { value: "worktree", label: gt`New worktree` },
-                      ]}
-                      selected={form.folder}
+                {canWorktree || canReopen ? (
+                  <ListSection separated>
+                    <SettingsSelectRow
+                      key="folder"
+                      label={gt`Folder`}
+                      value={folderLabels[form.folder]}
+                      actions={
+                        creating
+                          ? []
+                          : folderChoices.map((folder) => ({
+                              id: folder,
+                              title: folderLabels[folder],
+                              state: folder === form.folder ? "on" : "off",
+                            }))
+                      }
                       onSelect={(folder) => {
-                        if (!creating) edit({ folder });
+                        const next = folderChoices.find((choice) => choice === folder);
+                        if (next) edit({ folder: next });
                       }}
                     />
-                  </View>
+                    {form.folder === "existing_worktree" &&
+                    (worktrees.data?.worktrees.length ?? 0) > 0 ? (
+                      <SettingsSelectRow
+                        key="worktree"
+                        label={gt`Worktree`}
+                        value={
+                          form.existingWorktree
+                            ? worktreeLabel(
+                                form.existingWorktree.worktreePath,
+                                form.existingWorktree.refName,
+                              )
+                            : gt`Choose a worktree`
+                        }
+                        actions={
+                          creating
+                            ? []
+                            : (worktrees.data?.worktrees ?? []).map(
+                                ({ worktreePath, refName }) => ({
+                                  id: worktreePath,
+                                  title: worktreeLabel(worktreePath, refName),
+                                  subtitle: worktreePath,
+                                  state:
+                                    worktreePath === form.existingWorktree?.worktreePath
+                                      ? "on"
+                                      : "off",
+                                }),
+                              )
+                        }
+                        onSelect={(path) => {
+                          const picked = worktrees.data?.worktrees.find(
+                            ({ worktreePath }) => worktreePath === path,
+                          );
+                          if (picked) {
+                            edit({
+                              existingWorktree: picked,
+                            });
+                          }
+                        }}
+                      />
+                    ) : null}
+                  </ListSection>
                 ) : null}
                 {form.folder === "project" ? (
                   <Text textRole="footnote" className="px-4 text-foreground-muted">
@@ -233,6 +331,22 @@ export function NewChatWorkspaceSheet() {
                         ? gt`On ${{ branch }}. You can switch it later from the workspace.`
                         : gt`Uses the project folder as it is.`}
                   </Text>
+                ) : form.folder === "existing_worktree" ? (
+                  existing ? (
+                    <Text textRole="footnote" className="px-4 text-foreground-muted">
+                      {gt`This folder is already the workspace ${{ name: existing.name }}.`}
+                    </Text>
+                  ) : (worktrees.data?.worktrees.length ?? 0) === 0 ? (
+                    <Text
+                      textRole="footnote"
+                      className="px-4 text-foreground-muted"
+                      selectable={worktrees.error !== null}
+                    >
+                      {worktrees.data === null && worktrees.error === null
+                        ? gt`Looking for worktrees…`
+                        : (worktrees.error ?? gt`This project has no other worktrees yet.`)}
+                    </Text>
+                  ) : null
                 ) : (
                   <ListSection separated>
                     <ListRow
@@ -259,7 +373,9 @@ export function NewChatWorkspaceSheet() {
               </View>
               {existing ? null : (
                 <Text textRole="footnote" className="px-4 text-foreground-muted">
-                  {gt`Chats in this workspace work in its folder and stay out of your thread inbox. Only you switch its branch. New threads in ${{ project: project.title }} start in their own worktrees.`}
+                  {form.folder === "project"
+                    ? gt`Chats in this workspace work in its folder and stay out of your thread inbox. Only you switch its branch. New threads in ${{ project: project.title }} start in their own worktrees.`
+                    : gt`Chats in this workspace work in its folder and stay out of your thread inbox. Only you switch its branch.`}
                 </Text>
               )}
               {error === null ? null : (

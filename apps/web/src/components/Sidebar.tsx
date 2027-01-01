@@ -304,8 +304,16 @@ import {
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
 import { SidebarWorkspaceBlock } from "./sidebar/SidebarWorkspaceBlock";
-import { openWorkspace, startWorkspaceChat, workspaceChatKeys } from "../lib/workspaces";
+import {
+  moveThreadToWorkspace,
+  openWorkspace,
+  readThreadWorkspaceAction,
+  returnThreadToThreads,
+  startWorkspaceChat,
+  workspaceChatKeys,
+} from "../lib/workspaces";
 import { requestNewWorkspace } from "../newWorkspaceDialogStore";
+import { chatWorkspaceEnvironment } from "../state/chatWorkspaces";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
   draftTerminalLabel,
@@ -1120,6 +1128,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
+  const canOpenWorkspaces =
+    useAtomValue(chatWorkspaceEnvironment.manageableEnvironmentIdsAtom).size > 0;
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -3478,6 +3488,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   canShareWithGuestAtom(threadRef.environmentId),
                 ),
                 canMoveWorkspace: canMoveThreadWorkspace(thread),
+                chatWorkspace: readThreadWorkspaceAction(thread),
                 canContinueElsewhere:
                   threadCanStartHandoff(thread.handoff) &&
                   readCanMoveThreads(threadRef.environmentId),
@@ -3602,6 +3613,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
+            return;
+          case "join-chat-workspace":
+            await moveThreadToWorkspace(thread);
+            return;
+          case "leave-chat-workspace":
+            await returnThreadToThreads(threadRef);
             return;
           case "move-workspace":
             openThreadWorkspaceDialog(threadRef, "project");
@@ -3891,7 +3908,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
-              onNewWorkspace={() => requestNewWorkspace(newThreadContext.defaultProjectRef ?? null)}
+              onNewWorkspace={
+                canOpenWorkspaces
+                  ? () => requestNewWorkspace(newThreadContext.defaultProjectRef ?? null)
+                  : undefined
+              }
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
@@ -4264,11 +4285,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               )
                             : null)
                         }
-                        onOpenWorkspace={(checkout, workspace) =>
+                        onOpenWorkspace={(workspace) =>
                           void openWorkspace({
                             router,
                             handleNewThread,
-                            checkout,
                             workspace,
                             project: projectByKey.get(
                               `${workspace.environmentId}:${workspace.projectId}`,
@@ -4276,10 +4296,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             threads: environmentThreads,
                           })
                         }
-                        onNewChat={(checkout, workspace) =>
+                        onNewChat={(workspace) =>
                           void startWorkspaceChat(
                             handleNewThread,
-                            checkout,
                             workspace,
                             projectByKey.get(`${workspace.environmentId}:${workspace.projectId}`),
                           )

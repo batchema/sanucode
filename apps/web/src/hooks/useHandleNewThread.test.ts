@@ -161,7 +161,6 @@ const testServerConfigs = () =>
     ["environment-ssh", { settings: testState.targetSettings }],
   ]);
 
-vi.mock("../lib/workspaces", () => ({ claimForWorkspace: vi.fn() }));
 vi.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (atom: unknown) =>
@@ -399,7 +398,7 @@ describe("useNewThreadHandler with a thread group", () => {
     expect(opened?.draftId).toBe(reuses ? "draft-open" : "draft-delayed");
     expect(testState.draftStore.getDraftSessionByLogicalProjectKey).toHaveBeenLastCalledWith(
       "remote-project",
-      ask?.id,
+      { groupId: ask?.id },
     );
     const written = testState.draftStore.setLogicalProjectDraftThreadId.mock.lastCall?.[3];
     expect(written?.group).toEqual(reuses ? undefined : ask);

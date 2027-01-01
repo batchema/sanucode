@@ -35,6 +35,7 @@ import { toastManager } from "../ui/toast";
 import { CanvasEditor, type CanvasEditorHandle } from "./CanvasEditor";
 
 export function CanvasPanel(props: {
+  /** The thread the canvas is under: `surfaceOwnerRef` of its tab, never a workspace's layout. */
   readonly threadRef: ScopedThreadRef;
   readonly surface: CanvasSurface;
   readonly onClose: () => void;
@@ -62,8 +63,7 @@ export function CanvasPanel(props: {
   const status = useSyncExternalStore(session.outbox.subscribe, session.outbox.status);
   const saved = canvases.some(({ id }) => id === canvasId);
 
-  const forget = () =>
-    useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef, surface });
+  const forget = () => useClosedViewStore.getState().forgetPanelTab(surface.id);
   const close = () => {
     props.onClose();
     forget();

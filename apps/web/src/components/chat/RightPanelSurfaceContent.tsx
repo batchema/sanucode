@@ -22,7 +22,9 @@ import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
   type FileTabMode,
+  isWorkspaceLayoutRef,
   type RightPanelSurface,
+  surfaceOwnerRef,
   useRightPanelStore,
 } from "../../rightPanelStore";
 import {
@@ -83,7 +85,10 @@ interface RightPanelSurfaceContentProps {
   /** Every open tab of this panel; a kept document leaves when its tab closes. */
   readonly surfaces: ReadonlyArray<RightPanelSurface>;
   readonly activeSurfaceId: string | null;
+  /** Whose panel this is. In a workspace, its layout: storage only, never sent to the server. */
   readonly threadRef: ScopedThreadRef;
+  /** The open chat, sent or not, which views of the chat follow and new resources belong to. */
+  readonly chatRef: ScopedThreadRef;
   /** Null for a new thread that has no server thread yet. */
   readonly serverThreadRef: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId;
@@ -213,7 +218,7 @@ function FilePanel(
     readonly keptDocumentPaths: ReadonlyArray<string> | undefined;
   },
 ) {
-  const { surface, files, threadRef, shown } = props;
+  const { surface, files, shown } = props;
   const attachment = surface.kind === "file" ? surface.attachment : undefined;
   // A panel nobody sees does not refetch on every workspace change; it catches up when shown.
   const [workspaceMutationId, setWorkspaceMutationId] = useState(props.workspaceMutationId);
@@ -226,7 +231,8 @@ function FilePanel(
       cwd={files.workspaceRoot ?? ""}
       projectName={files.projectName ?? ""}
       projectId={files.projectId}
-      threadRef={threadRef}
+      threadRef={props.chatRef}
+      folderScopedAssets={isWorkspaceLayoutRef(props.threadRef)}
       composerDraftTarget={props.composerDraftTarget}
       keybindings={props.keybindings}
       availableEditors={files.availableEditors}
@@ -242,7 +248,7 @@ function FilePanel(
       onNavigateFolder={(relativePath, folderTrail, keepSource) =>
         useRightPanelStore
           .getState()
-          .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
+          .navigateFolder(props.chatRef, surface.id, relativePath, folderTrail, keepSource)
       }
       folderTrail={surface.folderTrail}
       onPendingChange={files.onPendingChange}
@@ -253,16 +259,19 @@ function FilePanel(
 }
 
 function SelectedSurface(props: RightPanelSurfaceContentProps) {
-  const { surface, threadRef, visible, onCloseSurface } = props;
+  const { surface, threadRef, chatRef, visible, onCloseSurface } = props;
   const gt = useGT();
   if (surface === null) return null;
+  // A browser tab, device or canvas lives under its own thread; a new one goes to the open chat.
+  const ownerRef = surfaceOwnerRef(threadRef, surface) ?? chatRef;
   switch (surface.kind) {
     case "preview":
       return (
         <Suspense fallback={null}>
           <PreviewPanel
             mode="embedded"
-            threadRef={threadRef}
+            threadRef={ownerRef}
+            chatRef={chatRef}
             tabId={surface.resourceId}
             configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
             visible={visible}
@@ -276,7 +285,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         <PersistentThreadTerminalPanel
           {...props.terminal}
           visible={visible}
-          threadRef={threadRef}
+          threadRef={chatRef}
           surface={surface}
         />
       );
@@ -284,7 +293,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       return (
         <Suspense fallback={null}>
           <DiffPanel
-            key={scopedThreadKey(threadRef)}
+            key={scopedThreadKey(chatRef)}
             mode="embedded"
             threadRef={props.serverThreadRef}
             composerDraftTarget={props.composerDraftTarget}
@@ -309,12 +318,12 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           <PullRequestDetailPanel
             getShortcutContext={props.getShortcutContext}
             shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
-            key={`${scopedThreadKey(threadRef)}:${surface.id}`}
+            key={`${scopedThreadKey(chatRef)}:${surface.id}`}
             environmentId={
               (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
             }
             onSelectPullRequest={(reference) => {
-              useRightPanelStore.getState().openPullRequest(threadRef, {
+              useRightPanelStore.getState().openPullRequest(chatRef, {
                 ...(surface.environmentId === undefined
                   ? {}
                   : { environmentId: surface.environmentId }),
@@ -324,7 +333,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
                 ...(reference.host ? { host: reference.host } : {}),
               });
             }}
-            threadRef={threadRef}
+            threadRef={chatRef}
             reference={{
               projectId: surface.projectId as ProjectId,
               ...(surface.host ? { host: surface.host } : {}),
@@ -334,12 +343,10 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             initialTab={surface.detailTab ?? "summary"}
             revealUrl={surface.revealUrl}
             onRevealSettled={(revealUrl) => {
-              useRightPanelStore
-                .getState()
-                .settlePullRequestReveal(threadRef, surface.id, revealUrl);
+              useRightPanelStore.getState().settlePullRequestReveal(chatRef, surface.id, revealUrl);
             }}
             onTabChange={(tab) => {
-              useRightPanelStore.getState().setPullRequestDetailTab(threadRef, surface.id, tab);
+              useRightPanelStore.getState().setPullRequestDetailTab(chatRef, surface.id, tab);
             }}
             context={pullRequestPanelContext(
               {
@@ -382,9 +389,9 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
               key: surface.key,
             }}
             url={surface.url}
-            threadRef={threadRef}
+            threadRef={chatRef}
             onSelectPullRequest={(reference) => {
-              useRightPanelStore.getState().openPullRequest(threadRef, {
+              useRightPanelStore.getState().openPullRequest(chatRef, {
                 ...(surface.environmentId === undefined
                   ? {}
                   : { environmentId: surface.environmentId }),
@@ -395,7 +402,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
               });
             }}
             onSelectIssue={({ host, ...reference }) => {
-              useRightPanelStore.getState().openIssue(threadRef, {
+              useRightPanelStore.getState().openIssue(chatRef, {
                 ...(surface.environmentId === undefined
                   ? {}
                   : { environmentId: surface.environmentId }),
@@ -409,7 +416,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
     case "pull-requests":
       return (
         <Suspense fallback={null}>
-          <ThreadPullRequestsPanel threadRef={threadRef} />
+          <ThreadPullRequestsPanel threadRef={chatRef} />
         </Suspense>
       );
     case "canvas":
@@ -417,20 +424,21 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         <Suspense fallback={null}>
           <CanvasPanel
             key={`${props.environmentId}:${surface.id}`}
-            threadRef={threadRef}
+            threadRef={ownerRef}
             surface={surface}
             onClose={() => onCloseSurface(surface)}
           />
         </Suspense>
       );
     case "subagents":
-      return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+      return <ThreadSubagentsPanel key={scopedThreadKey(chatRef)} threadRef={chatRef} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
         <SideThreadPane
           key={surface.id}
-          parentRef={threadRef}
+          parentRef={chatRef}
+          composerDraftTarget={props.composerDraftTarget}
           surface={surface}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
@@ -459,13 +467,13 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         <Suspense fallback={null}>
           <DevicePanel
             mode="embedded"
-            threadRef={threadRef}
+            threadRef={ownerRef}
             key={surface.id}
             surface={surface}
             visible={visible}
             onDismissSetup={() => {
               props.onCloseSurface(surface);
-              useRightPanelStore.getState().show(threadRef);
+              useRightPanelStore.getState().show(chatRef);
             }}
           />
         </Suspense>

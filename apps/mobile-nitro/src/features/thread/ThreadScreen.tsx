@@ -172,7 +172,12 @@ import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
 import { ThreadFilesInspectorPane } from "../files/FilesScreen.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
-import { WORKSPACE_ICON } from "../workspaces/workspaceActions.ts";
+import {
+  runThreadWorkspaceAction,
+  threadWorkspaceMenuEntry,
+  useThreadWorkspaceAction,
+  WORKSPACE_ICON,
+} from "../workspaces/workspaceActions.ts";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
 import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
@@ -634,6 +639,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const workspace = useAtomValue(chatWorkspaceEnvironment.workspacesAtom, (workspaces) =>
     workspaceOfThread(workspaces, threadRef),
   );
+  const workspaceAction = useThreadWorkspaceAction(shell);
+  const workspaceEntry = workspaceAction && threadWorkspaceMenuEntry(workspaceAction, m);
   const activeInspectorMode: ThreadInspectorMode = (() => {
     if (chosenInspectorMode !== null) {
       if (chosenInspectorMode === "files" && cwd === null) return "git";
@@ -914,6 +921,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             title: m(msg("Share with guest")),
             icon: "person.badge.plus",
             onPress: () => navigation.push("ThreadGuestShare", threadRef),
+          },
+        ]
+      : []),
+    ...(shell !== null && workspaceAction && workspaceEntry
+      ? [
+          {
+            id: "thread-workspace-move",
+            ...workspaceEntry,
+            onPress: () => runThreadWorkspaceAction(shell, workspaceAction),
           },
         ]
       : []),

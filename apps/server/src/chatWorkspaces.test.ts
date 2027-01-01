@@ -18,12 +18,15 @@ import * as ServerConfig from "./config.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
+import * as TaskFolderStore from "./workspace/TaskFolderStore.ts";
 
 const projectId = ProjectId.make("project-1");
 const now = "2026-01-01T00:00:00.000Z";
 
 const layer = ChatWorkspaces.layer.pipe(
-  Layer.provideMerge(Layer.merge(ProjectStore.layer, GitWorkflowService.layerGitOnly)),
+  Layer.provideMerge(
+    Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitWorkflowService.layerGitOnly),
+  ),
   Layer.provideMerge(VcsDriverRegistry.layer),
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(VcsProcess.layer),
@@ -149,5 +152,90 @@ it.effect("refuses a thread that works in another folder", () =>
     assert.deepStrictEqual((yield* workspaces.list()).workspaces[0]?.threadIds, [
       ThreadId.make("here"),
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("turns a thread into a workspace in its own folder", () =>
+  Effect.gen(function* () {
+    const root = yield* seedProject;
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const workspaces = yield* ChatWorkspaces.ChatWorkspaces;
+    const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-chat-workspaces-" });
+    const worktree = `${outside}/detached`;
+    yield* git.execute({
+      operation: "test.addWorktree",
+      cwd: root,
+      args: ["worktree", "add", "--detach", worktree],
+    });
+    // A thread that reaches the worktree through a symbolic link works in the same folder.
+    const link = `${outside}/link`;
+    yield* fs.symlink(worktree, link);
+    const first = ThreadId.make("first");
+    const second = ThreadId.make("second");
+    const main = ThreadId.make("main");
+    yield* seedThread(first, link);
+    yield* seedThread(second, worktree);
+    yield* seedThread(main, null);
+
+    const error = (input: Parameters<typeof workspaces.create>[0]) =>
+      workspaces.create(input).pipe(
+        Effect.flip,
+        Effect.map((failure) => failure.message),
+      );
+    assert.strictEqual(
+      yield* error({
+        projectId,
+        threadId: first,
+        folder: { type: "worktree", branch: "other" },
+      }),
+      "A thread's workspace opens in the thread's folder, not a new worktree.",
+    );
+    assert.strictEqual(
+      yield* error({ projectId, threadId: first, folder: { type: "project" } }),
+      "This thread works in another folder than the one named.",
+    );
+    assert.strictEqual(
+      yield* error({ projectId, folder: { type: "existing_worktree", worktreePath: "/tmp" } }),
+      "The folder must be one of the project's worktrees.",
+    );
+
+    const converted = yield* workspaces.create({
+      projectId,
+      threadId: first,
+      folder: { type: "existing_worktree", worktreePath: link },
+    });
+    assert.isTrue(converted.created);
+    assert.strictEqual(converted.workspace.name, "Chat");
+    assert.strictEqual(converted.workspace.worktreePath, link);
+    assert.deepStrictEqual(converted.workspace.threadIds, [first]);
+    yield* workspaces.releaseStrayChat(first);
+
+    // The same folder under Git's spelling returns the open workspace and adds the chat.
+    const again = yield* workspaces.create({
+      projectId,
+      threadId: second,
+      folder: { type: "existing_worktree", worktreePath: worktree },
+    });
+    assert.isFalse(again.created);
+    assert.strictEqual(again.workspace.id, converted.workspace.id);
+    assert.deepStrictEqual(again.workspace.threadIds, [first, second]);
+    yield* workspaces.releaseStrayChat(second);
+    assert.deepStrictEqual((yield* workspaces.list()).workspaces[0]?.threadIds, [first, second]);
+
+    // A detached worktree is listed, with the workspace open there.
+    const { worktrees } = yield* workspaces.listWorktrees(projectId);
+    assert.deepStrictEqual(
+      worktrees.map(({ refName, workspaceId }) => ({ refName, workspaceId })),
+      [{ refName: null, workspaceId: converted.workspace.id }],
+    );
+
+    const project = yield* workspaces.create({
+      projectId,
+      threadId: main,
+      folder: { type: "project" },
+    });
+    assert.isNull(project.workspace.worktreePath);
+    assert.deepStrictEqual(project.workspace.threadIds, [main]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

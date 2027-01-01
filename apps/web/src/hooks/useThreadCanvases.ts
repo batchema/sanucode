@@ -9,26 +9,35 @@ import { useGT } from "gt-react";
 import { use, useEffect } from "react";
 
 import { randomUUID } from "../lib/utils";
-import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import {
+  isWorkspaceLayoutRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { canvasEnvironment } from "../state/canvas";
 import { useStableCallback } from "./useStableCallback";
 
 const NO_CANVASES = Atom.make(AsyncResult.initial<CanvasListResult, never>());
 
+// A workspace's layout names no thread, so it has no canvases to list.
 const canvasListAtom = (threadRef: ScopedThreadRef | null) =>
-  threadRef === null
+  threadRef === null || isWorkspaceLayoutRef(threadRef)
     ? NO_CANVASES
     : canvasEnvironment.list({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },
       });
 
-/** Opens a blank canvas under the first name that no other canvas or open tab has. */
+/**
+ * Opens a blank canvas, under `threadRef`'s thread, with the first name that no other canvas or open
+ * tab has. `threadRef` must be a thread, not a workspace's layout.
+ */
 export function openNewCanvas(
   registry: AtomRegistry.AtomRegistry,
   threadRef: ScopedThreadRef,
   baseTitle: string,
 ) {
+  if (isWorkspaceLayoutRef(threadRef)) return;
   const store = useRightPanelStore.getState();
   const open = selectThreadRightPanelState(store.byThreadKey, threadRef).surfaces.filter(
     (surface) => surface.kind === "canvas",
@@ -41,9 +50,12 @@ export function openNewCanvas(
   );
 }
 
-/** Keeps the thread's canvas tabs true to the server, and opens the ones an agent draws. */
+/**
+ * Keeps the canvas tabs the thread owns true to the server, wherever they are open, and opens the
+ * ones an agent draws in the panel the thread shows.
+ */
 export function useThreadCanvases(input: {
-  /** Null where canvases are not offered. */
+  /** The open chat, not a workspace's layout. Null where canvases are not offered. */
   readonly threadRef: ScopedThreadRef | null;
   readonly autoOpen: boolean;
 }) {
@@ -54,7 +66,7 @@ export function useThreadCanvases(input: {
   const canvases = AsyncResult.isSuccess(result) ? result.value.canvases : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the server's canvas list into the panel store
   useEffect(() => {
-    if (threadRef === null || canvases === null) return;
+    if (threadRef === null || canvases === null || isWorkspaceLayoutRef(threadRef)) return;
     useRightPanelStore.getState().reconcileCanvases(threadRef, canvases, autoOpen);
   }, [threadRef, canvases, autoOpen]);
 

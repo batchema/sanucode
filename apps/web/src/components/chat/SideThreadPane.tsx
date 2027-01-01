@@ -23,7 +23,7 @@ import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
@@ -143,8 +143,10 @@ function keepFocusInPane(chat: HTMLDivElement) {
  * composer or the read-only bar, as it does on the main screen.
  */
 export default function SideThreadPane(props: {
-  /** The thread whose panel shows the tab. */
+  /** The open chat whose panel shows the tab, which hosts the side chat's panel actions. */
   readonly parentRef: ScopedThreadRef;
+  /** Where "Add to chat" puts the link: the open chat's draft, sent or not. */
+  readonly composerDraftTarget: ComposerThreadTarget;
   readonly surface: ThreadSurface;
   readonly parentPanel: SideChatParentPanel;
   readonly onClose: () => void;
@@ -231,7 +233,7 @@ export default function SideThreadPane(props: {
     if (!canAddToChat) return;
     useComposerDraftStore
       .getState()
-      .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
+      .addThreadContexts(props.composerDraftTarget, [threadContextRecord(threadRef, shell.title)], {
         insertAtCaret: false,
       });
   };

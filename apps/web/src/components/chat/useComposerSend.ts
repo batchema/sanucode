@@ -178,6 +178,8 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import { claimSentWorkspaceChat, releaseUnsentWorkspaceChat } from "../../lib/workspaces";
+import { readThreadShell } from "../../state/entities";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -1687,6 +1689,15 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
+    // Before the thread exists, so a workspace's new chat never shows in the thread list.
+    const claimedWorkspaceId = isLocalDraftThread ? draftThread?.chatWorkspaceId : undefined;
+    if (failure === null && claimedWorkspaceId !== undefined) {
+      failure = await claimSentWorkspaceChat(
+        scopeThreadRef(environmentId, threadIdForSend),
+        claimedWorkspaceId,
+      );
+    }
+
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
@@ -1778,11 +1789,18 @@ export function useComposerSend(input: ComposerSendInput) {
           backgroundDraftOpened = Boolean(
             await handleNewThread(
               scopeProjectRef(activeProject.environmentId, activeProject.id),
-              resolveBackgroundDraftWorkspaceOptions({
-                envMode: sendEnvMode,
-                branch: activeThreadBranch,
-                startFromOrigin,
-              }),
+              // A workspace's fresh composer is its next chat, in the same folder.
+              claimedWorkspaceId
+                ? {
+                    envMode: "local",
+                    worktreePath: activeThread.worktreePath,
+                    chatWorkspaceId: claimedWorkspaceId,
+                  }
+                : resolveBackgroundDraftWorkspaceOptions({
+                    envMode: sendEnvMode,
+                    branch: activeThreadBranch,
+                    startFromOrigin,
+                  }),
             ),
           );
         } catch (error) {
@@ -1865,13 +1883,21 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
-        restoreFailedDraftThread(
-          draftId,
-          draftThread,
+        const restoredThreadId =
           wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)
             ? newThreadId()
-            : threadIdForSend,
-        );
+            : threadIdForSend;
+        restoreFailedDraftThread(draftId, draftThread, restoredThreadId);
+        // The restored draft claims again when sent, so a thread that never started keeps no row.
+        if (
+          restoredThreadId !== threadIdForSend ||
+          readThreadShell(scopeThreadRef(environmentId, threadIdForSend)) === null
+        ) {
+          releaseUnsentWorkspaceChat(
+            scopeThreadRef(environmentId, threadIdForSend),
+            claimedWorkspaceId,
+          );
+        }
         clearBackgroundDraftSubmissionByRef(scopeThreadRef(environmentId, threadIdForSend));
       }
       // Only an acknowledged send replaces its optimistic row, so a failed one leaves here.

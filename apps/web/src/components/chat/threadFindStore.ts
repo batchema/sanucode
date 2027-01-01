@@ -219,9 +219,12 @@ export function retainThreadFindForRoute(route: {
   const isShown = (threadKey: string) => {
     if (threadKey === shownKey) return true;
     const ref = parseScopedThreadKey(threadKey);
-    if (ref === null) return false;
-    const host = sideChatHostRef(ref);
-    return host !== ref && scopedThreadKey(host) === panelKey;
+    // A side chat is shown while its host's panel, a workspace's layout too, is the route's.
+    return (
+      ref !== null &&
+      sideChatHostRef(ref) !== ref &&
+      scopedThreadKey(rightPanelHostRef(ref)) === panelKey
+    );
   };
   const seed = state.seed && isShown(state.seed.threadKey) ? state.seed : null;
   if (state.threadKey && !isShown(state.threadKey)) {

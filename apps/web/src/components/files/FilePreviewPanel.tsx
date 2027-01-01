@@ -245,6 +245,8 @@ interface FilePreviewPanelProps {
   keptDocumentPaths?: ReadonlyArray<string> | undefined;
   onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
+  /** Workspace chats share the folder grant even before the first message is sent. */
+  folderScopedAssets?: boolean | undefined;
   /** Shown over the chat to read one file: Markdown opens rendered and the explorer closed. */
   dialog?: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
@@ -520,7 +522,7 @@ export function WorkspaceBrowserPreview(props: {
       </div>
     );
   }
-  const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
+  const documentId = `${props.environmentId}:${resource._tag}:${props.draft ? props.workspaceRoot : props.threadRef.threadId}:${props.absolutePath}`;
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
@@ -722,11 +724,9 @@ function WorkspaceDocumentPreview(props: {
           ...(props.document ? {} : { disposition: "attachment" as const }),
         };
   const gt = useGT();
-  // Drafts keep reloading on every workspace mutation, as before.
-  const revisioned = resource._tag === "media-file";
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
-    revisioned ? resource : null,
+    resource,
     props.workspaceMutationId ?? undefined,
   );
   const resolved =
@@ -735,13 +735,10 @@ function WorkspaceDocumentPreview(props: {
   // a failure (say the file was deleted) remounts so the preview shows its error.
   const [shown, setShown] = useState(resolved);
   if (resolved !== undefined && resolved !== shown) setShown(resolved);
-  const revision = !revisioned
-    ? props.workspaceMutationId
-    : assetUrl._tag === "Failure"
-      ? `failure:${props.workspaceMutationId}`
-      : (resolved ?? shown);
+  const revision =
+    assetUrl._tag === "Failure" ? `failure:${props.workspaceMutationId}` : (resolved ?? shown);
   // Waiting on the first revision keeps the preview from mounting twice when it opens.
-  if (revisioned && revision === undefined && assetUrl._tag === "Loading") {
+  if (revision === undefined && assetUrl._tag === "Loading") {
     return <FileSurfaceLoading />;
   }
   return (
@@ -1882,6 +1879,7 @@ function FilePreviewPanelContent({
   keptDocumentPaths,
   onAttachFile,
   threadRef,
+  folderScopedAssets,
   dialog = false,
   composerDraftTarget,
   keybindings,
@@ -1910,7 +1908,7 @@ function FilePreviewPanelContent({
   });
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
-  const draft = typeof composerDraftTarget === "string";
+  const draft = folderScopedAssets || typeof composerDraftTarget === "string";
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const quoteInChat = (text: string) => {
     const store = useComposerDraftStore.getState();
@@ -2667,7 +2665,7 @@ function FilePreviewPanelContent({
               >
                 {(revision) => (
                   <WorkspaceDocumentPreview
-                    key={`${environmentId}:${threadRef.threadId}:${resolvePathLinkTarget(path, cwd)}`}
+                    key={`${environmentId}:${draft ? cwd : threadRef.threadId}:${resolvePathLinkTarget(path, cwd)}`}
                     environmentId={environmentId}
                     threadRef={threadRef}
                     draft={draft}

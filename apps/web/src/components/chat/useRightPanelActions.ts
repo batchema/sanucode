@@ -24,9 +24,11 @@ import {
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
+  rightPanelHostRef,
   selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  surfaceOwnerRef,
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
@@ -50,10 +52,8 @@ import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 interface RightPanelActionsInput {
-  /** The thread whose panel the view shows: a workspace's panel chat, or the open thread. */
+  /** The open chat. In a workspace, the store shows its layout's panel for it. */
   readonly activeThreadRef: ScopedThreadRef | null;
-  /** The open thread, whose details panel the view shows. */
-  readonly detailsThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly serverSettings: ServerSettings | null;
@@ -96,7 +96,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const m = useMessages();
   const {
     activeThreadRef,
-    detailsThreadRef,
     activeProject,
     activeRightPanelSurface,
     serverSettings,
@@ -130,8 +129,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     // Without a Git diff, only a retained tool-call diff still has something to show.
     const retainsToolCallDiff =
       surfaces.some((surface) => surface.kind === "diff") &&
-      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(detailsThreadRef ?? activeThreadRef)]
-        ?.kind === "tool-call";
+      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
+        "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (diffOpen) return close(activeThreadRef);
     onDiffPanelOpen?.();
@@ -159,16 +158,20 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       }
     });
   };
+  // In a workspace, the chat that opened a browser tab owns it, which need not be this one.
+  const previewOwnerOf = (surface: RightPanelSurface) =>
+    activeThreadRef ? surfaceOwnerRef(rightPanelHostRef(activeThreadRef), surface) : null;
   const duplicateBrowserSurface = (surface: RightPanelSurface) => {
-    if (!activeThreadRef || surface.kind !== "preview" || !surface.resourceId) return;
-    const snapshot = readThreadPreviewState(activeThreadRef).sessions[surface.resourceId];
+    const owner = previewOwnerOf(surface);
+    if (!owner || surface.kind !== "preview" || !surface.resourceId) return;
+    const snapshot = readThreadPreviewState(owner).sessions[surface.resourceId];
     if (snapshot) createBrowserSurface(undefined, snapshot);
   };
   const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
   const addDiffSurface = () => {
     if (!activeThreadRef || !diffAvailable) return;
-    useDiffPanelStore.getState().selectDefaultScope(detailsThreadRef ?? activeThreadRef);
+    useDiffPanelStore.getState().selectDefaultScope(activeThreadRef);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   };
@@ -224,35 +227,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     closeRightPanel(activeThreadRef, activeRightPanelSurface);
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
-  const togglePreviewPanel = () => {
-    if (!activeThreadRef || !browserAvailable) return;
-    if (previewPanelOpen) {
-      closePreviewPanel();
-      return;
-    }
-    if (!canOperatePreview) return;
-    const panelSurface = selectSelectedRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
-      activeThreadRef,
-    );
-    const tabId = panelBrowserTabId(
-      readThreadPreviewState(activeThreadRef),
-      panelSurface?.kind === "preview" ? panelSurface.resourceId : null,
-    );
-    if (tabId) {
-      useRightPanelStore.getState().openBrowser(activeThreadRef, tabId);
-      dockFloatingPreviewInPanel(activeThreadRef);
-    } else {
-      createBrowserSurface();
-    }
-  };
-  const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
   const activateRightPanelSurface = (surface: RightPanelSurface) => {
     if (!activeThreadRef) return;
     useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
     dockFloatingPreviewInPanel(activeThreadRef);
-    if (surface.kind === "preview" && surface.resourceId) {
-      setActivePreviewTab(activeThreadRef, surface.resourceId);
+    const previewOwner = surface.kind === "preview" ? previewOwnerOf(surface) : null;
+    if (previewOwner && surface.kind === "preview" && surface.resourceId) {
+      setActivePreviewTab(previewOwner, surface.resourceId);
     }
     if (surface.kind === "terminal") {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
@@ -276,6 +257,39 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
   };
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
+  const togglePreviewPanel = () => {
+    if (!activeThreadRef || !browserAvailable) return;
+    if (previewPanelOpen) {
+      closePreviewPanel();
+      return;
+    }
+    if (!canOperatePreview) return;
+    const panelSurface = selectSelectedRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    const panelSurfaceOwner = panelSurface ? previewOwnerOf(panelSurface) : null;
+    if (
+      panelSurface?.kind === "preview" &&
+      panelSurface.resourceId &&
+      panelSurfaceOwner &&
+      scopedThreadKey(panelSurfaceOwner) !== scopedThreadKey(activeThreadRef)
+    ) {
+      activateRightPanelSurface(panelSurface);
+      return;
+    }
+    const tabId = panelBrowserTabId(
+      readThreadPreviewState(activeThreadRef),
+      panelSurface?.kind === "preview" ? panelSurface.resourceId : null,
+    );
+    if (tabId) {
+      useRightPanelStore.getState().openBrowser(activeThreadRef, tabId);
+      dockFloatingPreviewInPanel(activeThreadRef);
+    } else {
+      createBrowserSurface();
+    }
+  };
+  const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
   const toggleRightPanel = () => {
     if (!activeThreadRef) return;
     if (rightPanelOpen) {
@@ -288,11 +302,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
   const toggleThreadPanel = () => {
-    if (!detailsThreadRef) return;
+    if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
     const open = selectThreadPanelOpen(
       store.threadPanelVisibilityByThreadKey,
-      detailsThreadRef,
+      activeThreadRef,
       threadPanelPresentation,
       getClientSettings().threadDetailsOpenByDefault,
     );
@@ -301,7 +315,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       else if (view.document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus(view.document);
     }
-    store.setThreadPanelOpen(detailsThreadRef, threadPanelPresentation, !open);
+    store.setThreadPanelOpen(activeThreadRef, threadPanelPresentation, !open);
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
@@ -357,7 +371,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);
   const onOpenToolDiffStable = useStableCallback((target: ToolCallDiffTarget) => {
     if (!isServerThread || !activeThreadRef) return;
-    useDiffPanelStore.getState().selectToolCall(detailsThreadRef ?? activeThreadRef, target);
+    useDiffPanelStore.getState().selectToolCall(activeThreadRef, target);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   });

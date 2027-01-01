@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   newWorkspaceInput,
+  type NewWorkspaceForm,
   suggestedWorkspaceName,
 } from "@t3tools/client-runtime/state/chat-workspaces";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { GitBranchIcon, ShieldCheckIcon } from "lucide-react";
+import { FolderGit2Icon, GitBranchIcon, ShieldCheckIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -18,6 +20,7 @@ import { useProjects, useQuietThreadShells } from "../state/entities";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
+import { formatWorktreePathForDisplay } from "../worktreeCleanup";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -34,7 +37,9 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./u
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { WorktreeBaseBranchPicker } from "./WorktreeBaseBranchPicker";
 
-type Folder = "project" | "worktree";
+type Folder = NewWorkspaceForm["folder"];
+const isFolder = (value: unknown): value is Folder =>
+  value === "project" || value === "worktree" || value === "existing_worktree";
 
 export function NewWorkspaceDialog(props: { readonly initialProjectKey: string | null }) {
   const gt = useGT();
@@ -55,6 +60,7 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
   const [baseBranch, setBaseBranch] = useState("");
   const [startFromOrigin, setStartFromOrigin] = useState(false);
   const [branchName, setBranchName] = useState("");
+  const [existingPath, setExistingPath] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,24 +77,57 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
   );
   const rootBranch = rootStatus.data?.refName ?? null;
   const base = baseBranch === "" ? (rootBranch ?? "") : baseBranch;
+  const lifecycle = useAtomValue(
+    chatWorkspaceEnvironment.lifecycleAtom(project?.environmentId ?? ("" as EnvironmentId)),
+  );
+  const canOpenExisting = project !== undefined && lifecycle;
+  const shownFolder = folder === "existing_worktree" && !canOpenExisting ? "project" : folder;
+  const worktreeList = useEnvironmentQuery(
+    project && shownFolder === "existing_worktree"
+      ? chatWorkspaceEnvironment.worktrees({
+          environmentId: project.environmentId,
+          input: { projectId: project.id },
+        })
+      : null,
+  );
+  const worktrees = worktreeList.data?.worktrees ?? [];
+  const existingWorktree = worktrees.find((entry) => entry.worktreePath === existingPath) ?? null;
   const rootCheckout = project
     ? rightPanelCheckoutKey(project.environmentId, project.workspaceRoot)
     : null;
-  const rootWorkspace = rootCheckout === null ? undefined : workspaces[rootCheckout];
-  const form = { name, folder, baseBranch: base, newBranch: branchName, startFromOrigin };
+  // A folder holds one workspace, so picking one that has it opens it instead.
+  const folderWorkspace =
+    shownFolder === "project"
+      ? rootCheckout === null
+        ? undefined
+        : workspaces[rootCheckout]
+      : shownFolder === "existing_worktree" && existingWorktree?.workspaceId
+        ? Object.values(workspaces).find(
+            (workspace) =>
+              workspace.environmentId === project?.environmentId &&
+              workspace.id === existingWorktree.workspaceId,
+          )
+        : undefined;
+  const form = {
+    name,
+    folder: shownFolder,
+    baseBranch: base,
+    newBranch: branchName,
+    startFromOrigin,
+    existingWorktree,
+  };
   const input = project ? newWorkspaceInput(form, project) : null;
   const canSubmit = input !== null && !pending;
 
   const submit = async () => {
     if (!project || !input || pending) return;
     setError(null);
-    if (folder === "project" && rootWorkspace && rootCheckout !== null) {
+    if (folderWorkspace) {
       finishNewWorkspace();
       await openWorkspace({
         router,
         handleNewThread,
-        checkout: rootCheckout,
-        workspace: rootWorkspace,
+        workspace: folderWorkspace,
         project,
         threads,
       });
@@ -110,9 +149,9 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
       { ...result.value.workspace, environmentId: project.environmentId },
       project.workspaceRoot,
     );
-    const checkout = useRightPanelStore.getState().startWorkspace(workspace);
+    useRightPanelStore.getState().startWorkspace(workspace);
     finishNewWorkspace();
-    await openWorkspace({ router, handleNewThread, checkout, workspace, project, threads });
+    await openWorkspace({ router, handleNewThread, workspace, project, threads });
   };
 
   return (
@@ -140,7 +179,7 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
           </DialogHeader>
           <DialogPanel>
             <div className="flex flex-col gap-4">
-              {folder === "project" && rootWorkspace ? null : (
+              {folderWorkspace ? null : (
                 <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-name`}>
                   <span>
                     <T>Name</T>
@@ -164,6 +203,7 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
                     onValueChange={(value) => {
                       if (typeof value === "string") setProjectKey(value);
                       setBaseBranch("");
+                      setExistingPath(null);
                     }}
                     items={projects.map((entry) => ({
                       value: `${entry.environmentId}:${entry.id}`,
@@ -193,28 +233,90 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
                 <ToggleGroup
                   aria-label={gt`Folder`}
                   className="w-full *:flex-1"
-                  value={[folder]}
+                  value={[shownFolder]}
                   onValueChange={(next) => {
                     const value = next[0];
-                    if (value === "project" || value === "worktree") setFolder(value);
+                    if (isFolder(value)) setFolder(value);
                     setError(null);
                   }}
                 >
                   <Toggle value="project">
                     <T>Project folder</T>
                   </Toggle>
+                  {canOpenExisting ? (
+                    <Toggle value="existing_worktree">
+                      <T>Existing worktree</T>
+                    </Toggle>
+                  ) : null}
                   <Toggle value="worktree">
                     <T>New worktree</T>
                   </Toggle>
                 </ToggleGroup>
               </div>
-              {folder === "project" ? (
+              {shownFolder === "existing_worktree" && project ? (
+                <div className="flex min-w-0 flex-col gap-2">
+                  <Label htmlFor={`${id}-worktree`}>
+                    <T>Worktree</T>
+                  </Label>
+                  {worktrees.length > 0 ? (
+                    <Select
+                      value={existingPath}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") setExistingPath(value);
+                        setError(null);
+                      }}
+                      items={worktrees.map((entry) => ({
+                        value: entry.worktreePath,
+                        label: entry.refName ?? formatWorktreePathForDisplay(entry.worktreePath),
+                      }))}
+                    >
+                      <SelectTrigger id={`${id}-worktree`} className="min-w-0">
+                        <SelectValue placeholder={gt`Choose a worktree`} />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {worktrees.map((entry) => (
+                          <SelectItem key={entry.worktreePath} value={entry.worktreePath}>
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate font-mono text-xs">
+                                {entry.refName ?? <T>Detached checkout</T>}
+                              </span>
+                              <span className="truncate text-muted-foreground text-xs" dir="ltr">
+                                {formatWorktreePathForDisplay(entry.worktreePath)}
+                              </span>
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  ) : (
+                    <p className="flex items-start gap-1.5 text-muted-foreground text-sm">
+                      <FolderGit2Icon className="mt-0.75 size-3.5 shrink-0" />
+                      <span className="min-w-0">
+                        {worktreeList.isPending ? (
+                          <T>Looking for worktrees…</T>
+                        ) : worktreeList.error ? (
+                          worktreeList.error
+                        ) : (
+                          <T>This project has no other worktrees yet.</T>
+                        )}
+                      </span>
+                    </p>
+                  )}
+                  {folderWorkspace ? (
+                    <p className="text-muted-foreground text-sm">
+                      <T>
+                        This folder is already the workspace <Var>{folderWorkspace.name}</Var>.
+                      </T>
+                    </p>
+                  ) : null}
+                </div>
+              ) : shownFolder === "project" ? (
                 <p className="flex items-start gap-1.5 text-muted-foreground text-sm">
                   <GitBranchIcon className="mt-0.75 size-3.5 shrink-0" />
                   <span className="min-w-0">
-                    {rootWorkspace ? (
+                    {folderWorkspace ? (
                       <T>
-                        This folder is already the workspace <Var>{rootWorkspace.name}</Var>.
+                        This folder is already the workspace <Var>{folderWorkspace.name}</Var>.
                       </T>
                     ) : rootBranch ? (
                       <T>
@@ -261,11 +363,16 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
               <div className="flex gap-2.5 rounded-lg border bg-muted/40 p-3 text-sm">
                 <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-success" />
                 <p>
-                  {project ? (
+                  {project && shownFolder === "project" ? (
                     <T>
                       Chats in this workspace work in its folder and stay out of your thread inbox.
                       Only you switch its branch. New threads in <Var>{project.title}</Var> start in
                       their own worktrees.
+                    </T>
+                  ) : project ? (
+                    <T>
+                      Chats in this workspace work in its folder and stay out of your thread inbox.
+                      Only you switch its branch.
                     </T>
                   ) : (
                     <T>Add a project first.</T>
@@ -284,9 +391,9 @@ export function NewWorkspaceDialog(props: { readonly initialProjectKey: string |
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={!canSubmit}>
-              {folder === "project" && rootWorkspace ? (
+              {folderWorkspace ? (
                 <T>Open workspace</T>
-              ) : pending && folder === "worktree" ? (
+              ) : pending && shownFolder === "worktree" ? (
                 <T>Creating worktree…</T>
               ) : (
                 <T>Create workspace</T>

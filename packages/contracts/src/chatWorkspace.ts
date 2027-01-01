@@ -48,9 +48,14 @@ export type ChatWorkspaceListResult = typeof ChatWorkspaceListResult.Type;
 
 export const ChatWorkspaceCreateInput = Schema.Struct({
   projectId: ProjectId,
-  /** Default: the new branch, or the project's title. */
+  /** Default: the thread's title, the new branch, or the project's title. */
   name: Schema.optional(ChatWorkspaceName),
   folder: ChatWorkspaceFolder,
+  /**
+   * Makes this thread the workspace's first chat in the same write. `folder` must name the
+   * thread's folder; a new worktree is refused. Older servers ignore it.
+   */
+  threadId: Schema.optional(ThreadId),
 });
 export type ChatWorkspaceCreateInput = typeof ChatWorkspaceCreateInput.Type;
 
@@ -60,6 +65,25 @@ export const ChatWorkspaceCreateResult = Schema.Struct({
   created: Schema.Boolean,
 });
 export type ChatWorkspaceCreateResult = typeof ChatWorkspaceCreateResult.Type;
+
+export const ChatWorkspaceListWorktreesInput = Schema.Struct({ projectId: ProjectId });
+export type ChatWorkspaceListWorktreesInput = typeof ChatWorkspaceListWorktreesInput.Type;
+
+/** A folder `existing_worktree` accepts. */
+export const ChatWorkspaceWorktree = Schema.Struct({
+  worktreePath: TrimmedNonEmptyString,
+  /** Null for a detached checkout, or a task folder's project folder that is not a repository. */
+  refName: Schema.NullOr(TrimmedNonEmptyString),
+  /** The workspace already open there. */
+  workspaceId: Schema.NullOr(ChatWorkspaceId),
+});
+export type ChatWorkspaceWorktree = typeof ChatWorkspaceWorktree.Type;
+
+/** The project's own folder is left out: that is `folder: { type: "project" }`. */
+export const ChatWorkspaceListWorktreesResult = Schema.Struct({
+  worktrees: Schema.Array(ChatWorkspaceWorktree),
+});
+export type ChatWorkspaceListWorktreesResult = typeof ChatWorkspaceListWorktreesResult.Type;
 
 export const ChatWorkspaceRenameInput = Schema.Struct({
   id: ChatWorkspaceId,

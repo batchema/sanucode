@@ -55,7 +55,12 @@ import {
   useProjects,
   useQuietThreadShell,
 } from "../../state/entities";
-import { chatWorkspacesAtom, useCanCreateChatWorkspace } from "../../state/chatWorkspaces";
+import {
+  chatWorkspaceEnvironment,
+  chatWorkspacesAtom,
+  useCanCreateChatWorkspace,
+  useWorkspaceOfThread,
+} from "../../state/chatWorkspaces";
 import { useHasCanvases } from "../../state/canvas";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
@@ -88,6 +93,11 @@ import {
 } from "./commandPaletteItems";
 import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
 import { CHAT_WORKSPACE_ICON, chatWorkspaceKey } from "../chat-workspaces/chatWorkspaceParams";
+import {
+  closeChatWorkspace,
+  runThreadWorkspaceAction,
+  useThreadWorkspaceAction,
+} from "../chat-workspaces/chatWorkspaceActions";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
@@ -109,6 +119,9 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
   newWorkspace: CHAT_WORKSPACE_ICON,
+  "move-to-workspace": CHAT_WORKSPACE_ICON,
+  "return-to-threads": "arrow.uturn.backward",
+  closeWorkspace: "xmark",
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
@@ -333,6 +346,14 @@ export function CommandPalette(props: {
   const hasCanvases = useHasCanvases(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const threadWorkspaceAction = useThreadWorkspaceAction(activeThread);
+  const workspaceActionId = threadWorkspaceAction?.id;
+  const workspaceActionTitle = threadWorkspaceAction?.title;
+  const activeWorkspace = useWorkspaceOfThread(activeThreadRef);
+  const canCloseActiveWorkspace = useAtomValue(
+    chatWorkspaceEnvironment.manageableEnvironmentIdsAtom,
+    (ids) => activeWorkspace !== null && ids.has(activeWorkspace.environmentId),
+  );
   const contentMatchByKey = useMemo(
     () =>
       new Map(
@@ -555,6 +576,28 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadHandoff", activeThreadRef),
         });
       }
+      if (workspaceActionId && workspaceActionTitle && activeThread) {
+        const id = workspaceActionId;
+        actions.push({
+          key: id,
+          kind: "action",
+          title: workspaceActionTitle,
+          searchTerms:
+            id === "return-to-threads"
+              ? ["workspace", "leave workspace", "inbox", "thread list"]
+              : ["workspace", "move", "documents", "folder"],
+          run: () => runThreadWorkspaceAction(activeThread, id),
+        });
+      }
+      if (activeWorkspace && canCloseActiveWorkspace) {
+        actions.push({
+          key: "closeWorkspace",
+          kind: "action",
+          title: gt`Close workspace`,
+          searchTerms: ["workspace", "close workspace", activeWorkspace.name],
+          run: () => void closeChatWorkspace(activeWorkspace),
+        });
+      }
     }
     const workspaceItems = workspaces.map(
       ({ environmentId, id, name, projectId }): CommandPaletteItem => {
@@ -648,6 +691,10 @@ export function CommandPalette(props: {
     hasCanvases,
     canMoveThreads,
     canMoveWorkspace,
+    workspaceActionId,
+    workspaceActionTitle,
+    activeWorkspace,
+    canCloseActiveWorkspace,
     navigation,
     projects,
     sidebarOrderedProjects,

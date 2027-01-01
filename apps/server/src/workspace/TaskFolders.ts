@@ -3,6 +3,7 @@ import {
   GitCommandError,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+  type VcsRemoveWorktreeBlocker,
 } from "@t3tools/contracts/git";
 import {
   managedPolicyDeniedMessage,
@@ -269,6 +270,15 @@ export class TaskFolders extends Context.Service<
     readonly worktreeThreadIds: (
       worktreePath: string,
     ) => Effect.Effect<ReadonlyArray<ThreadId>, TaskFolderError>;
+    /**
+     * What `removeWorktree` would refuse to remove `path` for now, if anything. Threads in
+     * `exceptThreadIds` are taken as gone, for a removal that follows their deletion.
+     */
+    readonly checkRemoveWorktree: (input: {
+      readonly cwd: string;
+      readonly path: string;
+      readonly exceptThreadIds: ReadonlyArray<ThreadId>;
+    }) => Effect.Effect<VcsRemoveWorktreeBlocker | null, TaskFolderError>;
     /** Renames the branch in every checkout to one name free in all of them. */
     readonly renameBranch: (input: {
       readonly root: string;
@@ -1892,16 +1902,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const removeWorktreeLocked = Effect.fnUntraced(function* (
-    input: Parameters<TaskFolders["Service"]["removeWorktree"]>[0],
-    target: string,
-    initialFound: TaskFolder | null,
-  ) {
-    // Read again under the lease: another add or remove may have changed the folder.
-    const found = initialFound === null ? null : yield* store.findContaining(target);
+  /** What removing `target` would remove: the whole task folder for its root or project folder. */
+  const removalScope = Effect.fnUntraced(function* (target: string, found: TaskFolder | null) {
     const taskFolder =
       found !== null && (target === found.root || target === found.projectPath) ? found : null;
-    if (initialFound !== null && found === null && !(yield* exists(target))) return;
     // A project added through a symbolic link into the worktree only matches once resolved.
     const removedPaths = (yield* Effect.forEach(
       taskFolder === null
@@ -1909,6 +1913,10 @@ const make = Effect.gen(function* () {
         : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
       withRealPath,
     )).flat();
+    return { taskFolder, removedPaths };
+  });
+
+  const projectBlocker = Effect.fnUntraced(function* (removedPaths: ReadonlyArray<string>) {
     const shells = yield* projects
       .listShells()
       .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
@@ -1917,44 +1925,74 @@ const make = Effect.gen(function* () {
       const inside = removedPaths.some((removedPath) =>
         projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
       );
-      if (inside) {
-        return yield* new TaskFolderError({
-          operation: "remove",
-          detail: `The worktree is still used by the project "${project.title}".`,
-        });
-      }
+      if (inside) return { type: "project", projectId: project.id, title: project.title } as const;
     }
+    return null;
+  });
+
+  const usageBlocker = Effect.fnUntraced(function* (
+    target: string,
+    found: TaskFolder | null,
+    removedPaths: ReadonlyArray<string>,
+    exceptThreadIds: ReadonlySet<ThreadId>,
+  ) {
+    // A thread at the task folder root can use any checkout underneath it.
+    const threadIds = (yield* worktreeThreadIds(found?.root ?? target)).filter(
+      (threadId) => !exceptThreadIds.has(threadId),
+    );
+    if (threadIds.length > 0) return { type: "thread", threadIds } as const;
+    if (Option.isNone(chatWorkspaces)) return null;
+    // Also one open inside what is removed, or around it: either loses files it shows.
+    const { workspaces } = yield* chatWorkspaces.value
+      .list()
+      .pipe(Effect.mapError(fail("remove", "Could not check which workspaces use the worktree")));
+    const [workspace] = yield* ChatWorkspaces.workspacesAt(workspaces, removedPaths).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    return workspace === undefined
+      ? null
+      : ({ type: "workspace", workspaceId: workspace.id, name: workspace.name } as const);
+  });
+
+  const blockedRemoval = (blocker: VcsRemoveWorktreeBlocker) =>
+    new TaskFolderError({
+      operation: "remove",
+      detail:
+        blocker.type === "project"
+          ? `The worktree is still used by the project "${blocker.title}".`
+          : blocker.type === "thread"
+            ? "The worktree is still used by a thread."
+            : `The worktree is still open as the workspace "${blocker.name}".`,
+    });
+
+  const checkRemoveWorktree: TaskFolders["Service"]["checkRemoveWorktree"] = Effect.fn(
+    "TaskFolders.checkRemoveWorktree",
+  )(function* (input) {
+    const target = path.resolve(input.cwd, input.path);
+    const found = yield* store.findContaining(target);
+    const { removedPaths } = yield* removalScope(target, found);
+    return (
+      (yield* projectBlocker(removedPaths)) ??
+      (yield* usageBlocker(target, found, removedPaths, new Set(input.exceptThreadIds)))
+    );
+  });
+
+  const removeWorktreeLocked = Effect.fnUntraced(function* (
+    input: Parameters<TaskFolders["Service"]["removeWorktree"]>[0],
+    target: string,
+    initialFound: TaskFolder | null,
+  ) {
+    // Read again under the lease: another add or remove may have changed the folder.
+    const found = initialFound === null ? null : yield* store.findContaining(target);
+    if (initialFound !== null && found === null && !(yield* exists(target))) return;
+    const { taskFolder, removedPaths } = yield* removalScope(target, found);
+    const project = yield* projectBlocker(removedPaths);
+    if (project !== null) return yield* blockedRemoval(project);
     // A client can attach a thread after the orphan check or before a forced retry.
     const checkUnused = Effect.gen(function* () {
-      // A thread at the task folder root can use any checkout underneath it.
-      const threadIds = yield* worktreeThreadIds(found?.root ?? target);
-      if (threadIds.length > 0) {
-        return yield* new TaskFolderError({
-          operation: "remove",
-          detail: "The worktree is still used by a thread.",
-        });
-      }
-      const { workspaces } = Option.isNone(chatWorkspaces)
-        ? { workspaces: [] }
-        : yield* chatWorkspaces.value
-            .list()
-            .pipe(
-              Effect.mapError(fail("remove", "Could not check which workspaces use the worktree")),
-            );
-      for (const { name, worktreePath } of workspaces) {
-        if (worktreePath === null) continue;
-        const folders = yield* withRealPath(path.resolve(worktreePath));
-        if (
-          removedPaths.some((removed) =>
-            folders.some((folder) => isSameOrInsideProjectPath(removed, folder)),
-          )
-        ) {
-          return yield* new TaskFolderError({
-            operation: "remove",
-            detail: `The worktree is still open as the workspace "${name}".`,
-          });
-        }
-      }
+      const blocker = yield* usageBlocker(target, found, removedPaths, new Set());
+      if (blocker !== null) return yield* blockedRemoval(blocker);
     });
     if (taskFolder === null) {
       yield* checkUnused;
@@ -2218,6 +2256,7 @@ const make = Effect.gen(function* () {
     remove,
     removeWorktree,
     worktreeThreadIds,
+    checkRemoveWorktree,
     renameBranch,
     restore,
     layoutCommands,

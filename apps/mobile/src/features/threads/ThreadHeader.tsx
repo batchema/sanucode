@@ -25,7 +25,11 @@ import {
 } from "../../state/session";
 import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { newWorkspaceChatParams } from "../chat-workspaces/chatWorkspaceActions";
+import {
+  newWorkspaceChatParams,
+  runThreadWorkspaceAction,
+  useThreadWorkspaceAction,
+} from "../chat-workspaces/chatWorkspaceActions";
 import { CHAT_WORKSPACE_ICON } from "../chat-workspaces/chatWorkspaceParams";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
@@ -156,6 +160,14 @@ export function ThreadHeader(props: {
           navigation.dispatch(StackActions.push("Thread", newWorkspaceChatParams(workspace))),
       });
     }
+  }
+  const workspaceAction = useThreadWorkspaceAction(props.thread ?? null);
+  if (workspaceAction && props.thread) {
+    const thread = props.thread;
+    titleMenu.push({
+      ...workspaceAction,
+      onPress: () => runThreadWorkspaceAction(thread, workspaceAction.id),
+    });
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });

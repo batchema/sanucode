@@ -547,6 +547,9 @@ export function useThreadActions() {
   const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
     reportFailure: false,
   });
+  const checkRemoveWorktree = useAtomCommand(vcsEnvironment.checkRemoveWorktree, {
+    reportFailure: false,
+  });
   const loadSessionState = useAtomQueryRunner(environmentSession.sessionStateAtom, {
     reportFailure: false,
   });
@@ -631,7 +634,7 @@ export function useThreadActions() {
       await openWorkspace({
         router,
         handleNewThread,
-        ...entry,
+        workspace: entry.workspace,
         project: readProjects().find(
           (project) =>
             project.environmentId === ref.environmentId && project.id === entry.workspace.projectId,
@@ -838,8 +841,22 @@ export function useThreadActions() {
         threadRef.threadId,
         knownProjects,
       );
+      if (worktreePath === null) return null;
+      // The server knows every project, thread and workspace in the folder or its task folder,
+      // archived threads and sibling checkouts too. A failed check keeps the worktree.
+      if (environmentConfig?.environment.capabilities.chatWorkspaceLifecycle === true) {
+        if (threadProject === null) return null;
+        const check = await checkRemoveWorktree({
+          environmentId: threadRef.environmentId,
+          input: {
+            cwd: threadProject.workspaceRoot,
+            path: worktreePath,
+            exceptThreadIds: [threadRef.threadId, ...removedIds],
+          },
+        });
+        return check._tag === "Success" && check.value.blocker === null ? worktreePath : null;
+      }
       if (
-        worktreePath === null ||
         Object.values(useRightPanelStore.getState().workspacesByCheckout).some(
           (workspace) =>
             workspace.environmentId === threadRef.environmentId &&

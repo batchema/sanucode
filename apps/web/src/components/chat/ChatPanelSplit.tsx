@@ -26,7 +26,9 @@ export function ChatPanelSplit(props: {
   // The side panel leaves the chat at least its minimum; growing past that takes from the chat.
   const sidePanel = usePreviewPanelInlineSize({
     container: props.container,
-    widthStorageKey: SIDE_PANEL_WIDTH_STORAGE_KEY,
+    widthStorageKey: props.widthStorageKey
+      ? `${props.widthStorageKey}:side`
+      : SIDE_PANEL_WIDTH_STORAGE_KEY,
     defaultWidth: SIDE_PANEL_DEFAULT_WIDTH,
     minWidth: SIDE_PANEL_MIN_WIDTH,
     reservedWidth: SIBLING_COLUMN_MIN_WIDTH,
