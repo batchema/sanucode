@@ -91,7 +91,8 @@ export function showSourceVimBlock(editor: SourceEditor, mode: VimMode | null) {
   const text = editorText(editor);
   const offset = clampNormalCursor(text, caretOffset(editor, text));
   const lineEnd = text.indexOf("\n", offset);
-  const width = offset < (lineEnd === -1 ? text.length : lineEnd) ? 1 : 0;
+  const onChar = offset < (lineEnd === -1 ? text.length : lineEnd);
+  const width = onChar ? ((text.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1) : 0;
   const focus = positionAt(text, offset);
   const anchor = { line: focus.line, character: focus.character + width };
   // Source views type carets without metadata, but Pierre reads a color from it.

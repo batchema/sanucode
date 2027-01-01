@@ -200,8 +200,25 @@ function parseCommand(keys: ReadonlyArray<string>): Command | "incomplete" | "in
   return { kind: "motion", motion, count: firstCount ?? 1, counted: firstCount !== null };
 }
 
-function lineStart(text: string, position: number): number {
+export function lineStart(text: string, position: number): number {
   return position <= 0 ? 0 : text.lastIndexOf("\n", position - 1) + 1;
+}
+
+// Offsets are UTF-16 units. Stepping by code point keeps a cursor, an edit or a yank from
+// splitting an emoji's surrogate pair, which would write a broken character.
+function nextChar(text: string, position: number): number {
+  return position + ((text.codePointAt(position) ?? 0) > 0xffff ? 2 : 1);
+}
+
+function previousChar(text: string, position: number): number {
+  return position >= 2 && (text.codePointAt(position - 2) ?? 0) > 0xffff
+    ? position - 2
+    : position - 1;
+}
+
+/** The start of the character at `position`, when it falls inside a surrogate pair. */
+function charStart(text: string, position: number): number {
+  return position > 0 && (text.codePointAt(position - 1) ?? 0) > 0xffff ? position - 1 : position;
 }
 
 function lineEnd(text: string, position: number): number {
@@ -225,7 +242,7 @@ export function clampNormalCursor(text: string, position: number): number {
   const bounded = Math.max(0, Math.min(position, text.length));
   const start = lineStart(text, bounded);
   const end = lineEnd(text, bounded);
-  return end > start && bounded >= end ? end - 1 : bounded;
+  return end > start && bounded >= end ? previousChar(text, end) : charStart(text, bounded);
 }
 
 /** 0 blank, 1 word, 2 punctuation, 3 chip. A WORD is any run of non-blanks. */
@@ -339,11 +356,28 @@ function motionTarget(
     for (let index = 0; index < count; index += 1) position = step(position);
     return position;
   };
+  const step = (move: (position: number) => number, stop: (position: number) => boolean) => {
+    let position = cursor;
+    for (let index = 0; index < count && !stop(position); index += 1) position = move(position);
+    return position;
+  };
   switch (motion.key) {
     case "h":
-      return { position: Math.max(start, cursor - count), type: "exclusive" };
+      return {
+        position: step(
+          (position) => previousChar(text, position),
+          (position) => position <= start,
+        ),
+        type: "exclusive",
+      };
     case "l":
-      return { position: Math.min(end, cursor + count), type: "exclusive" };
+      return {
+        position: step(
+          (position) => nextChar(text, position),
+          (position) => position >= end,
+        ),
+        type: "exclusive",
+      };
     case "0":
       return { position: start, type: "exclusive" };
     case "^":
@@ -592,7 +626,7 @@ function typingSteps(at: number, text: string): VimStep[] {
 }
 
 function escapeCursor(text: string, cursor: number): number {
-  return Math.max(lineStart(text, cursor), cursor - 1);
+  return cursor > lineStart(text, cursor) ? previousChar(text, cursor) : cursor;
 }
 
 /** Leaves insert mode: the cursor steps back onto the last typed character. */
@@ -652,7 +686,7 @@ function operate(
       to = lineEnd(text, to);
       linewise = true;
     } else if (motion.type === "inclusive") {
-      to = Math.min(text.length, to + 1);
+      to = Math.min(text.length, nextChar(text, to));
     } else if (target.key === "w" || target.key === "W") {
       // A word motion that crosses into the next line stops at the end of this one.
       const lastBreak = text.lastIndexOf("\n", to - 1);
@@ -729,7 +763,7 @@ function act(
     case "i":
       return enterInsert(cursor);
     case "a":
-      return enterInsert(Math.min(cursor + 1, end));
+      return enterInsert(Math.min(nextChar(text, cursor), end));
     case "I":
       return enterInsert(firstNonBlank(text, cursor));
     case "A":
@@ -755,7 +789,7 @@ function act(
         ];
         return change(steps, firstNonBlank(applyVimSteps(text, steps, register), lineAt));
       }
-      const at = key === "p" ? Math.min(cursor + 1, end) : cursor;
+      const at = key === "p" ? Math.min(nextChar(text, cursor), end) : cursor;
       return change([{ type: "put", at, count }], at + register.text.length * count - 1);
     }
     case "J": {
@@ -790,9 +824,14 @@ function act(
       return change(steps, position);
     }
     case "r": {
-      if (cursor + count > end || !char) return null;
+      if (!char) return null;
+      let to = cursor;
+      for (let index = 0; index < count; index += 1) {
+        if (to >= end) return null;
+        to = nextChar(text, to);
+      }
       return change(
-        [{ type: "replace", from: cursor, to: cursor + count, text: char.repeat(count) }],
+        [{ type: "replace", from: cursor, to, text: char.repeat(count) }],
         cursor + count - 1,
       );
     }

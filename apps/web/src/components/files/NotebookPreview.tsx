@@ -112,9 +112,12 @@ function NotebookSource(props: {
     if (editor && focused.current)
       showSourceVimBlock(editor, edit?.vim?.state.current.mode ?? null);
   });
-  // Normal mode takes text only through keys, not from dictation or an emoji picker.
+  // Normal mode takes text only through keys, not from dictation or an emoji picker. The
+  // editor's find field takes text as usual.
   const keepText = useStableCallback((event: Event) => {
     if (edit?.vim?.state.current.mode !== "normal" || !event.cancelable) return;
+    const target = event.composedPath()[0] ?? null;
+    if (!isElementOfAnyWindow(target) || !(target as HTMLElement).isContentEditable) return;
     event.preventDefault();
     event.stopPropagation();
   });
