@@ -194,6 +194,22 @@ unique to this fork only work on machines that run Sanu Code.
 - Keep T3 Code installed as a fallback, but never run agents in the same worktree from both apps.
 - Once you stop using T3 Code, remove its environment from your phone and other clients.
 
+### Sync with upstream
+
+In this fork’s Sanu Code project, ask `Use the sync-upstream skill to sync this fork once.`
+to check for new commits on `pingdotgg/t3code` and prepare a PR for review.
+
+To run automatically, ask `Schedule sync-upstream every 6 hours.` or
+`Schedule sync-upstream at 09:00 on weekdays.` Each run starts in a new thread and worktree.
+It skips the merge while a sync PR is open or there are no new commits.
+
+Change the timing in **Settings → Scheduled tasks → Sync Sanu Code with upstream** or ask
+`Change sync-upstream to Mondays at 09:00.` You can also pause and resume the task there.
+Fixed times use the project server’s time zone. A one-off sync leaves the schedule unchanged.
+
+Review each PR and **merge with a merge commit**. Squashing loses the upstream ancestry
+Git uses to identify what the next sync needs to bring in.
+
 ## Run a production server on Linux
 
 Use a checkout dedicated to the server. It needs systemd user services, Tailscale and
