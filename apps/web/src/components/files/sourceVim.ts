@@ -2,6 +2,7 @@ import type { Position } from "@pierre/diffs/edit";
 
 import {
   applyVimSteps,
+  changedRange,
   clampNormalCursor,
   type VimMode,
   type VimOutcome,
@@ -61,20 +62,11 @@ function placeCaret(editor: SourceEditor, text: string, offset: number) {
 
 /** Replaces the text with one edit, so each command is a single undo step. */
 function replaceText(editor: SourceEditor, before: string, after: string) {
-  const shortest = Math.min(before.length, after.length);
-  let prefix = 0;
-  while (prefix < shortest && before[prefix] === after[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < shortest - prefix &&
-    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
+  const change = changedRange(before, after);
   editor.applyEdits([
     {
-      range: { start: positionAt(before, prefix), end: positionAt(before, before.length - suffix) },
-      newText: after.slice(prefix, after.length - suffix),
+      range: { start: positionAt(before, change.from), end: positionAt(before, change.to) },
+      newText: change.text,
     },
   ]);
 }

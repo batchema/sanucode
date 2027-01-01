@@ -131,6 +131,8 @@ describe("vim edits", () => {
     ["|😀😀b", "2rx", "x|xb"],
     ["|😀", "ax<Esc>", "😀|x"],
     ["a|b😀", "$x", "a|b"],
+    ["|😀abc", "e", "😀ab|c"],
+    ["|a😀xax", "tx;", "a😀x|ax"],
   ])("%j %j -> %j", (start, keys, expected) => {
     expect(vim(start, keys)).toBe(expected);
   });
@@ -171,6 +173,7 @@ describe("vim repeat", () => {
     ["|a\nb", "Ax<CR>y<Esc>j.", "ax\ny\nbx\n|y"],
     ["|abc", ".", "|abc"],
     ["|ab cd", "yw.", "|ab cd"],
+    ["|😁ab", "i😀<Esc>l.", "😀|😀😁ab"],
   ])("%j %j -> %j", (start, keys, expected) => {
     expect(vim(start, keys)).toBe(expected);
   });

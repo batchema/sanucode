@@ -28,10 +28,13 @@ function fakeEditor(start: string) {
     },
     applyEdits: ([edit]: TextEdit[]) => {
       history.push({ text, caret });
-      text =
-        text.slice(0, offsetOf(text, edit!.range.start)) +
-        edit!.newText +
-        text.slice(offsetOf(text, edit!.range.end));
+      // Like Pierre, widen an edit that starts or ends inside a surrogate pair to the whole pair.
+      const inPair = (offset: number) => /[\uDC00-\uDFFF]/.test(text[offset] ?? "");
+      let start = offsetOf(text, edit!.range.start);
+      let end = offsetOf(text, edit!.range.end);
+      if (inPair(start)) start -= 1;
+      if (inPair(end)) end += 1;
+      text = text.slice(0, start) + edit!.newText + text.slice(end);
     },
     undo: () => {
       ({ text, caret } = history.pop() ?? { text, caret });
@@ -84,6 +87,7 @@ describe("source vim", () => {
     ["one\n|two", "ddu", "one\n|two"],
     ["|x = 1", "A2<Esc>", "x = 1|2"],
     ["def f(|a, b):", "ci(x<Esc>", "def f(|x):"],
+    ["|😀😁ab", "x", "|😁ab"],
   ])("%j with %j gives %j", (start, keys, expected) => {
     expect(press(start, keys)).toBe(expected);
   });

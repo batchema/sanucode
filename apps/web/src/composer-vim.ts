@@ -286,7 +286,7 @@ function previousWordStart(text: string, position: number, big: boolean): number
 }
 
 function wordEnd(text: string, position: number, big: boolean): number {
-  let index = position + 1;
+  let index = nextChar(text, position);
   while (index < text.length && isBlank(text[index])) index += 1;
   if (index >= text.length) return Math.max(position, text.length - 1);
   const kind = charClass(text[index], big);
@@ -305,15 +305,15 @@ function findInLine(
   if (kind === "f" || kind === "t") {
     const end = lineEnd(text, cursor);
     // Repeating `t` from just before a match would find that match again.
-    let index = cursor + (kind === "t" && repeat ? 1 : 0);
+    let index = kind === "t" && repeat ? nextChar(text, cursor) : cursor;
     for (let step = 0; step < count; step += 1) {
       index = text.indexOf(char, index + 1);
       if (index === -1 || index >= end) return null;
     }
-    return kind === "f" ? index : index - 1;
+    return kind === "f" ? index : previousChar(text, index);
   }
   const start = lineStart(text, cursor);
-  let index = cursor - (kind === "T" && repeat ? 1 : 0);
+  let index = kind === "T" && repeat ? previousChar(text, cursor) : cursor;
   for (let step = 0; step < count; step += 1) {
     if (index - 1 < start) return null;
     index = text.lastIndexOf(char, index - 1);
@@ -593,21 +593,37 @@ export function applyVimSteps(
   return next;
 }
 
+/**
+ * The span of `before` that `after` replaces, and its replacement. It compares whole code
+ * points, so the span never starts or ends inside an emoji.
+ */
+export function changedRange(before: string, after: string) {
+  const shortest = Math.min(before.length, after.length);
+  let prefix = 0;
+  while (prefix < shortest && before.codePointAt(prefix) === after.codePointAt(prefix)) {
+    prefix = nextChar(before, prefix);
+  }
+  let suffix = 0;
+  while (suffix < shortest - prefix) {
+    const start = previousChar(before, before.length - suffix);
+    const size = before.length - suffix - start;
+    const otherStart = after.length - suffix - size;
+    if (suffix + size > shortest - prefix) break;
+    if (before.slice(start, start + size) !== after.slice(otherStart, otherStart + size)) break;
+    suffix += size;
+  }
+  return {
+    from: prefix,
+    to: before.length - suffix,
+    text: after.slice(prefix, after.length - suffix),
+  };
+}
+
 /** The text typed into `baseline` to produce `text`, or null when it was not a plain insertion. */
 function insertedText(baseline: string, text: string): string | null {
-  const shortest = Math.min(baseline.length, text.length);
-  let prefix = 0;
-  while (prefix < shortest && baseline[prefix] === text[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < shortest - prefix &&
-    baseline[baseline.length - 1 - suffix] === text[text.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  if (prefix + suffix !== baseline.length) return null;
-  const inserted = text.slice(prefix, text.length - suffix);
-  return inserted.includes(VIM_CHIP) ? null : inserted;
+  const change = changedRange(baseline, text);
+  if (change.from !== change.to) return null;
+  return change.text.includes(VIM_CHIP) ? null : change.text;
 }
 
 /** Steps that type `text` at `at`, splitting lines the way Enter would. */
