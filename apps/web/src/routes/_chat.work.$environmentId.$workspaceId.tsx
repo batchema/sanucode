@@ -28,7 +28,9 @@ function WorkspacePage() {
   const list = useAtomValue(
     chatWorkspaceEnvironment.environmentWorkspacesAtom(EnvironmentId.make(environmentId)),
   );
-  if (list && !list.some((w) => w.id === workspaceId)) return <Navigate replace to="/" />;
+  // Creation opens the local workspace before the server list necessarily includes it.
+  if (!workspace && list && !list.some((w) => w.id === workspaceId))
+    return <Navigate replace to="/" />;
   if (!workspace || !project) return null;
   const session = workspaceSessionRef(workspace);
   const worktreePath = workspace.cwd === project.workspaceRoot ? null : workspace.cwd;

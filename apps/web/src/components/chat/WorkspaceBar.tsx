@@ -46,7 +46,7 @@ export function WorkspaceBar(props: {
         <Menu>
           <MenuTrigger
             render={<Button variant="ghost" size="compact" />}
-            className="min-w-0 max-w-56"
+            className="min-w-0 max-w-56 shrink"
             aria-label={gt`Workspace ${{ name: workspace.name }}`}
           >
             <span className="truncate font-semibold" dir={textDirection(workspace.name)}>

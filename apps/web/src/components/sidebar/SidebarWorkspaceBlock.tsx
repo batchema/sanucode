@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { workspaceActivity } from "@t3tools/client-runtime/state/chat-workspaces";
+import { useParams } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
   EllipsisIcon,
@@ -35,6 +36,7 @@ export function SidebarWorkspaceBlock(props: {
   readonly onNewWorkspace: () => void;
 }) {
   const gt = useGT();
+  const { environmentId, workspaceId } = useParams({ strict: false });
   const workspaces = useRightPanelStore((state) => state.workspacesByCheckout);
   const canCreate = useAtomValue(chatWorkspaceEnvironment.manageableEnvironmentIdsAtom).size > 0;
   const entries = Object.entries(workspaces)
@@ -78,7 +80,9 @@ export function SidebarWorkspaceBlock(props: {
           }
           chats={workspaceChats(props.threads, workspace)}
           active={
-            props.routeThreadKey !== null && workspace.chatKeys.includes(props.routeThreadKey)
+            workspaceId !== undefined
+              ? workspace.environmentId === environmentId && workspace.id === workspaceId
+              : props.routeThreadKey !== null && workspace.chatKeys.includes(props.routeThreadKey)
           }
           onOpen={() => props.onOpenWorkspace(workspace)}
           onNewChat={() => props.onNewChat(workspace)}

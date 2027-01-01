@@ -86,6 +86,7 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatView from "../ChatView";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { surfaceTitle } from "../RightPanelTabs";
 import { WorkspaceBar } from "../chat/WorkspaceBar";
 import { RightPanelSurfaceContent } from "../chat/RightPanelSurfaceContent";
@@ -607,49 +608,56 @@ export function WorkDesk({ workspace, project, session, worktreePath, initialCha
   return (
     <main
       data-workspace-desk=""
-      className="flex h-dvh min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+      className="@container/desk flex h-dvh min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
     >
-      <header className="drag-region relative flex h-[var(--workspace-topbar-height)] min-h-10 shrink-0 items-center gap-2 border-b border-border bg-muted/25 px-2 wco:pr-(--workspace-native-controls-inset)">
-        <Link
-          to="/"
-          title={gt`Threads`}
-          aria-label={gt`Threads`}
-          className="rounded-md p-1 hover:bg-accent [-webkit-app-region:no-drag]"
-        >
-          <img className="size-6" src="/icon.svg" alt="" />
-        </Link>
-        <WorkspaceBar
-          workspace={workspace}
-          checkout={rightPanelCheckoutKey(environmentId, cwd)}
-          busy={workspaceActivity(chats).working}
-        >
-          {Object.values(workspaces)
-            .filter((w) => w !== workspace)
-            .map((w) => (
-              <MenuItem
-                key={scopedThreadKey(workspaceLayoutRef(w))}
-                onClick={() =>
-                  void router.navigate({
-                    to: "/work/$environmentId/$workspaceId",
-                    params: { environmentId: w.environmentId, workspaceId: w.id },
-                  })
-                }
-              >
-                {w.name}
-              </MenuItem>
-            ))}
-          <MenuItem onClick={() => requestNewWorkspace(scopeProjectRef(environmentId, project.id))}>
-            <T>New workspace</T>
-          </MenuItem>
-          <MenuItem onClick={() => void router.navigate({ to: "/" })}>
-            <T>Threads</T>
-          </MenuItem>
-          <MenuSeparator />
-        </WorkspaceBar>
+      <WorkspacePageHeader
+        electron={isElectron}
+        className="gap-2 border-b border-border bg-muted/25 px-2 @5xl/desk:grid @5xl/desk:grid-cols-[minmax(0,1fr)_20rem_minmax(0,1fr)]"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Link
+            to="/"
+            title={gt`Threads`}
+            aria-label={gt`Threads`}
+            className="shrink-0 rounded-md p-1 hover:bg-accent [-webkit-app-region:no-drag]"
+          >
+            <img className="size-6" src="/icon.svg" alt="" />
+          </Link>
+          <WorkspaceBar
+            workspace={workspace}
+            checkout={rightPanelCheckoutKey(environmentId, cwd)}
+            busy={workspaceActivity(chats).working}
+          >
+            {Object.values(workspaces)
+              .filter((w) => w !== workspace)
+              .map((w) => (
+                <MenuItem
+                  key={scopedThreadKey(workspaceLayoutRef(w))}
+                  onClick={() =>
+                    void router.navigate({
+                      to: "/work/$environmentId/$workspaceId",
+                      params: { environmentId: w.environmentId, workspaceId: w.id },
+                    })
+                  }
+                >
+                  {w.name}
+                </MenuItem>
+              ))}
+            <MenuItem
+              onClick={() => requestNewWorkspace(scopeProjectRef(environmentId, project.id))}
+            >
+              <T>New workspace</T>
+            </MenuItem>
+            <MenuItem onClick={() => void router.navigate({ to: "/" })}>
+              <T>Threads</T>
+            </MenuItem>
+            <MenuSeparator />
+          </WorkspaceBar>
+        </div>
         <button
           type="button"
           onClick={() => setPicker(true)}
-          className="flex h-7 min-w-24 w-80 items-center gap-2 rounded-md border border-border bg-muted/75 px-2 text-xs text-muted-foreground hover:bg-accent xl:absolute xl:left-1/2 xl:-translate-x-1/2 [-webkit-app-region:no-drag]"
+          className="flex h-7 w-1/3 min-w-24 max-w-80 items-center gap-2 rounded-md border border-border bg-muted/75 px-2 text-xs text-muted-foreground hover:bg-accent @5xl/desk:w-full [-webkit-app-region:no-drag]"
         >
           <Search className="size-4" />
           <T>Go to file</T>
@@ -667,7 +675,7 @@ export function WorkDesk({ workspace, project, session, worktreePath, initialCha
             </Button>
           </div>
         )}
-      </header>
+      </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 overflow-auto">
         {!zoom && (
           <nav className="scrollbar-gutter-both flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-e border-border bg-muted/25 py-2">

@@ -104,7 +104,7 @@ export function WorkspaceBranchMenu(props: {
     >
       <ComboboxTrigger
         render={<Button variant="ghost-muted" size="compact" />}
-        className="min-w-0 max-w-48 [-webkit-app-region:no-drag]"
+        className="min-w-0 max-w-48 shrink [-webkit-app-region:no-drag]"
         aria-label={gt`Workspace branch: ${{ branch: current ?? "" }}`}
       >
         <GitBranchIcon className="size-3.5 shrink-0" />
