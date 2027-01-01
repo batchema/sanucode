@@ -1,3 +1,4 @@
+import { findSanuCodeUpdate } from "@t3tools/client-runtime/sanu-code-update";
 import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
@@ -22,6 +23,8 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -499,6 +502,26 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const localBuildAvailable =
+    environment.platform === "darwin" &&
+    environment.isPackaged &&
+    !environment.isDevelopment &&
+    environment.resourcesPath === "/Applications/Sanu Code.app/Contents/Resources" &&
+    Option.isNone(environment.configuredT3Home) &&
+    policy.mode === "auto" &&
+    policy.message === null &&
+    policy.feedUrl === undefined &&
+    !config.disableAutoUpdate &&
+    !mockUpdates &&
+    Option.isNone(appUpdateYmlConfig);
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const sourceCommand = (...args: string[]) =>
+    ChildProcess.make(
+      "/bin/sh",
+      [environment.path.join(environment.resourcesPath, "sanucode-update", "sanucode"), ...args],
+      { cwd: environment.baseDir, stdin: "ignore", stderr: "ignore", extendEnv: true },
+    );
+
   // electron-updater uses this marker to install .deb updates with dpkg.
   const isDebPackage =
     environment.platform === "linux" && environment.isPackaged
@@ -543,7 +566,10 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
-          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+          localBuildAvailable ||
+          Option.isSome(appUpdateYmlConfig) ||
+          mockUpdates ||
+          policy.feedUrl !== undefined,
       }),
     );
   });
@@ -655,6 +681,17 @@ export const make = Effect.gen(function* () {
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
+    if (localBuildAvailable) {
+      const version = yield* findSanuCodeUpdate(environment.appVersion).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({ channel: "main", cause }),
+        ),
+      );
+      return yield* version === null
+        ? handleUpdateNotAvailable
+        : handleUpdateAvailable({ version });
+    }
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater
@@ -839,6 +876,11 @@ export const make = Effect.gen(function* () {
         }
       }
       state = yield* Ref.get(updateStateRef);
+      // Other machines are already preparing the confirmed commit. A new
+      // offer needs a new confirmation before this Mac can install it.
+      if (localBuildAvailable && offered.availableVersion !== state.availableVersion) {
+        return { accepted: false, completed: false };
+      }
       if (
         minimumVersion !== undefined &&
         (state.status !== "available" ||
@@ -865,7 +907,25 @@ export const make = Effect.gen(function* () {
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
       yield* logUpdaterInfo("downloading update");
-      yield* electronUpdater.downloadUpdate;
+      if (localBuildAvailable) {
+        const version = state.availableVersion;
+        const failure = (cause: unknown) =>
+          new ElectronUpdater.ElectronUpdaterDownloadUpdateError({ channel: "main", cause });
+        yield* spawner.exitCode(sourceCommand("fleet-build", version)).pipe(
+          Effect.timeout("45 minutes"),
+          Effect.mapError(failure),
+          Effect.filterOrFail(
+            (code) => code === 0,
+            () => failure("Check for updates again and see ~/.sanucode/build.log."),
+          ),
+        );
+        yield* handleUpdateDownloaded({
+          version,
+          downloadedFile: environment.path.join(environment.baseDir, "fleet-build", "version"),
+        });
+      } else {
+        yield* electronUpdater.downloadUpdate;
+      }
       // A later launch can let electron-updater validate and reuse its completed cache entry.
       yield* updateDownloadAttempts(attemptPath, state.availableVersion, "complete");
       return { accepted: true, completed: true };
@@ -1137,7 +1197,7 @@ export const make = Effect.gen(function* () {
           preparingInstall = preparation;
           const [prepared] = yield* Effect.all(
             [
-              Effect.exit(electronUpdater.prepareInstall),
+              Effect.exit(localBuildAvailable ? Effect.void : electronUpdater.prepareInstall),
               Effect.forEach(
                 instances,
                 (instance) =>
@@ -1159,10 +1219,32 @@ export const make = Effect.gen(function* () {
             yield* handleUpdaterError(preparation.error.value);
             return { accepted: true, completed: false, failed: true };
           }
-          yield* electronUpdater.quitAndInstall({
-            isSilent: true,
-            isForceRunAfter: true,
-          });
+          if (localBuildAvailable) {
+            const failure = (cause: unknown) =>
+              new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+                channel: "main",
+                isSilent: true,
+                isForceRunAfter: true,
+                cause,
+              });
+            // The detached installer requests shutdown by SIGTERM. The lifecycle
+            // handler ignores that signal while a native quit is in progress.
+            yield* Ref.set(desktopState.quitting, false);
+            yield* spawner
+              .exitCode(sourceCommand("fleet-install", state.downloadedVersion ?? ""))
+              .pipe(
+                Effect.mapError(failure),
+                Effect.filterOrFail(
+                  (code) => code === 0,
+                  () => failure("See ~/.sanucode/update.log."),
+                ),
+              );
+          } else {
+            yield* electronUpdater.quitAndInstall({
+              isSilent: true,
+              isForceRunAfter: true,
+            });
+          }
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
@@ -1295,7 +1377,8 @@ export const make = Effect.gen(function* () {
     }
     const state = yield* Ref.get(updateStateRef);
     if (state.status !== "available" || state.availableVersion === previousInstallTarget) return;
-    // The offer stays on screen, so the user can still download it by hand.
+    // Building the app is expensive even on an always-on Mac. Wait for the click.
+    if (localBuildAvailable) return;
     if (!(yield* alwaysOn.isAlwaysOn())) {
       yield* logUpdaterInfo("skipping background download on a machine that is not always on", {
         version: state.availableVersion,
@@ -1567,18 +1650,7 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopUpdates.of({
-    localBuildAvailable:
-      environment.platform === "darwin" &&
-      environment.isPackaged &&
-      !environment.isDevelopment &&
-      environment.resourcesPath === "/Applications/Sanu Code.app/Contents/Resources" &&
-      Option.isNone(environment.configuredT3Home) &&
-      policy.mode === "auto" &&
-      policy.message === null &&
-      policy.feedUrl === undefined &&
-      !config.disableAutoUpdate &&
-      !mockUpdates &&
-      Option.isNone(appUpdateYmlConfig),
+    localBuildAvailable,
     getState: Ref.get(updateStateRef),
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
     isInstallActive: activeUpdateAction.pipe(
@@ -1641,6 +1713,7 @@ export const make = Effect.gen(function* () {
       }
 
       const settings = yield* desktopSettings.get;
+      const channel = localBuildAvailable ? "latest" : settings.updateChannel;
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
       yield* Ref.set(
@@ -1649,8 +1722,8 @@ export const make = Effect.gen(function* () {
       );
       yield* setState(
         yield* baseUpdateState(
-          settings.updateChannel,
-          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
+          channel,
+          Option.orElse(disabledReason, () => channelBlockedReason(channel)),
         ),
       );
       if (Option.isSome(disabledReason)) {
@@ -1667,6 +1740,8 @@ export const make = Effect.gen(function* () {
         return;
       }
       yield* Ref.set(updaterConfiguredRef, true);
+
+      if (localBuildAvailable) return yield* startUpdatePollers;
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
@@ -1714,6 +1789,12 @@ export const make = Effect.gen(function* () {
       options?: { readonly minimumVersion?: string | undefined },
     ) {
       yield* Effect.annotateCurrentSpan({ channel: nextChannel });
+      if (localBuildAvailable) {
+        return yield* new DesktopUpdateChannelManagedError({
+          channel: nextChannel,
+          policyMessage: "Sanu Code updates from main.",
+        });
+      }
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,

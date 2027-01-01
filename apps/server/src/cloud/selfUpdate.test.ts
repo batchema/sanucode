@@ -345,6 +345,18 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  it.effect("refuses a source build on a release installation before downloading anything", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, urls } = yield* makeHarness();
+      const error = yield* selfUpdate
+        .update({ targetVersion: "0.1.17-sanu.1798774944.g98242762ef06" })
+        .pipe(Effect.flip);
+      expect(error.reason).toContain("batchema/sanucode");
+      expect(urls).toEqual([]);
+      expect(order).toEqual([]);
+    }),
+  );
+
   it.effect("allows only one update at a time", () =>
     Effect.gen(function* () {
       const requested = yield* Deferred.make<void>();

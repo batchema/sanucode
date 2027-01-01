@@ -1,3 +1,4 @@
+import { isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
@@ -5,6 +6,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type ReactNode, type RefObject, useRef } from "react";
 
+import { APP_BASE_NAME } from "~/branding";
 import { environmentThreadShells } from "~/state/threads";
 import {
   AlertDialog,
@@ -130,6 +132,8 @@ function UpdateEverythingDialogContent({
         .join("\n"),
     ),
   );
+  const displayVersion =
+    version && isSanuCodeVersion(version) ? `main @ ${version.slice(-12)}` : version;
   const running = stopped + continuing;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
@@ -164,12 +168,12 @@ function UpdateEverythingDialogContent({
               <T>
                 Servers to{" "}
                 <span className="font-mono text-xs">
-                  <Var>{version}</Var>
+                  <Var>{displayVersion}</Var>
                 </span>
               </T>
             ) : (
               <>
-                T3 Code <span className="font-mono text-xs">{version}</span>
+                {APP_BASE_NAME} <span className="font-mono text-xs">{displayVersion}</span>
               </>
             )}
             {version !== null && providerCount > 0 ? " · " : null}
@@ -209,7 +213,7 @@ function UpdateEverythingDialogContent({
                   <span role="columnheader">
                     <T>Machine</T>
                   </span>
-                  <span role="columnheader">T3 Code</span>
+                  <span role="columnheader">{APP_BASE_NAME}</span>
                   <span role="columnheader">
                     <T>Providers</T>
                   </span>

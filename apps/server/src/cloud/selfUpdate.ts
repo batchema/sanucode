@@ -26,6 +26,7 @@ import {
   CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
   crossesReleaseTrack,
+  isSanuCodeVersion,
 } from "@t3tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -173,6 +174,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     Effect.forkScoped,
   );
 
+  const sourceBuild = isSanuCodeVersion(packageJson.version);
   const capability: ServerSelfUpdateCapability | null =
     serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;
   const failWith = (reason: string, cause?: unknown) =>
@@ -197,6 +199,14 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     );
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);
+    }
+    if (
+      sourceBuild !== isSanuCodeVersion(input.targetVersion.trim()) ||
+      (sourceBuild && (input.channel !== undefined || mirror !== undefined))
+    ) {
+      return yield* failWith(
+        "Sanu Code source builds can only update from batchema/sanucode main.",
+      );
     }
     if (capability === "desktop-managed") {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
@@ -225,6 +235,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (!isExactServiceVersion(targetVersion)) {
       return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
     }
+    if (sourceBuild && compareExactServiceVersions(targetVersion, packageJson.version) <= 0) {
+      return yield* failWith("Choose a newer Sanu Code build.");
+    }
     // The pinned runtime lock serializes preparation. A click can wait for staging, but only
     // one request may hand off to the launcher.
     const stageOnly = input.stageOnly === true;
@@ -245,6 +258,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         arch,
         releaseBaseUrl,
         requirePublishedRelease: mirror !== undefined,
+        ...(sourceBuild
+          ? {
+              sourceBuilder: path.join(
+                pinnedRuntimePaths(path, serverConfig.baseDir, packageJson.version, platform)
+                  .versionDir,
+                "source",
+                "scripts",
+                "sanucode",
+              ),
+            }
+          : {}),
         validate: (runtime) =>
           runStagedServicePreflight({
             runner,
@@ -257,6 +281,12 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         Effect.mapError((error) => {
           if (error._tag === "PinnedRuntimePreflightBlockedError") {
             return failWith(error.reason, error);
+          }
+          if (sourceBuild) {
+            return failWith(
+              "Could not prepare Sanu Code. Check for updates again and see ~/.sanucode/build.log on the server.",
+              error,
+            );
           }
           if (mirror !== undefined && isUnpublishedRelease(error)) {
             return failWith(
@@ -316,6 +346,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     capability === "boot-service" &&
     launcher.protocol !== undefined &&
     serverConfig.devUrl === undefined &&
+    !sourceBuild &&
     channel !== "preview" &&
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {

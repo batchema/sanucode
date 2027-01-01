@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./sanu-code-update": "./src/sanuCodeUpdate.ts",
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./element-context": "./src/elementContext.ts",

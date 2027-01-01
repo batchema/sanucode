@@ -1,3 +1,5 @@
+import { findSanuCodeUpdate } from "@t3tools/client-runtime/sanu-code-update";
+import { isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import {
   errorDisplayMessage,
   MarkedText,
@@ -46,20 +48,22 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
   Atom.fn((readServerVersion: () => Promise<string>) =>
     Effect.gen(function* () {
       const fromVersion = yield* Effect.tryPromise({ try: readServerVersion, catch: asError });
-      const targetVersion = yield* Effect.tryPromise({
-        try: (signal) => findEnvironmentUpdate(fromVersion, signal),
-        catch: asError,
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: "20 seconds",
-          orElse: () =>
-            Effect.fail(
-              new EnvironmentUpdateCheckError({
-                ...translatableMessage(msg("Checking for updates timed out. Try again.")),
-              }),
-            ),
-        }),
-      );
+      const targetVersion = yield* isSanuCodeVersion(fromVersion)
+        ? findSanuCodeUpdate(fromVersion).pipe(Effect.mapError(asError))
+        : Effect.tryPromise({
+            try: (signal) => findEnvironmentUpdate(fromVersion, signal),
+            catch: asError,
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: "20 seconds",
+              orElse: () =>
+                Effect.fail(
+                  new EnvironmentUpdateCheckError({
+                    ...translatableMessage(msg("Checking for updates timed out. Try again.")),
+                  }),
+                ),
+            }),
+          );
       return { fromVersion, targetVersion } satisfies EnvironmentReleaseCheck;
     }),
   ).pipe(Atom.withLabel(`mobile:environment-release-check:${environmentId}`)),

@@ -1506,7 +1506,7 @@ export class Launcher {
   readonly #backupSpaceProbe: Partial<BackupSpaceProbe> | undefined;
   readonly #readStartFreeBytes: ((directory: string) => Promise<number>) | undefined;
   readonly #serviceUnit: ServiceUnit | undefined;
-  readonly #environment: Readonly<NodeJS.ProcessEnv>;
+  readonly #environment: NodeJS.ProcessEnv;
   readonly #stateDirOwnerPollMs: number;
   #stateDirFreeProbes = 0;
   readonly #output: number | undefined;
@@ -1805,8 +1805,20 @@ export class Launcher {
         // Recovery can land between recording the rollback and renaming the snapshot.
         await this.#retainDatabaseBackup(update.id, update.reason ?? update.status);
       }
+      // An explicit, stopped sn build can supersede a remote update. A normal
+      // service restart must never revert to the older bootstrap checkout.
+      const local = this.#environment["SANUCODE_LOCAL_VERSION"];
+      delete this.#environment["SANUCODE_LOCAL_VERSION"];
+      if (
+        local?.includes("-sanu.") &&
+        isExactServiceVersion(local) &&
+        compareExactServiceVersions(local, this.#state.activeVersion) > 0 &&
+        (await runtimeExists(this.#baseDir, local))
+      ) {
+        await this.#selectState({ protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: local });
+      }
       try {
-        await this.#startChild(this.#state.activeVersion, "active", update);
+        await this.#startChild(this.#state.activeVersion, "active", this.#state.update);
       } finally {
         if (update !== undefined) await this.#repointServiceUnit(this.#state.activeVersion);
       }
