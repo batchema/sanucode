@@ -3,13 +3,21 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { type CanvasId, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type CanvasId,
+  type ChatWorkspaceId,
+  EnvironmentId,
+  type ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { CanvasSummary } from "@t3tools/contracts/canvas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { focusedThreadPopout } from "./threadPopoutStore";
 import { isLocalFile } from "./lib/localFiles";
 import { createTabMergedStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
@@ -22,7 +30,7 @@ import {
   linkedThreadSurface,
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
-import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import { readRightPanelSheetLayout, type ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -55,9 +63,15 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
-  | { id: `browser:${string}`; kind: "preview"; resourceId: string }
+  | { id: `browser:${string}`; kind: "preview"; resourceId: string; owner?: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
-  | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
+  | {
+      id: "device" | `device:${string}`;
+      kind: "device";
+      target?: DeviceTabTarget;
+      title?: string;
+      owner?: string;
+    }
   | {
       id: `terminal:${string}`;
       kind: "terminal";
@@ -139,17 +153,40 @@ export type CanvasSurface = {
   title: string;
   /** The server has listed it, so once it no longer does the canvas was deleted. */
   saved?: true;
+  owner?: string;
+};
+
+/**
+ * A browser tab, device or canvas lives on the server under one thread. `owner` is that thread's
+ * `scopedThreadKey` when it is not the panel's own, as in a workspace's panel.
+ */
+type OwnedSurface =
+  | CanvasSurface
+  | Extract<RightPanelSurface, { kind: "device" }>
+  | Extract<RightPanelSurface, { kind: "preview"; resourceId: string }>;
+
+const ownsResource = (surface: RightPanelSurface): surface is OwnedSurface =>
+  surface.kind === "canvas" ||
+  (surface.kind === "device" && surface.target !== undefined) ||
+  (surface.kind === "preview" && surface.resourceId !== null);
+
+const withOwner = <S extends OwnedSurface>(surface: S, owner: string | undefined): S => {
+  if (surface.owner === owner) return surface;
+  const { owner: _previous, ...rest } = surface;
+  return (owner === undefined ? rest : { ...rest, owner }) as S;
 };
 
 const canvasSurface = (
   canvas: Pick<CanvasSummary, "id" | "title">,
   saved: boolean,
+  owner?: string,
 ): CanvasSurface => ({
   id: `canvas:${canvas.id}`,
   kind: "canvas",
   canvasId: canvas.id,
   title: canvas.title,
   ...(saved ? { saved: true } : {}),
+  ...(owner === undefined ? {} : { owner }),
 });
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -171,7 +208,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 18;
+const RIGHT_PANEL_STORAGE_VERSION = 22;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -199,8 +236,14 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
+  /** In a workspace, the user hid the chat so main and the side panel take its width. */
+  chatHidden?: true;
   /** The user swapped the panels: this one is primary and the chat is the narrow column. */
   panelPrimary?: true;
+  /** In a workspace, the side chat shown in the column beside the chat rather than as a tab. */
+  sideSurfaceId?: string;
+  /** In a workspace, the side panel's tab was chosen last: a narrow window shows one tab at a time. */
+  sideChosen?: true;
   /** The user turned off the link to the open file that a primary panel adds to messages. */
   omitsOpenFile?: true;
   proactiveDiffTurnId?: RunId;
@@ -216,8 +259,109 @@ export interface ThreadPanelVisibility {
   popoverOpen: boolean;
 }
 
+/**
+ * A named place to work in one folder. Its chats are threads started in it: they show its files as
+ * the wide column, with the chat beside them and an optional side panel, and all of them share one
+ * panel. They stay out of the thread inbox.
+ */
+export interface PanelWorkspace {
+  readonly id: ChatWorkspaceId;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly cwd: string;
+  readonly name: string;
+  readonly createdAt: string;
+  /** `scopedThreadKey`s of its chats. */
+  readonly chatKeys: readonly string[];
+}
+
+const WORKSPACE_LAYOUT_PREFIX = "workspace:";
+const workspaceLayoutRefs = new Map<string, ScopedThreadRef>();
+
+/**
+ * Where a workspace's panel is stored: its own key, not a chat's, so the layout outlives any chat.
+ * Only this store knows it. It names no thread, so it must never reach the server.
+ */
+export function workspaceLayoutRef(
+  workspace: Pick<PanelWorkspace, "environmentId" | "id">,
+): ScopedThreadRef {
+  const ref = scopeThreadRef(
+    workspace.environmentId,
+    ThreadId.make(`${WORKSPACE_LAYOUT_PREFIX}${workspace.id}`),
+  );
+  const key = scopedThreadKey(ref);
+  const cached = workspaceLayoutRefs.get(key);
+  if (cached) return cached;
+  workspaceLayoutRefs.set(key, ref);
+  return ref;
+}
+
+export const isWorkspaceLayoutRef = (ref: ScopedThreadRef): boolean =>
+  ref.threadId.startsWith(WORKSPACE_LAYOUT_PREFIX);
+
+const isWorkspaceLayoutKey = (key: string): boolean => {
+  const ref = parseScopedThreadKey(key);
+  return ref !== null && isWorkspaceLayoutRef(ref);
+};
+
+const layoutKeysByChat = new WeakMap<Record<string, PanelWorkspace>, Map<string, string>>();
+
+/** The key whose panel `threadKey` shows: its workspace's layout, or its own. */
+function layoutKeyOf(workspacesByCheckout: Record<string, PanelWorkspace>, threadKey: string) {
+  let keys = layoutKeysByChat.get(workspacesByCheckout);
+  if (!keys) {
+    keys = new Map();
+    for (const workspace of Object.values(workspacesByCheckout)) {
+      const layoutKey = scopedThreadKey(workspaceLayoutRef(workspace));
+      for (const chatKey of workspace.chatKeys) keys.set(chatKey, layoutKey);
+    }
+    layoutKeysByChat.set(workspacesByCheckout, keys);
+  }
+  return keys.get(threadKey) ?? threadKey;
+}
+
+/** The panel a workspace chat shows, its workspace's layout, or `ref` itself. Stable per workspace. */
+export function selectWorkspacePanelRef(
+  workspacesByCheckout: Record<string, PanelWorkspace>,
+  ref: ScopedThreadRef | null,
+): ScopedThreadRef | null {
+  if (ref === null) return null;
+  const entry = selectWorkspaceOfThread(workspacesByCheckout, scopedThreadKey(ref));
+  return entry ? workspaceLayoutRef(entry.workspace) : ref;
+}
+
+/** The workspace `threadKey` is a chat of, with its checkout key. */
+export function selectWorkspaceOfThread(
+  workspacesByCheckout: Record<string, PanelWorkspace>,
+  threadKey: string | null,
+): { readonly checkout: string; readonly workspace: PanelWorkspace } | null {
+  if (threadKey === null) return null;
+  for (const [checkout, workspace] of Object.entries(workspacesByCheckout)) {
+    if (workspace.chatKeys.includes(threadKey)) return { checkout, workspace };
+  }
+  return null;
+}
+
+/**
+ * The thread that owns `surface`'s browser tab, device or canvas on the server, shown in
+ * `panelRef`'s panel. Null for a workspace's tab that names none, which has no server to ask.
+ */
+export function surfaceOwnerRef(
+  panelRef: ScopedThreadRef,
+  surface: RightPanelSurface,
+): ScopedThreadRef | null {
+  const owner = "owner" in surface ? surface.owner : undefined;
+  if (owner !== undefined) return parseScopedThreadKey(owner);
+  return isWorkspaceLayoutRef(panelRef) ? null : panelRef;
+}
+
 interface RightPanelStoreState {
   byThreadKey: Record<string, ThreadRightPanelState>;
+  /**
+   * The servers' workspaces, as `syncWorkspaces` last had them, keyed by `rightPanelCheckoutKey`.
+   * Their chats show the panel stored under `workspaceLayoutRef`.
+   */
+  workspacesByCheckout: Record<string, PanelWorkspace>;
   /** The open workspace files of each checkout, which every thread working there shows as tabs. */
   fileTabsByCheckout: Record<string, readonly FileSurface[]>;
   /** The checkout whose file tabs each thread shows; absent until the thread is first viewed. */
@@ -267,20 +411,33 @@ interface RightPanelStoreState {
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
-  /** `saved`: the server has it. A new canvas exists only here until its first stroke. */
+  /**
+   * `saved`: the server has it. A new canvas exists only here until its first stroke. `owner`, the
+   * thread the canvas is under, defaults to the one acting through `ref`.
+   */
   openCanvas: (
     ref: ScopedThreadRef,
     canvas: Pick<CanvasSummary, "id" | "title">,
     saved: boolean,
+    owner?: ScopedThreadRef,
   ) => void;
   renameCanvas: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
-  /** Matches canvas tabs to the server's list, and with `autoOpen` shows an agent's new one. */
+  /**
+   * Matches the canvas tabs `ref`'s thread owns to its list on the server, wherever they are open,
+   * and with `autoOpen` shows an agent's new one in the panel `ref` shows.
+   */
   reconcileCanvases: (
     ref: ScopedThreadRef,
     canvases: ReadonlyArray<CanvasSummary>,
     autoOpen: boolean,
   ) => void;
-  openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
+  /** `owner`, the thread with the device session, defaults to the one acting through `ref`. */
+  openDevice: (
+    ref: ScopedThreadRef,
+    target: DeviceTabTarget,
+    automatic?: boolean,
+    owner?: ScopedThreadRef,
+  ) => void;
   /** Drops a powered-off device's tab from every thread, so an agent can still open it again. */
   closeStoppedDevice: (
     environmentId: string,
@@ -357,6 +514,7 @@ interface RightPanelStoreState {
   closeAllSurfaces: (ref: ScopedThreadRef) => void;
   moveSurface: (ref: ScopedThreadRef, surfaceId: string, toIndex: number) => void;
   moveSurfaces: (ref: ScopedThreadRef, surfaceIds: readonly string[], targetId: string) => void;
+  /** Matches the browser tabs `ref`'s thread owns, wherever they are open, to its sessions. */
   reconcileBrowserSurfaces: (
     ref: ScopedThreadRef,
     tabIds: readonly string[],
@@ -364,9 +522,15 @@ interface RightPanelStoreState {
     /** For tabs that closed: the tab that opened each one, to return to when it was active. */
     openerTabIds?: ReadonlyMap<string, string>,
   ) => void;
-  /** Shows `checkout`'s file tabs in the thread's panel, or none when it has no checkout. */
+  /**
+   * Shows `checkout`'s file tabs in the thread's panel, or none when it has no checkout. A
+   * workspace's panel keeps its own file tabs, so this leaves it alone.
+   */
   reconcileFileSurfaces: (ref: ScopedThreadRef, checkout: string | null) => void;
-  /** Drops panel terminals the server listed before, in the same snapshot, and no longer does. */
+  /**
+   * Drops panel terminals the server listed before, in the same snapshot, and no longer does. Acts on
+   * `ref`'s own panel, even in a workspace, as terminals belong to one thread.
+   */
   reconcileTerminalSurfaces: (
     ref: ScopedThreadRef,
     serverIds: readonly string[],
@@ -375,8 +539,16 @@ interface RightPanelStoreState {
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
+  /** Hides or shows a workspace's chat. Maximized, it restores the layout with the chat shown. */
+  toggleChat: (ref: ScopedThreadRef) => void;
   /** Exchanges the chat and the panel. A closed panel opens as the primary one. */
   swapPanels: (ref: ScopedThreadRef, inPopout?: boolean) => void;
+  /** Replaces what an environment's server says its workspaces are. */
+  syncWorkspaces: (environmentId: EnvironmentId, workspaces: readonly PanelWorkspace[]) => void;
+  /** Shows a workspace the server just made, before its list arrives. Returns its checkout key. */
+  startWorkspace: (workspace: PanelWorkspace) => string;
+  addWorkspaceChat: (checkout: string, ref: ScopedThreadRef) => void;
+  releaseWorkspaceChat: (ref: ScopedThreadRef) => void;
   setOmitsOpenFile: (ref: ScopedThreadRef, omits: boolean) => void;
   /** Keeps a draft's arrangement when it moves to another environment. */
   moveArrangement: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
@@ -430,9 +602,14 @@ const singletonSurface = (
   }
 };
 
-const browserSurface = (tabId: string | null): RightPanelSurface =>
+const browserSurface = (tabId: string | null, owner?: string): RightPanelSurface =>
   tabId
-    ? { id: `browser:${tabId}`, kind: "preview", resourceId: tabId }
+    ? {
+        id: `browser:${tabId}`,
+        kind: "preview",
+        resourceId: tabId,
+        ...(owner === undefined ? {} : { owner }),
+      }
     : { id: "browser:new", kind: "preview", resourceId: null };
 
 type FileSurface = Extract<RightPanelSurface, { kind: "file" }>;
@@ -611,6 +788,7 @@ const updateThreadStateMap = (
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
     !next.panelPrimary &&
+    next.sideSurfaceId === undefined &&
     !next.omitsOpenFile &&
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined &&
@@ -643,7 +821,11 @@ const updateThreadPanelVisibilityMap = (
 
 type RightPanelStoreData = Pick<
   RightPanelStoreState,
-  "byThreadKey" | "threadPanelVisibilityByThreadKey" | "fileTabsByCheckout" | "checkoutByThreadKey"
+  | "byThreadKey"
+  | "threadPanelVisibilityByThreadKey"
+  | "fileTabsByCheckout"
+  | "checkoutByThreadKey"
+  | "workspacesByCheckout"
 >;
 
 const NO_FILE_TABS: readonly FileSurface[] = [];
@@ -703,28 +885,167 @@ function withCheckoutFiles(
   };
 }
 
-/** The thread's panel as a view of it would show it, with its checkout's current file tabs. */
+function putWorkspace<S extends Pick<RightPanelStoreData, "workspacesByCheckout">>(
+  state: S,
+  { id, environmentId, projectId, cwd, name, createdAt, chatKeys }: PanelWorkspace,
+): S {
+  const checkout = rightPanelCheckoutKey(environmentId, cwd);
+  const workspace = { id, environmentId, projectId, cwd, name, createdAt, chatKeys };
+  return {
+    ...state,
+    workspacesByCheckout: { ...state.workspacesByCheckout, [checkout]: workspace },
+  };
+}
+
+/** A workspace's main column holds its files; everything else opens in its side panel. */
+export function isWorkspaceMainSurface(surface: RightPanelSurface): boolean {
+  return surface.kind === "file" || surface.kind === "files";
+}
+
+/**
+ * A workspace's panel: `activeSurfaceId` is the file its main column shows, never empty, and
+ * `sideSurfaceId` is the side panel's tab, which `isOpen` shows.
+ */
+function arrangedForWorkspace(
+  current: ThreadRightPanelState,
+  fallback: string | null = null,
+): ThreadRightPanelState {
+  let next = current;
+  const active = next.surfaces.find((surface) => surface.id === next.activeSurfaceId);
+  if (active && !isWorkspaceMainSurface(active)) {
+    const alreadyChosen = next.sideChosen === true && next.sideSurfaceId === active.id;
+    next = {
+      ...next,
+      sideSurfaceId: active.id,
+      sideChosen: true,
+      isOpen: alreadyChosen ? next.isOpen : true,
+      activeSurfaceId: null,
+    };
+  }
+  if (
+    next.sideSurfaceId !== undefined &&
+    !next.surfaces.some((surface) => surface.id === next.sideSurfaceId)
+  ) {
+    // Closing a side tab shows the one opened before it, or closes the side panel.
+    const previous = next.surfaces.findLast((surface) => !isWorkspaceMainSurface(surface));
+    const { sideSurfaceId: _closed, sideChosen, ...rest } = next;
+    next = previous
+      ? { ...rest, sideSurfaceId: previous.id, ...(sideChosen ? { sideChosen } : {}) }
+      : { ...rest, isOpen: false };
+  }
+  if (!next.surfaces.some(isWorkspaceMainSurface)) {
+    next = { ...next, surfaces: [...next.surfaces, singletonSurface("files")] };
+  }
+  const main = next.surfaces.filter(isWorkspaceMainSurface);
+  const activeSurfaceId =
+    (
+      main.find((surface) => surface.id === next.activeSurfaceId) ??
+      main.find((surface) => surface.id === fallback) ??
+      main.at(-1)
+    )?.id ?? null;
+  return next.activeSurfaceId === activeSurfaceId ? next : { ...next, activeSurfaceId };
+}
+
+const EMPTY_WORKSPACE_STATE = arrangedForWorkspace(EMPTY_THREAD_STATE);
+
+/** `panelKey` and every other panel with a tab `ownerKey`'s thread owns. */
+function panelsHoldingOwner(state: RightPanelStoreData, panelKey: string, ownerKey: string) {
+  return [
+    panelKey,
+    ...Object.entries(state.byThreadKey).flatMap(([key, panel]) =>
+      key !== panelKey &&
+      panel.surfaces.some((surface) => "owner" in surface && surface.owner === ownerKey)
+        ? [key]
+        : [],
+    ),
+  ];
+}
+
+/** The tab beside the chat, or null while the panel is closed: a workspace's side tab. */
+function shownPanelSurface(
+  panelKey: string,
+  panel: ThreadRightPanelState,
+): RightPanelSurface | null {
+  if (!panel.isOpen) return null;
+  const id = isWorkspaceLayoutKey(panelKey) ? panel.sideSurfaceId : panel.activeSurfaceId;
+  return panel.surfaces.find((surface) => surface.id === id) ?? null;
+}
+
+/** The one tab a window too narrow for a workspace's columns shows: the one chosen last. */
+export function narrowSurfaceId(state: ThreadRightPanelState): string | null {
+  return state.sideChosen ? (state.sideSurfaceId ?? state.activeSurfaceId) : state.activeSurfaceId;
+}
+
+function updatedInWorkspace(
+  shown: ThreadRightPanelState,
+  updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+  byUser: boolean,
+): ThreadRightPanelState {
+  // The user's updates see the tab chosen last as the active one, so choosing main's file again
+  // counts. Automatic ones see main's file, so a rename can follow it.
+  const chosen = byUser ? narrowSurfaceId(shown) : shown.activeSurfaceId;
+  const current = chosen === shown.activeSurfaceId ? shown : { ...shown, activeSurfaceId: chosen };
+  let updated = updater(current);
+  if (updated === current) return shown;
+  // Opening a file needs the sheet on a narrow screen. In columns it is already visible in
+  // main, so leave the side panel closed unless the user explicitly toggled it.
+  if (
+    !shown.isOpen &&
+    updated.isOpen &&
+    (updated.activeSurfaceId !== chosen || updated.surfaces !== current.surfaces) &&
+    updated.surfaces.some(
+      (tab) => tab.id === updated.activeSurfaceId && isWorkspaceMainSurface(tab),
+    ) &&
+    (typeof window === "undefined" ||
+      !readRightPanelSheetLayout(focusedThreadPopout()?.window ?? window))
+  ) {
+    updated = { ...updated, isOpen: false };
+  }
+  // Main keeps its file, or shows the nearest one left when that closed.
+  const mainIndex = shown.surfaces.findIndex((surface) => surface.id === shown.activeSurfaceId);
+  const survives = (id: string | null) => updated.surfaces.some((surface) => surface.id === id);
+  const main =
+    [...shown.surfaces.slice(mainIndex), ...shown.surfaces.slice(0, mainIndex).toReversed()].find(
+      (surface) => isWorkspaceMainSurface(surface) && survives(surface.id),
+    )?.id ?? null;
+  const active = updated.surfaces.find((surface) => surface.id === updated.activeSurfaceId);
+  if (!byUser || !shown.sideChosen || !active || !isWorkspaceMainSurface(active)) {
+    return arrangedForWorkspace(updated, main);
+  }
+  // Closing the chosen side tab picks a neighbour, which must not switch main's file.
+  if (!survives(chosen)) return arrangedForWorkspace({ ...updated, activeSurfaceId: null }, main);
+  const { sideChosen: _chosen, ...rest } = updated;
+  return arrangedForWorkspace(rest, main);
+}
+
+/**
+ * The panel stored under `threadKey` as a view of it would show it: arranged for a workspace, or
+ * with its checkout's current file tabs.
+ */
 const shownThreadState = (state: RightPanelStoreData, threadKey: string): ThreadRightPanelState => {
   const thread = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  if (isWorkspaceLayoutKey(threadKey)) return arrangedForWorkspace(thread);
   const checkout = state.checkoutByThreadKey[threadKey];
-  return checkout === undefined
-    ? thread
-    : withCheckoutFiles(thread, state.fileTabsByCheckout[checkout] ?? NO_FILE_TABS);
+  if (checkout === undefined) return thread;
+  return withCheckoutFiles(thread, state.fileTabsByCheckout[checkout] ?? NO_FILE_TABS);
 };
 
 const updateThread = (
   state: RightPanelStoreData,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+  byUser = false,
 ): RightPanelStoreData => {
   const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   const checkout = state.checkoutByThreadKey[threadKey];
   const openFiles =
     checkout === undefined ? undefined : (state.fileTabsByCheckout[checkout] ?? NO_FILE_TABS);
+  const inWorkspace = isWorkspaceLayoutKey(threadKey);
   // Another thread can have changed the checkout's tabs since this one was last shown.
-  const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, () =>
-    updater(shownThreadState(state, threadKey)),
-  );
+  const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, () => {
+    const shown = shownThreadState(state, threadKey);
+    return inWorkspace ? updatedInWorkspace(shown, updater, byUser) : updater(shown);
+  });
   const next = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   let { fileTabsByCheckout } = state;
   if (checkout !== undefined && openFiles !== undefined) {
@@ -758,15 +1079,24 @@ const updateThread = (
     threadPanelVisibilityByThreadKey,
     fileTabsByCheckout,
     checkoutByThreadKey: state.checkoutByThreadKey,
+    workspacesByCheckout: state.workspacesByCheckout,
   };
 };
+
+/** The key of the panel `threadKey` shows: its workspace's layout for a workspace chat. */
+const panelKeyOf = (state: Pick<RightPanelStoreData, "workspacesByCheckout">, threadKey: string) =>
+  layoutKeyOf(state.workspacesByCheckout, threadKey);
+
+/** `ownerKey` as the owner of a resource shown in `panelKey`'s panel: absent when it is that one. */
+const ownerIn = (panelKey: string, ownerKey: string): string | undefined =>
+  ownerKey === panelKey || isWorkspaceLayoutKey(ownerKey) ? undefined : ownerKey;
 
 const automaticUpdate = (
   state: RightPanelStoreState,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, updater),
+  ...updateThread(state, panelKeyOf(state, threadKey), updater),
 });
 
 // A side chat pane has no panel of its own, so its panel actions open in its parent's panel.
@@ -781,10 +1111,34 @@ export function hostRightPanel(guest: ScopedThreadRef, host: ScopedThreadRef): (
   };
 }
 
-/** The thread whose panel shows `ref`'s panel actions, so it also owns their browser tabs. */
-export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
+/** The thread whose panel shows `ref` as a side chat, or `ref` itself. */
+export function sideChatHostRef(ref: ScopedThreadRef): ScopedThreadRef {
   return panelHosts.get(scopedThreadKey(ref)) ?? ref;
 }
+
+/**
+ * The panel that shows `ref`'s panel actions: its host's, or its workspace's layout. A layout names
+ * no thread, so a browser tab or device opened there belongs to `sideChatHostRef(ref)`.
+ */
+export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
+  const host = sideChatHostRef(ref);
+  return selectWorkspacePanelRef(useRightPanelStore.getState().workspacesByCheckout, host) ?? host;
+}
+
+/** The thread acting through `guestKey`: a side chat pane acts as the chat that shows it. */
+const actingKeyOf = (guestKey: string): string => {
+  const host = panelHosts.get(guestKey);
+  return host === undefined ? guestKey : scopedThreadKey(host);
+};
+
+/** The owner to record on a resource `ref`'s thread opens in the panel it shows, if not that one. */
+const actingOwner = (state: RightPanelStoreData, ref: ScopedThreadRef): string | undefined => {
+  const acting = actingKeyOf(scopedThreadKey(ref));
+  return ownerIn(panelKeyOf(state, acting), acting);
+};
+
+// The thread that closed a view in each panel, whose panel reopening it returns to.
+const closingThreadByPanelKey = new Map<string, string>();
 
 // A thread shown without its side panel, as in a workflow run, has it on its own page.
 const panelPages = new Map<string, () => void>();
@@ -835,9 +1189,8 @@ const userAction = (
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView = false,
 ): Partial<RightPanelStoreState> => {
-  const host = panelHosts.get(guestKey);
-  const threadKey = host === undefined ? guestKey : scopedThreadKey(host);
-  return userActionOnThread(state, threadKey, updater, closesView);
+  const acting = actingKeyOf(guestKey);
+  return userActionOnThread(state, panelKeyOf(state, acting), updater, closesView, acting);
 };
 
 const userActionOnThread = (
@@ -845,25 +1198,32 @@ const userActionOnThread = (
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
+  acting = threadKey,
 ): Partial<RightPanelStoreState> => {
-  const updated = updateThread(state, threadKey, (current) => {
-    const next = updater(current);
-    if (next === current) return current;
-    const removedDevices = current.surfaces.filter(
-      (surface) =>
-        surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
-    );
-    if (removedDevices.length === 0) return next;
-    return {
-      ...next,
-      dismissedDeviceSurfaceIds: [
-        ...new Set([
-          ...(next.dismissedDeviceSurfaceIds ?? []),
-          ...removedDevices.map((surface) => surface.id),
-        ]),
-      ],
-    };
-  });
+  if (closesView) closingThreadByPanelKey.set(threadKey, acting);
+  const updated = updateThread(
+    state,
+    threadKey,
+    (current) => {
+      const next = updater(current);
+      if (next === current) return current;
+      const removedDevices = current.surfaces.filter(
+        (surface) =>
+          surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
+      );
+      if (removedDevices.length === 0) return next;
+      return {
+        ...next,
+        dismissedDeviceSurfaceIds: [
+          ...new Set([
+            ...(next.dismissedDeviceSurfaceIds ?? []),
+            ...removedDevices.map((surface) => surface.id),
+          ]),
+        ],
+      };
+    },
+    true,
+  );
   const nextThread = updated.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   if (
     !openingInPlace &&
@@ -871,7 +1231,7 @@ const userActionOnThread = (
     nextThread.isOpen &&
     updated.byThreadKey[threadKey] !== state.byThreadKey[threadKey]
   ) {
-    openedPanelPage = panelPages.get(threadKey);
+    openedPanelPage = panelPages.get(threadKey) ?? panelPages.get(acting);
   }
   const threadPanelVisibilityByThreadKey =
     nextThread.isOpen && !closesView
@@ -885,6 +1245,7 @@ const userActionOnThread = (
   return {
     byThreadKey: updated.byThreadKey,
     fileTabsByCheckout: updated.fileTabsByCheckout,
+    workspacesByCheckout: updated.workspacesByCheckout,
     threadPanelVisibilityByThreadKey,
     userActionRevisionByThreadKey: {
       ...state.userActionRevisionByThreadKey,
@@ -1005,6 +1366,7 @@ export function migratePersistedRightPanelState(
       threadPanelVisibilityByThreadKey: {},
       fileTabsByCheckout: {},
       checkoutByThreadKey: {},
+      workspacesByCheckout: {},
     };
   }
   const saved = persistedState as Partial<RightPanelStoreData>;
@@ -1107,6 +1469,10 @@ export function migratePersistedRightPanelState(
                           ...(typeof environmentId === "string" ? { environmentId } : {}),
                         }),
                       ];
+                    }
+                    if ("owner" in surface && typeof surface.owner !== "string") {
+                      const { owner: _invalid, ...rest } = surface;
+                      surface = rest;
                     }
                     if (surface.kind === "canvas") {
                       return typeof surface.canvasId === "string" &&
@@ -1231,8 +1597,13 @@ export function migratePersistedRightPanelState(
                       }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
+                  ...(validThreadState?.chatHidden === true ? { chatHidden: true as const } : {}),
+                  ...(validThreadState?.sideChosen === true ? { sideChosen: true as const } : {}),
                   ...(validThreadState?.panelPrimary === true
                     ? { panelPrimary: true as const }
+                    : {}),
+                  ...(typeof validThreadState?.sideSurfaceId === "string"
+                    ? { sideSurfaceId: validThreadState.sideSurfaceId }
                     : {}),
                   ...(validThreadState?.omitsOpenFile === true
                     ? { omitsOpenFile: true as const }
@@ -1257,11 +1628,50 @@ export function migratePersistedRightPanelState(
           }),
         )
       : {};
+  const fileTabsByCheckout = saved.fileTabsByCheckout ?? {};
+  const checkoutByThreadKey = { ...saved.checkoutByThreadKey };
+  // Version 21 moved workspaces to the server, whose ids earlier ones lack.
+  const savedWorkspaces =
+    version < 21
+      ? []
+      : Object.entries(
+          (saved.workspacesByCheckout ?? {}) as Record<
+            string,
+            PanelWorkspace & { readonly panelKey?: unknown }
+          >,
+        ).filter(
+          ([, workspace]) =>
+            typeof workspace?.id === "string" &&
+            typeof workspace.environmentId === "string" &&
+            Array.isArray(workspace.chatKeys),
+        );
+  const workspacesByCheckout: Record<string, PanelWorkspace> = {};
+  for (const [checkout, { panelKey, ...workspace }] of savedWorkspaces) {
+    workspacesByCheckout[checkout] = workspace;
+    // Before 22 a workspace's panel was its first chat's, with that checkout's file tabs.
+    const panel = typeof panelKey === "string" ? byThreadKey[panelKey] : undefined;
+    const layoutKey = scopedThreadKey(workspaceLayoutRef(workspace));
+    if (typeof panelKey !== "string" || panel === undefined || layoutKey in byThreadKey) continue;
+    const panelCheckout = checkoutByThreadKey[panelKey];
+    const shown =
+      panelCheckout === undefined
+        ? panel
+        : withCheckoutFiles(panel, fileTabsByCheckout[panelCheckout] ?? NO_FILE_TABS);
+    byThreadKey[layoutKey] = {
+      ...shown,
+      surfaces: shown.surfaces.map((surface) =>
+        ownsResource(surface) ? withOwner(surface, surface.owner ?? panelKey) : surface,
+      ),
+    };
+    delete byThreadKey[panelKey];
+    delete checkoutByThreadKey[panelKey];
+  }
   return {
     byThreadKey,
     threadPanelVisibilityByThreadKey,
-    fileTabsByCheckout: saved.fileTabsByCheckout ?? {},
-    checkoutByThreadKey: saved.checkoutByThreadKey ?? {},
+    fileTabsByCheckout,
+    checkoutByThreadKey,
+    workspacesByCheckout,
   };
 }
 
@@ -1296,10 +1706,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       byThreadKey: {},
       fileTabsByCheckout: {},
       checkoutByThreadKey: {},
+      workspacesByCheckout: {},
       pendingMaximizeThreadKey: null,
-      requestMaximize: (ref) => set({ pendingMaximizeThreadKey: scopedThreadKey(ref) }),
+      requestMaximize: (ref) =>
+        set((state) => ({ pendingMaximizeThreadKey: panelKeyOf(state, scopedThreadKey(ref)) })),
       consumeMaximizeRequest: (ref) => {
-        if (get().pendingMaximizeThreadKey !== scopedThreadKey(ref)) return false;
+        const state = get();
+        if (state.pendingMaximizeThreadKey !== panelKeyOf(state, scopedThreadKey(ref)))
+          return false;
         set({ pendingMaximizeThreadKey: null });
         return true;
       },
@@ -1307,14 +1721,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},
       terminalObservationsByThreadKey: {},
-      getUserActionRevision: (ref) =>
-        get().userActionRevisionByThreadKey[scopedThreadKey(ref)] ?? 0,
+      // Counted per panel, so every chat of a workspace sees a choice made in its shared one.
+      getUserActionRevision: (ref) => {
+        const state = get();
+        return state.userActionRevisionByThreadKey[panelKeyOf(state, scopedThreadKey(ref))] ?? 0;
+      },
       markUserAction: (ref) => {
         const revision = get().getUserActionRevision(ref) + 1;
         set((state) => ({
           userActionRevisionByThreadKey: {
             ...state.userActionRevisionByThreadKey,
-            [scopedThreadKey(ref)]: revision,
+            [panelKeyOf(state, scopedThreadKey(ref))]: revision,
           },
         }));
         return revision;
@@ -1323,68 +1740,86 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         let opened = false;
         set((state) => {
           const threadKey = scopedThreadKey(ref);
+          const panelKey = panelKeyOf(state, threadKey);
+          // The offer opens in the panel the thread shows; what it offered stays the thread's
+          // own, so each chat of a workspace offers its own turns once.
+          const offered = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+          const panel = shownThreadState(state, panelKey);
+          const shown = shownPanelSurface(panelKey, panel);
+          const unchosen =
+            (state.userActionRevisionByThreadKey[panelKey] ?? 0) === expectedUserActionRevision;
+          const offer = (
+            record: Pick<
+              ThreadRightPanelState,
+              "proactiveDiffTurnId" | "proactiveSubagentsKey" | "proactivePullRequestsKey"
+            >,
+            surface: RightPanelSurface | null,
+            activate = true,
+          ) => {
+            const next =
+              surface === null
+                ? state
+                : updateThread(state, panelKey, (current) =>
+                    upsertSurface(current, surface, activate),
+                  );
+            return {
+              ...next,
+              byThreadKey: updateThreadStateMap(next.byThreadKey, threadKey, (current) => ({
+                ...current,
+                ...record,
+              })),
+            };
+          };
           if (request.kind === "diff") {
-            const current = selectThreadRightPanelState(state.byThreadKey, ref);
-            if (current.proactiveDiffTurnId === request.turnId) return state;
-            const activePanel = selectActiveRightPanel(state.byThreadKey, ref);
-            const pullRequestActive =
-              activePanel === "pull-request" || activePanel === "pull-requests";
+            if (offered.proactiveDiffTurnId === request.turnId) return state;
             opened =
-              (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
-                expectedUserActionRevision &&
-              activePanel !== "diff" &&
-              !pullRequestActive;
+              unchosen &&
+              shown?.kind !== "diff" &&
+              shown?.kind !== "pull-request" &&
+              shown?.kind !== "pull-requests";
             // Record the offer even when refused, so a revisit does not retry this turn.
-            return automaticUpdate(state, threadKey, (thread) => ({
-              ...(opened ? upsertSurface(thread, singletonSurface("diff")) : thread),
-              proactiveDiffTurnId: request.turnId,
-            }));
+            return offer(
+              { proactiveDiffTurnId: request.turnId },
+              opened ? singletonSurface("diff") : null,
+            );
           }
           if (request.kind === "subagents") {
-            const current = selectThreadRightPanelState(state.byThreadKey, ref);
-            if (subagentsKeyAlreadySeen(current.proactiveSubagentsKey, request.key)) {
+            if (subagentsKeyAlreadySeen(offered.proactiveSubagentsKey, request.key)) {
               // Keep a seen child's new aliases, so it stays seen once its older records drop out.
-              const merged = mergeSubagentsKeys(current.proactiveSubagentsKey, request.key);
-              if (merged === current.proactiveSubagentsKey) return state;
-              return automaticUpdate(state, threadKey, (thread) => ({
-                ...thread,
-                proactiveSubagentsKey: merged,
-              }));
+              const merged = mergeSubagentsKeys(offered.proactiveSubagentsKey, request.key);
+              if (merged === offered.proactiveSubagentsKey) return state;
+              return offer({ proactiveSubagentsKey: merged }, null);
             }
             const alreadyInSurfaces =
               !activateExisting &&
-              current.isOpen &&
-              current.surfaces.some((entry) => entry.id === "subagents");
-            opened =
-              (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
-                expectedUserActionRevision && !alreadyInSurfaces;
+              panel.isOpen &&
+              panel.surfaces.some((entry) => entry.id === "subagents");
+            opened = unchosen && !alreadyInSurfaces;
             // Activating would unmount a side thread's composer mid-keystroke, so the tab joins behind it.
-            const activate =
-              request.activeThreadYields === true ||
-              !current.isOpen ||
-              current.surfaces.find((entry) => entry.id === current.activeSurfaceId)?.kind !==
-                "thread";
+            const activate = request.activeThreadYields === true || shown?.kind !== "thread";
             // Record the union of offered ids even when refused, so an omitted child shrinking the key does not reopen.
-            return automaticUpdate(state, threadKey, (thread) => ({
-              ...(opened ? upsertSurface(thread, singletonSurface("subagents"), activate) : thread),
-              proactiveSubagentsKey: mergeSubagentsKeys(thread.proactiveSubagentsKey, request.key),
-            }));
+            return offer(
+              {
+                proactiveSubagentsKey: mergeSubagentsKeys(
+                  offered.proactiveSubagentsKey,
+                  request.key,
+                ),
+              },
+              opened ? singletonSurface("subagents") : null,
+              activate,
+            );
           }
-          const current = selectThreadRightPanelState(state.byThreadKey, ref);
           const offerKey =
             request.kind === "pull-requests" ? (request.key ?? request.id) : request.id;
-          if (!activateExisting && current.proactivePullRequestsKey === offerKey) return state;
+          if (!activateExisting && offered.proactivePullRequestsKey === offerKey) return state;
           // Keep an existing PR tab where the user left it when revisiting a thread.
           opened =
-            (state.userActionRevisionByThreadKey[threadKey] ?? 0) === expectedUserActionRevision &&
-            (activateExisting || !current.surfaces.some((entry) => entry.id === request.id));
+            unchosen &&
+            (activateExisting || !panel.surfaces.some((entry) => entry.id === request.id));
           const surface: RightPanelSurface =
             request.kind === "pull-requests" ? { id: request.id, kind: request.kind } : request;
           // Record the offer even when refused, so a revisit does not reopen a closed tab.
-          return automaticUpdate(state, threadKey, (thread) => ({
-            ...(opened ? upsertSurface(thread, surface) : thread),
-            proactivePullRequestsKey: offerKey,
-          }));
+          return offer({ proactivePullRequestsKey: offerKey }, opened ? surface : null);
         });
         return opened;
       },
@@ -1399,12 +1834,29 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }),
         );
       },
-      openCanvas: (ref, canvas, saved) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(current, canvasSurface(canvas, saved)),
-          ),
-        ),
+      openCanvas: (ref, canvas, saved, owner) =>
+        set((state) => {
+          const acting = actingKeyOf(scopedThreadKey(ref));
+          const panelKey = panelKeyOf(state, acting);
+          const surface = canvasSurface(
+            canvas,
+            saved,
+            ownerIn(panelKey, owner === undefined ? acting : scopedThreadKey(owner)),
+          );
+          return userAction(state, scopedThreadKey(ref), (current) => {
+            const existing = current.surfaces.find((entry) => entry.id === surface.id);
+            if (existing?.kind !== "canvas" || existing.owner === surface.owner) {
+              return upsertSurface(current, surface);
+            }
+            return upsertSurface(
+              {
+                ...current,
+                surfaces: current.surfaces.map((entry) => (entry === existing ? surface : entry)),
+              },
+              surface,
+            );
+          });
+        }),
       renameCanvas: (ref, surfaceId, title) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({
@@ -1418,67 +1870,95 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       reconcileCanvases: (ref, canvases, autoOpen) =>
         set((state) => {
-          const threadKey = scopedThreadKey(ref);
-          const current = selectThreadRightPanelState(state.byThreadKey, ref);
+          const ownerKey = scopedThreadKey(ref);
+          if (isWorkspaceLayoutKey(ownerKey)) return state;
           const listed = new Map(canvases.map((canvas) => [canvas.id, canvas]));
-          const deleted = new Set<string>();
-          let changed = false;
-          const surfaces = current.surfaces.map((surface) => {
-            if (surface.kind !== "canvas") return surface;
-            const canvas = listed.get(surface.canvasId);
-            if (!canvas) {
-              if (surface.saved) deleted.add(surface.id);
-              return surface;
-            }
-            if (surface.saved && surface.title === canvas.title) return surface;
-            changed = true;
-            return canvasSurface(canvas, true);
-          });
-          const offered = new Set(current.offeredCanvasIds);
-          const offers = autoOpen
-            ? canvases.filter(({ id, createdBy }) => createdBy === "agent" && !offered.has(id))
-            : [];
-          if (!changed && deleted.size === 0 && offers.length === 0) return state;
-          // Replacing a side thread's tab would unmount its composer mid-keystroke.
-          const activate =
-            !current.isOpen ||
-            current.surfaces.find(({ id }) => id === current.activeSurfaceId)?.kind !== "thread";
-          const newest = offers.at(-1);
-          return automaticUpdate(state, threadKey, (thread) => {
-            const next = withoutSurfaces({ ...thread, surfaces }, deleted);
-            return newest === undefined
-              ? next
-              : {
-                  ...upsertSurface(next, canvasSurface(newest, true), activate),
-                  offeredCanvasIds: [...offered, ...offers.map(({ id }) => id)],
-                };
-          });
+          const panelKey = panelKeyOf(state, ownerKey);
+          let next: RightPanelStoreData = state;
+          for (const key of panelsHoldingOwner(state, panelKey, ownerKey)) {
+            const current = shownThreadState(next, key);
+            const owned = (surface: RightPanelSurface): surface is CanvasSurface =>
+              surface.kind === "canvas" && (surface.owner ?? key) === ownerKey;
+            const deleted = new Set<string>();
+            let changed = false;
+            const surfaces = current.surfaces.map((surface) => {
+              if (!owned(surface)) return surface;
+              const canvas = listed.get(surface.canvasId);
+              if (!canvas) {
+                if (surface.saved) deleted.add(surface.id);
+                return surface;
+              }
+              if (surface.saved && surface.title === canvas.title) return surface;
+              changed = true;
+              return canvasSurface(canvas, true, surface.owner);
+            });
+            const offered = new Set(current.offeredCanvasIds);
+            const offers =
+              autoOpen && key === panelKey
+                ? canvases.filter(({ id, createdBy }) => createdBy === "agent" && !offered.has(id))
+                : [];
+            if (!changed && deleted.size === 0 && offers.length === 0) continue;
+            // Replacing a side thread's tab would unmount its composer mid-keystroke.
+            const activate = shownPanelSurface(key, current)?.kind !== "thread";
+            const newest = offers.at(-1);
+            next = updateThread(next, key, (thread) => {
+              const reconciled = withoutSurfaces({ ...thread, surfaces }, deleted);
+              return newest === undefined
+                ? reconciled
+                : {
+                    ...upsertSurface(
+                      reconciled,
+                      canvasSurface(newest, true, ownerIn(key, ownerKey)),
+                      activate,
+                    ),
+                    offeredCanvasIds: [...offered, ...offers.map(({ id }) => id)],
+                  };
+            });
+          }
+          return next;
         }),
-      openDevice: (ref, target, automatic = false) =>
-        set((state) =>
-          (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
-            const id = deviceSurfaceId(target);
-            if (automatic && current.dismissedDeviceSurfaceIds?.includes(id)) return current;
-            const surface: RightPanelSurface = { id, kind: "device", target };
-            const existing = current.surfaces.find((entry) => entry.id === id);
-            const surfaces = existing
-              ? current.surfaces.filter((entry) => entry.id !== "device")
-              : current.surfaces.map((entry) => (entry.id === "device" ? surface : entry));
-            return upsertSurface(
-              {
-                ...current,
-                surfaces,
-                dismissedDeviceSurfaceIds: (current.dismissedDeviceSurfaceIds ?? []).filter(
-                  (entry) => entry !== id,
-                ),
-              },
-              existing ?? surface,
-            );
-          }),
-        ),
+      openDevice: (ref, target, automatic = false, owner) =>
+        set((state) => {
+          const acting = automatic ? scopedThreadKey(ref) : actingKeyOf(scopedThreadKey(ref));
+          const ownerKey = ownerIn(
+            panelKeyOf(state, acting),
+            owner === undefined ? acting : scopedThreadKey(owner),
+          );
+          return (automatic ? automaticUpdate : userAction)(
+            state,
+            scopedThreadKey(ref),
+            (current) => {
+              const id = deviceSurfaceId(target);
+              if (automatic && current.dismissedDeviceSurfaceIds?.includes(id)) return current;
+              const surface = withOwner({ id, kind: "device", target }, ownerKey);
+              // The session is the latest opener's, so the tab follows it.
+              const existing = current.surfaces.find(
+                (entry): entry is Extract<RightPanelSurface, { kind: "device" }> =>
+                  entry.id === id && entry.kind === "device",
+              );
+              const surfaces = existing
+                ? current.surfaces.flatMap((entry) =>
+                    entry.id === "device"
+                      ? []
+                      : [entry === existing ? withOwner(entry, ownerKey) : entry],
+                  )
+                : current.surfaces.map((entry) => (entry.id === "device" ? surface : entry));
+              return upsertSurface(
+                {
+                  ...current,
+                  surfaces,
+                  dismissedDeviceSurfaceIds: (current.dismissedDeviceSurfaceIds ?? []).filter(
+                    (entry) => entry !== id,
+                  ),
+                },
+                existing ?? surface,
+              );
+            },
+          );
+        }),
       openThread: (ref, threadId) =>
         set((state) =>
-          rightPanelHostRef(ref).threadId === threadId
+          sideChatHostRef(ref).threadId === threadId
             ? state
             : userAction(state, scopedThreadKey(ref), (current) =>
                 upsertSurface(current, threadSurface(threadId)),
@@ -1545,7 +2025,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openBrowser: (ref, tabId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const surface = browserSurface(tabId);
+            const surface = browserSurface(tabId, actingOwner(state, ref));
             const withoutPlaceholder = tabId
               ? current.surfaces.filter((entry) => entry.id !== "browser:new")
               : current.surfaces;
@@ -1612,7 +2092,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
         set((state) => {
-          const threadKey = scopedThreadKey(ref);
+          const threadKey = panelKeyOf(state, scopedThreadKey(ref));
           const existing = state.byThreadKey[threadKey]?.surfaces.find(
             (surface) => surface.id === surfaceId,
           );
@@ -1629,7 +2109,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         }),
       settlePullRequestReveal: (ref, surfaceId, revealUrl) =>
         set((state) => {
-          const threadKey = scopedThreadKey(ref);
+          const threadKey = panelKeyOf(state, scopedThreadKey(ref));
           const existing = state.byThreadKey[threadKey]?.surfaces.find(
             (surface) => surface.id === surfaceId,
           );
@@ -1898,7 +2378,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       moveSurface: (ref, surfaceId, toIndex) =>
         set((state) =>
-          updateThread(state, scopedThreadKey(ref), (current) => {
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
             const fromIndex = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (fromIndex < 0 || fromIndex === toIndex) return current;
             const surfaces = [...current.surfaces];
@@ -1908,7 +2388,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       moveSurfaces: (ref, surfaceIds, targetId) =>
         set((state) =>
-          updateThread(state, scopedThreadKey(ref), (current) => {
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
             const movingIds = new Set(surfaceIds);
             if (movingIds.has(targetId)) return current;
             const firstIndex = current.surfaces.findIndex((surface) => movingIds.has(surface.id));
@@ -1931,60 +2411,73 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds, openerTabIds) => {
         const state = get();
-        const next = automaticUpdate(state, scopedThreadKey(ref), (current) => {
-          const validIds = new Set(tabIds.map((tabId) => `browser:${tabId}`));
-          const kept = current.surfaces.filter(
-            (surface) =>
-              surface.kind !== "preview" ||
-              (surface.id !== "browser:new" && validIds.has(surface.id)),
-          );
-          const knownIds = new Set(kept.map((surface) => surface.id));
-          const added = tabIds
-            .filter((tabId) => !knownIds.has(`browser:${tabId}`) && !hiddenTabIds?.has(tabId))
-            .map((tabId) => browserSurface(tabId));
-          if (
-            kept.length === current.surfaces.length &&
-            added.length === 0 &&
-            (current.surfaces.length === 0
-              ? current.activeSurfaceId === null
-              : current.surfaces.some((surface) => surface.id === current.activeSurfaceId))
-          ) {
-            return current;
-          }
-          const surfaces = [...kept, ...added];
-          const activeStillExists = surfaces.some(
-            (surface) => surface.id === current.activeSurfaceId,
-          );
-          const closedActive = current.surfaces.find(
-            (surface) => surface.id === current.activeSurfaceId,
-          );
-          const openerTabId =
-            closedActive?.kind === "preview" && closedActive.resourceId
-              ? openerTabIds?.get(closedActive.resourceId)
-              : undefined;
-          const fallbackBrowser =
-            surfaces.find(
-              (surface) => surface.kind === "preview" && surface.resourceId === openerTabId,
-            ) ?? surfaces.find((surface) => surface.kind === "preview");
-          // A closed session tab was the last surface: hide the panel rather than leave it on
-          // the empty picker, as a user close would. A dropped `browser:new` placeholder does not count.
-          const closedLastSessionTab =
-            surfaces.length === 0 &&
-            current.surfaces.some((surface) => surface.kind === "preview" && surface.resourceId);
-          return {
-            ...current,
-            isOpen: closedLastSessionTab ? false : current.isOpen,
-            surfaces,
-            activeSurfaceId: activeStillExists
-              ? current.activeSurfaceId
-              : (fallbackBrowser?.id ?? surfaces[0]?.id ?? null),
-          };
-        });
+        const ownerKey = scopedThreadKey(ref);
+        if (isWorkspaceLayoutKey(ownerKey)) return;
+        const panelKey = panelKeyOf(state, ownerKey);
+        const validIds = new Set(tabIds.map((tabId) => `browser:${tabId}`));
+        let next: RightPanelStoreData = state;
+        for (const key of panelsHoldingOwner(state, panelKey, ownerKey)) {
+          next = updateThread(next, key, (current) => {
+            const kept = current.surfaces.filter((surface) => {
+              if (surface.kind !== "preview") return true;
+              // A workspace's new-browser tab is no one thread's.
+              if (surface.resourceId === null) return key !== ownerKey;
+              return (surface.owner ?? key) !== ownerKey || validIds.has(surface.id);
+            });
+            const knownIds = new Set(kept.map((surface) => surface.id));
+            const added =
+              key === panelKey
+                ? tabIds
+                    .filter(
+                      (tabId) => !knownIds.has(`browser:${tabId}`) && !hiddenTabIds?.has(tabId),
+                    )
+                    .map((tabId) => browserSurface(tabId, ownerIn(key, ownerKey)))
+                : [];
+            if (
+              kept.length === current.surfaces.length &&
+              added.length === 0 &&
+              (current.surfaces.length === 0
+                ? current.activeSurfaceId === null
+                : current.surfaces.some((surface) => surface.id === current.activeSurfaceId))
+            ) {
+              return current;
+            }
+            const surfaces = [...kept, ...added];
+            const activeStillExists = surfaces.some(
+              (surface) => surface.id === current.activeSurfaceId,
+            );
+            const closedActive = current.surfaces.find(
+              (surface) => surface.id === current.activeSurfaceId,
+            );
+            const openerTabId =
+              closedActive?.kind === "preview" && closedActive.resourceId
+                ? openerTabIds?.get(closedActive.resourceId)
+                : undefined;
+            const fallbackBrowser =
+              surfaces.find(
+                (surface) => surface.kind === "preview" && surface.resourceId === openerTabId,
+              ) ?? surfaces.find((surface) => surface.kind === "preview");
+            // A closed session tab was the last surface: hide the panel rather than leave it on
+            // the empty picker, as a user close would. A dropped `browser:new` placeholder does not count.
+            const closedLastSessionTab =
+              surfaces.length === 0 &&
+              current.surfaces.some((surface) => surface.kind === "preview" && surface.resourceId);
+            return {
+              ...current,
+              isOpen: closedLastSessionTab ? false : current.isOpen,
+              surfaces,
+              activeSurfaceId: activeStillExists
+                ? current.activeSurfaceId
+                : (fallbackBrowser?.id ?? surfaces[0]?.id ?? null),
+            };
+          });
+        }
         if (next.byThreadKey !== state.byThreadKey) set(next);
       },
       reconcileFileSurfaces: (ref, checkout) => {
         const state = get();
         const threadKey = scopedThreadKey(ref);
+        if (isWorkspaceLayoutKey(panelKeyOf(state, threadKey))) return;
         const { [threadKey]: previousCheckout, ...otherCheckouts } = state.checkoutByThreadKey;
         if (checkout === null) {
           // Detached first, so losing the workspace does not close the checkout's tabs elsewhere.
@@ -2067,7 +2560,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         const { [threadKey]: _previous, ...otherObservations } =
           state.terminalObservationsByThreadKey;
         set({
-          ...(next === current ? {} : automaticUpdate(state, threadKey, () => next)),
+          ...(next === current ? {} : updateThread(state, threadKey, () => next)),
           terminalObservationsByThreadKey:
             observedIds.length === 0
               ? otherObservations
@@ -2094,6 +2587,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return maximized ? { ...rest, maximized: true } : rest;
           }),
         ),
+      toggleChat: (ref) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const { maximized, chatHidden, ...rest } = current;
+            return maximized || chatHidden ? rest : { ...rest, chatHidden: true };
+          }),
+        ),
       swapPanels: (ref, inPopout) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -2112,6 +2612,43 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...opened, panelPrimary: true };
           }),
         ),
+      syncWorkspaces: (environmentId, workspaces) =>
+        set((state) => {
+          const checkouts = new Set(
+            workspaces.map(({ cwd }) => rightPanelCheckoutKey(environmentId, cwd)),
+          );
+          const kept = Object.fromEntries(
+            Object.entries(state.workspacesByCheckout).filter(
+              ([checkout, workspace]) =>
+                workspace.environmentId !== environmentId || checkouts.has(checkout),
+            ),
+          );
+          return workspaces.reduce(putWorkspace, { ...state, workspacesByCheckout: kept });
+        }),
+      startWorkspace: (workspace) => {
+        set((state) => putWorkspace(state, workspace));
+        return rightPanelCheckoutKey(workspace.environmentId, workspace.cwd);
+      },
+      addWorkspaceChat: (checkout, ref) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const workspace = state.workspacesByCheckout[checkout];
+          if (!workspace || workspace.chatKeys.includes(threadKey)) return state;
+          return putWorkspace(state, {
+            ...workspace,
+            chatKeys: [...workspace.chatKeys, threadKey],
+          });
+        }),
+      releaseWorkspaceChat: (ref) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const owner = selectWorkspaceOfThread(state.workspacesByCheckout, threadKey);
+          if (!owner) return state;
+          return putWorkspace(state, {
+            ...owner.workspace,
+            chatKeys: owner.workspace.chatKeys.filter((key) => key !== threadKey),
+          });
+        }),
       setOmitsOpenFile: (ref, omits) =>
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => {
@@ -2120,13 +2657,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }),
         ),
       moveArrangement: (from, to) => {
-        const { panelPrimary, omitsOpenFile, isOpen } = selectThreadRightPanelState(
-          get().byThreadKey,
-          from,
-        );
-        if (scopedThreadKey(from) === scopedThreadKey(to) || !(panelPrimary || omitsOpenFile)) {
-          return;
-        }
+        const state = get();
+        const fromKey = scopedThreadKey(from);
+        const toKey = scopedThreadKey(to);
+        // A workspace's arrangement is the workspace's, not a chat's to take along.
+        if (panelKeyOf(state, fromKey) !== fromKey || panelKeyOf(state, toKey) !== toKey) return;
+        const { panelPrimary, omitsOpenFile, isOpen } =
+          state.byThreadKey[fromKey] ?? EMPTY_THREAD_STATE;
+        if (fromKey === toKey || !(panelPrimary || omitsOpenFile)) return;
         set((state) => {
           const cleared = automaticUpdate(state, scopedThreadKey(from), (current) => {
             const { panelPrimary: _primary, omitsOpenFile: _omits, ...rest } = current;
@@ -2147,8 +2685,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
       },
       toggleVisibility: (ref, inPopout) => {
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+        set((state) => {
+          const inWorkspace = isWorkspaceLayoutKey(
+            panelKeyOf(state, actingKeyOf(scopedThreadKey(ref))),
+          );
+          return userAction(state, scopedThreadKey(ref), (current) => {
+            // A workspace's maximized main covers its side panel, so showing it restores the layout.
+            if (inWorkspace && current.maximized) {
+              const { maximized: _maximized, ...rest } = current;
+              return { ...rest, isOpen: true };
+            }
             // With only hidden tabs, explicitly opening the panel shows the launcher.
             if (
               inPopout &&
@@ -2159,8 +2705,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return { ...rest, isOpen: true, activeSurfaceId: null };
             }
             return { ...current, isOpen: !current.isOpen };
-          }),
-        );
+          });
+        });
       },
       setThreadPanelOpen: (ref, presentation, open) =>
         set((state) => ({
@@ -2176,8 +2722,26 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       removeThread: (ref) => {
         const threadKey = scopedThreadKey(ref);
         rightPanelStorage.forget(threadKey);
+        workspaceLayoutRefs.delete(threadKey);
+        closingThreadByPanelKey.delete(threadKey);
         set((state) => {
+          // The thread's browser tabs, devices and canvases went with it, also from other panels.
+          const owned = (surface: RightPanelSurface) =>
+            "owner" in surface && surface.owner === threadKey;
+          const holders = panelsHoldingOwner(state, threadKey, threadKey).slice(1);
+          for (const key of holders) {
+            state = {
+              ...state,
+              ...updateThread(state, key, (current) =>
+                withoutSurfaces(
+                  current,
+                  new Set(current.surfaces.filter(owned).map((surface) => surface.id)),
+                ),
+              ),
+            };
+          }
           if (
+            holders.length === 0 &&
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.checkoutByThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
@@ -2199,6 +2763,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             state.terminalObservationsByThreadKey;
           return {
             byThreadKey,
+            fileTabsByCheckout: state.fileTabsByCheckout,
             checkoutByThreadKey,
             threadPanelVisibilityByThreadKey,
             userActionRevisionByThreadKey,
@@ -2222,6 +2787,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
         fileTabsByCheckout: state.fileTabsByCheckout,
         checkoutByThreadKey: state.checkoutByThreadKey,
+        workspacesByCheckout: state.workspacesByCheckout,
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
             ([threadKey, { inlineOpen }]) =>
@@ -2254,7 +2820,8 @@ useRightPanelStore.subscribe((next, previous) => {
   if (next.closeRevisionByThreadKey === previous.closeRevisionByThreadKey) return;
   for (const [threadKey, revision] of Object.entries(next.closeRevisionByThreadKey)) {
     if (revision === previous.closeRevisionByThreadKey[threadKey]) continue;
-    const threadRef = parseScopedThreadKey(threadKey);
+    // A workspace's panel names no thread, so its tabs reopen through the chat that closed them.
+    const threadRef = parseScopedThreadKey(closingThreadByPanelKey.get(threadKey) ?? threadKey);
     if (!threadRef) continue;
     const before = shownThreadState(previous, threadKey);
     const after = next.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
@@ -2304,12 +2871,29 @@ export function withoutConversationSurfaces(state: ThreadRightPanelState): Threa
   return fallback ? { ...state, surfaces, activeSurfaceId: fallback.id } : EMPTY_THREAD_STATE;
 }
 
+/**
+ * The panel `ref` shows. A workspace chat shows its workspace's layout, read from the store's
+ * current workspaces: store selectors rerun on every change, so they see a chat join or leave.
+ */
 export function selectThreadRightPanelState(
   byThreadKey: Record<string, ThreadRightPanelState>,
   ref: ScopedThreadRef | null | undefined,
 ): ThreadRightPanelState {
   if (!ref) return EMPTY_THREAD_STATE;
-  return byThreadKey[scopedThreadKey(ref)] ?? EMPTY_THREAD_STATE;
+  const key = panelKeyOf(useRightPanelStore.getState(), scopedThreadKey(ref));
+  return (
+    byThreadKey[key] ?? (isWorkspaceLayoutKey(key) ? EMPTY_WORKSPACE_STATE : EMPTY_THREAD_STATE)
+  );
+}
+
+/** The tab beside `ref`'s chat while its panel is open: in a workspace, the side panel's. */
+export function selectShownRightPanelSurface(
+  byThreadKey: Record<string, ThreadRightPanelState>,
+  ref: ScopedThreadRef | null | undefined,
+): RightPanelSurface | null {
+  if (!ref) return null;
+  const key = panelKeyOf(useRightPanelStore.getState(), scopedThreadKey(ref));
+  return shownPanelSurface(key, byThreadKey[key] ?? EMPTY_THREAD_STATE);
 }
 
 export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {

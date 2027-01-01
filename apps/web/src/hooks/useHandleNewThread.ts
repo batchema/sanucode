@@ -3,7 +3,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatWorkspaceId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -58,6 +58,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
+import { rightPanelCheckoutKey, useRightPanelStore } from "../rightPanelStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
@@ -119,6 +120,11 @@ export function createNewThreadHandler(router: AnyRouter) {
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
        */
       group?: ThreadGroup;
+      /**
+       * Opens the workspace's own draft, a chat of it from the start. It joins the workspace on the
+       * server only when sent. An ordinary call never opens or changes it.
+       */
+      chatWorkspaceId?: ChatWorkspaceId;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -214,27 +220,36 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
+    // The project folder belongs to its workspace, so threads outside it get their own worktree.
+    const projectRootIsWorkspace =
+      project !== undefined &&
+      useRightPanelStore.getState().workspacesByCheckout[
+        rightPanelCheckoutKey(project.environmentId, project.workspaceRoot)
+      ] !== undefined;
     const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
-      resolveNewThreadEnvMode({
-        projectSettings: resolveProjectSettings(
-          targetServerSettings,
-          project?.id ?? null,
-          project,
-          projectFile,
-        ),
-        workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: environmentServerConfigs.get(projectRef.environmentId)?.newProjectsRoot,
-        projectHasThreads:
-          readThreadShells().some(
-            (thread) =>
-              thread.environmentId === projectRef.environmentId &&
-              thread.projectId === projectRef.projectId,
-          ) ||
-          readUnloadedThreadCount(
-            [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
-            [],
-          ) > 0,
-      });
+      projectRootIsWorkspace
+        ? "worktree"
+        : resolveNewThreadEnvMode({
+            projectSettings: resolveProjectSettings(
+              targetServerSettings,
+              project?.id ?? null,
+              project,
+              projectFile,
+            ),
+            workspaceRoot: project?.workspaceRoot ?? null,
+            newProjectsRoot: environmentServerConfigs.get(projectRef.environmentId)
+              ?.newProjectsRoot,
+            projectHasThreads:
+              readThreadShells().some(
+                (thread) =>
+                  thread.environmentId === projectRef.environmentId &&
+                  thread.projectId === projectRef.projectId,
+              ) ||
+              readUnloadedThreadCount(
+                [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
+                [],
+              ) > 0,
+          });
     const startFromOriginFor = (envMode: DraftThreadEnvMode) =>
       resolveNewDraftStartFromOrigin({
         envMode,
@@ -278,7 +293,11 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
     const group = options?.group;
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
+    const chatWorkspaceId = options?.chatWorkspaceId;
+    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, {
+      groupId: group?.id,
+      chatWorkspaceId,
+    });
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -356,6 +375,7 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
             // Also takes the group's current name.
             ...(group ? { group } : {}),
+            ...(chatWorkspaceId ? { chatWorkspaceId } : {}),
           },
         );
         const opened = {
@@ -386,6 +406,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
       // An open group draft stays that group's draft; an ordinary draft does not become one.
       latestActiveDraftThread.group?.id === group?.id &&
+      // Likewise a workspace's draft and an ordinary one.
+      latestActiveDraftThread.chatWorkspaceId === chatWorkspaceId &&
       latestActiveDraftThread.promotedTo == null &&
       !hasContent(currentRouteTarget.draftId)
     ) {
@@ -430,6 +452,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
+        ...(chatWorkspaceId ? { chatWorkspaceId } : {}),
       });
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);

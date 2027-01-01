@@ -104,6 +104,7 @@ import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import {
   rightPanelHostRef,
+  selectShownRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
   withoutConversationSurfaces,
@@ -585,9 +586,15 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const subagentsOpen = useRightPanelStore((state) => {
-    const stored = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
+    const host = rightPanelHostRef(ref);
+    const stored = selectThreadRightPanelState(state.byThreadKey, host);
     const panel = view !== window ? withoutConversationSurfaces(stored) : stored;
-    return panel.isOpen && panel.activeSurfaceId === "subagents";
+    // In a workspace the tab beside the chat is the side panel's, not main's file.
+    return (
+      panel.isOpen &&
+      selectShownRightPanelSurface(state.byThreadKey, host)?.id === "subagents" &&
+      panel.surfaces.some((surface) => surface.id === "subagents")
+    );
   });
   const toggleSubagents = () => {
     const panels = useRightPanelStore.getState();

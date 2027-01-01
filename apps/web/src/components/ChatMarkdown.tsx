@@ -162,7 +162,12 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
-import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "../rightPanelStore";
+import {
+  rightPanelHostRef,
+  sideChatHostRef,
+  startPanelOpen,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { FileLinkOpenerContext, openFileLinkInPanel } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -1247,7 +1252,7 @@ function useChatMarkdownState(
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
     const linkPath = fileLinkMeta.workspaceRelativePath;
     if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
-    if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
+    if (sideChatHostRef(threadRef) !== threadRef) return null;
     const found = findLatestTurnChangingFile(readThreadCheckpointSummaries(threadRef), linkPath);
     if (found === null) return null;
     return () => {

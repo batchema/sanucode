@@ -165,7 +165,8 @@ export function FilePreviewDialogHost(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const { threadRef, workspaceRoot, projectName } = props;
-  const threadKey = scopedThreadKey(threadRef);
+  // Opened under the panel's key, which in a workspace is its layout's, not the chat's.
+  const threadKey = scopedThreadKey(rightPanelHostRef(threadRef));
   const file = useThreadOverlay(filePreviewDialogAtom, threadKey);
   const open = file !== null && workspaceRoot !== undefined && projectName !== null;
   const doc = useOwnerWindow().document;

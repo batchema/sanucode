@@ -323,6 +323,8 @@ export const make = Effect.gen(function* () {
       serverBrowser: true,
       peerLinks: true,
       threadHandoffBlocked: true,
+      chatWorkspaces: true,
+      chatWorkspaceLifecycle: true,
       threadGroups: true,
       mcpModeLimitHeader: true,
       linkFence: true,

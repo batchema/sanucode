@@ -39,6 +39,7 @@
     "./git": "./src/git.ts",
     "./guestShare": "./src/guestShare.ts",
     "./guestStream": "./src/guestStream.ts",
+    "./chatWorkspace": "./src/chatWorkspace.ts",
     "./homeWidget": "./src/homeWidget.ts",
     "./ipc": "./src/ipc.ts",
     "./issue": "./src/issue.ts",

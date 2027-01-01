@@ -54,6 +54,7 @@ import * as DirectEndpoints from "../src/environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
+import * as ChatWorkspaces from "../src/chatWorkspaces.ts";
 import * as Canvases from "../src/canvas/CanvasService.ts";
 import * as HomeWidgets from "../src/homeWidgets.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
@@ -608,6 +609,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     ProjectService.layer,
     SourceControlRepositoryService.layer,
     TaskFolders.layer,
+    ChatWorkspaces.layer,
     KnownWorkspaces.layer,
     Layer.effect(
       WorkspaceEntries.WorkspaceEntries,

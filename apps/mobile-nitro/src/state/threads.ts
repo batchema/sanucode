@@ -43,6 +43,7 @@ import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts"
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { workspaceChatKeysAtom } from "./chatWorkspaces.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { freshSessionAtom, setFreshSessionPending } from "./composerDrafts.ts";
@@ -233,8 +234,7 @@ export function useSidebarRowThreadKey(openThreadKey: string | null): string | n
   );
 }
 
-/** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */
-export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
+const steadyThreadShellsAtom = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: steadyShells.snapshotAtom,
@@ -243,6 +243,18 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 }).navigationThreadShellsAtom;
+
+/**
+ * The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows, which
+ * also hold the chats of workspaces.
+ */
+export const steadyNavigationThreadShellsAtom = Atom.make((get) => {
+  const threads = get(steadyThreadShellsAtom);
+  const chatKeys = get(workspaceChatKeysAtom);
+  return chatKeys.size === 0
+    ? threads
+    : threads.filter((thread) => !chatKeys.has(`${thread.environmentId}:${thread.id}`));
+}).pipe(Atom.withLabel("nitro:inbox-threads"));
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   serverConfigValueAtom: serverEnvironment.configValueAtom,

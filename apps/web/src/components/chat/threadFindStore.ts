@@ -13,7 +13,7 @@ import {
 import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import type { ThemeAppearance } from "~/themePalette";
-import { rightPanelHostRef } from "../../rightPanelStore";
+import { rightPanelHostRef, sideChatHostRef } from "../../rightPanelStore";
 import { threadPopoutWindow } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
@@ -215,10 +215,16 @@ export function retainThreadFindForRoute(route: {
   const state = useThreadFindStore.getState();
   if (!state.threadKey && !state.seed) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
+  const panelKey = route.threadRef ? scopedThreadKey(rightPanelHostRef(route.threadRef)) : null;
   const isShown = (threadKey: string) => {
     if (threadKey === shownKey) return true;
     const ref = parseScopedThreadKey(threadKey);
-    return ref !== null && scopedThreadKey(rightPanelHostRef(ref)) === shownKey;
+    // A side chat is shown while its host's panel, a workspace's layout too, is the route's.
+    return (
+      ref !== null &&
+      sideChatHostRef(ref) !== ref &&
+      scopedThreadKey(rightPanelHostRef(ref)) === panelKey
+    );
   };
   const seed = state.seed && isShown(state.seed.threadKey) ? state.seed : null;
   if (state.threadKey && !isShown(state.threadKey)) {

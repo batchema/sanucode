@@ -181,6 +181,8 @@ vi.mock("@t3tools/client-runtime/environment", () => ({
     `${ref.environmentId}:${ref.projectId}`,
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
+  scopedThreadKey: (ref: { environmentId: string; threadId: string }) =>
+    `${ref.environmentId}:${ref.threadId}`,
 }));
 vi.mock("@t3tools/shared/projectSettings", () => ({
   resolveProjectSettings: (
@@ -396,7 +398,7 @@ describe("useNewThreadHandler with a thread group", () => {
     expect(opened?.draftId).toBe(reuses ? "draft-open" : "draft-delayed");
     expect(testState.draftStore.getDraftSessionByLogicalProjectKey).toHaveBeenLastCalledWith(
       "remote-project",
-      ask?.id,
+      { groupId: ask?.id },
     );
     const written = testState.draftStore.setLogicalProjectDraftThreadId.mock.lastCall?.[3];
     expect(written?.group).toEqual(reuses ? undefined : ask);

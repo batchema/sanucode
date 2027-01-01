@@ -4,7 +4,7 @@ import {
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
 import { useClosedViewStore } from "../closedViewStore";
@@ -18,8 +18,10 @@ import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
 import { readThreadPreviewState, setActivePreviewTab } from "../previewStateStore";
 import {
+  rightPanelHostRef,
   selectActiveRightPanelSurface,
   selectThreadRightPanelState,
+  surfaceOwnerRef,
   useRightPanelStore,
   type RightPanelSurface,
 } from "../rightPanelStore";
@@ -54,14 +56,18 @@ export function useRightPanelSurfaceClose(input: {
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
   );
 
+  // In a workspace, each browser tab belongs to the chat that opened it, not to the one closing it.
+  const previewOwnerOf = (ref: ScopedThreadRef, surface: RightPanelSurface) =>
+    surfaceOwnerRef(rightPanelHostRef(ref), surface);
   const releaseSurfaceResources = (ref: ScopedThreadRef, surface: RightPanelSurface) => {
+    const previewOwner = previewOwnerOf(ref, surface);
     // Without preview access, server state remains until an authorized close or restart.
-    if (canOperatePreview && surface.kind === "preview" && surface.resourceId) {
+    if (canOperatePreview && previewOwner && surface.kind === "preview" && surface.resourceId) {
       void closePreviewSession({
         closePreview,
-        snapshot: readThreadPreviewState(ref).sessions[surface.resourceId] ?? null,
+        snapshot: readThreadPreviewState(previewOwner).sessions[surface.resourceId] ?? null,
         tabId: surface.resourceId,
-        threadRef: ref,
+        threadRef: previewOwner,
       });
     }
     if (
@@ -98,11 +104,17 @@ export function useRightPanelSurfaceClose(input: {
     closeSurfaces: () => void,
   ) => {
     if (!threadRef) return;
-    const message = agentControlledBrowserCloseConfirmation(
-      toClose,
-      readThreadPreviewState(threadRef).desktopByTabId,
-      m,
+    const owners = new Map<string, ScopedThreadRef>();
+    for (const surface of toClose) {
+      const owner = previewOwnerOf(threadRef, surface);
+      if (owner) owners.set(scopedThreadKey(owner), owner);
+    }
+    const desktopByTabId = Object.fromEntries(
+      [...owners.values()].flatMap((owner) =>
+        Object.entries(readThreadPreviewState(owner).desktopByTabId),
+      ),
     );
+    const message = agentControlledBrowserCloseConfirmation(toClose, desktopByTabId, m);
     if (!message) {
       closeSurfaces();
       return;
@@ -139,8 +151,11 @@ export function useRightPanelSurfaceClose(input: {
       useRightPanelStore.getState().byThreadKey,
       threadRef,
     );
-    if (nextActiveSurface?.kind === "preview" && nextActiveSurface.resourceId) {
-      setActivePreviewTab(threadRef, nextActiveSurface.resourceId);
+    const nextPreviewOwner = nextActiveSurface
+      ? previewOwnerOf(threadRef, nextActiveSurface)
+      : null;
+    if (nextPreviewOwner && nextActiveSurface?.kind === "preview" && nextActiveSurface.resourceId) {
+      setActivePreviewTab(nextPreviewOwner, nextActiveSurface.resourceId);
     }
     focusPanelTerminalAfterClose(threadRef, activeSurfaceId);
   };

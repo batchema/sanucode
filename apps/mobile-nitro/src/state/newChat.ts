@@ -1,4 +1,8 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  type EnvironmentChatWorkspace,
+  workspaceOfFolder,
+} from "@t3tools/client-runtime/state/chat-workspaces";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
@@ -32,10 +36,12 @@ import {
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
+import { chatWorkspaceEnvironment } from "./chatWorkspaces.ts";
 import {
   type ComposerDraft,
   composerDraftsAtom,
   forgetNewChatTarget,
+  type NewChatWorkspace,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -71,6 +77,8 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /** The workspace the thread becomes a chat of. It then runs in that folder. */
+  readonly workspace?: NewChatWorkspace;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -157,6 +165,7 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
           environmentId: newChat.environmentId,
           projectId: newChat.projectId,
           branch: newChat.workspaceMode === "local" ? null : newChat.baseBranch,
+          workspace: newChat.workspace,
           title: newChatTitle(text, attachments),
         },
       ];
@@ -254,17 +263,29 @@ export function beginNewChatFromPullRequest(input: {
   return draft;
 }
 
+/** Opens a draft that becomes a chat of the workspace. */
+export function beginWorkspaceChat(workspace: EnvironmentChatWorkspace): void {
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...freshDraft(),
+    environmentId: workspace.environmentId,
+    projectId: workspace.projectId,
+    workspaceMode: "local",
+    workspace: { id: workspace.id, worktreePath: workspace.worktreePath },
+  });
+}
+
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
-  // A pull request belongs to the project it was opened on.
+  const { pullRequestReference, workspace, ...rest } = current;
+  // A pull request or workspace belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...(sameProject && workspace !== undefined ? { workspace } : {}),
     ...patch,
   });
 }
@@ -315,10 +336,22 @@ export function defaultNewThreadRuntimeMode(
   return projectSettingsOf(config, project).defaultRuntimeMode;
 }
 
+/** A project folder that is a workspace belongs to its chats, so other threads avoid it. */
 export function defaultWorkspaceMode(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
+  workspaces: ReadonlyArray<EnvironmentChatWorkspace>,
 ): "local" | "worktree" {
+  if (
+    project !== null &&
+    workspaceOfFolder(workspaces, {
+      environmentId: project.environmentId,
+      projectId: project.id,
+      worktreePath: null,
+    }) !== null
+  ) {
+    return "worktree";
+  }
   return projectSettingsOf(config, project).defaultThreadEnvMode === "worktree"
     ? "worktree"
     : "local";
@@ -367,9 +400,15 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const workspaceMode =
+    canWorktree && draft.workspace === undefined
+      ? (draft.workspaceMode ??
+        defaultWorkspaceMode(
+          config,
+          project,
+          appAtomRegistry.get(chatWorkspaceEnvironment.workspacesAtom),
+        ))
+      : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =
@@ -394,6 +433,7 @@ export async function startNewChat(input: {
     ...(workspaceMode === "worktree" && draft.pullRequestReference
       ? { pullRequestReference: draft.pullRequestReference }
       : {}),
+    ...(draft.workspace === undefined ? {} : { workspace: draft.workspace }),
     attachments: input.attachments,
     title,
     modelSelection,

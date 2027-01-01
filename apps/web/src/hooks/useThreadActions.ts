@@ -41,6 +41,7 @@ import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironment } from "../state/environments";
 import { environmentSummaries } from "../state/presentation";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -72,7 +73,8 @@ import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { clearThreadPreviewState } from "../previewStateStore";
-import { useRightPanelStore } from "../rightPanelStore";
+import { selectWorkspaceOfThread, useRightPanelStore } from "../rightPanelStore";
+import { openWorkspace } from "../lib/workspaces";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
@@ -332,6 +334,8 @@ function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
 
 function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
   clearThreadPreviewState(ref);
+  // First hands the shared panel to another chat when this one holds its workspace's.
+  useRightPanelStore.getState().releaseWorkspaceChat(ref);
   useRightPanelStore.getState().removeThread(ref);
   useDiffPanelStore.getState().removeThread(ref);
   usePreviewMiniPlayerStore.getState().removeThread(ref);
@@ -543,6 +547,9 @@ export function useThreadActions() {
   const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
     reportFailure: false,
   });
+  const checkRemoveWorktree = useAtomCommand(vcsEnvironment.checkRemoveWorktree, {
+    reportFailure: false,
+  });
   const loadSessionState = useAtomQueryRunner(environmentSession.sessionStateAtom, {
     reportFailure: false,
   });
@@ -616,6 +623,28 @@ export function useThreadActions() {
     return result;
   };
 
+  /** Where leaving an open workspace chat goes: the workspace's next chat, not the thread list. */
+  const nextWorkspaceChat = (ref: ScopedThreadRef) => {
+    const entry = selectWorkspaceOfThread(
+      useRightPanelStore.getState().workspacesByCheckout,
+      scopedThreadKey(ref),
+    );
+    if (entry === null) return null;
+    return async () => {
+      await openWorkspace({
+        router,
+        handleNewThread,
+        workspace: entry.workspace,
+        project: readProjects().find(
+          (project) =>
+            project.environmentId === ref.environmentId && project.id === entry.workspace.projectId,
+        ),
+        threads: readThreadShells().filter((shell) => shell.id !== ref.threadId),
+        replace: true,
+      });
+    };
+  };
+
   const archiveThread = async (target: ScopedThreadRef, opts: { onArchived?: () => void } = {}) => {
     const resolved = resolveThreadTarget(target);
     if (!resolved) return AsyncResult.success(undefined);
@@ -635,6 +664,7 @@ export function useThreadActions() {
     const shouldNavigateToDraft =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
+    const openNextChat = nextWorkspaceChat(threadRef);
     let navigatedDuringArchive = false;
     // The missing-thread redirect can replace this entry before the reply arrives; any other
     // history action while the archive is pending is the user's own choice, which must win.
@@ -665,10 +695,12 @@ export function useThreadActions() {
     });
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
-      const navigationResult = await settlePromise(() =>
-        handleNewThread(
-          readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
-        ),
+      const navigationResult = await settlePromise<unknown>(
+        openNextChat ??
+          (() =>
+            handleNewThread(
+              readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
+            )),
       );
       if (navigationResult._tag === "Failure") {
         return navigationResult;
@@ -809,7 +841,28 @@ export function useThreadActions() {
         threadRef.threadId,
         knownProjects,
       );
-      if (worktreePath === null) {
+      if (worktreePath === null) return null;
+      // The server knows every project, thread and workspace in the folder or its task folder,
+      // archived threads and sibling checkouts too. A failed check keeps the worktree.
+      if (environmentConfig?.environment.capabilities.chatWorkspaceLifecycle === true) {
+        if (threadProject === null) return null;
+        const check = await checkRemoveWorktree({
+          environmentId: threadRef.environmentId,
+          input: {
+            cwd: threadProject.workspaceRoot,
+            path: worktreePath,
+            exceptThreadIds: [threadRef.threadId, ...removedIds],
+          },
+        });
+        return check._tag === "Success" && check.value.blocker === null ? worktreePath : null;
+      }
+      if (
+        Object.values(useRightPanelStore.getState().workspacesByCheckout).some(
+          (workspace) =>
+            workspace.environmentId === threadRef.environmentId &&
+            isSameOrInsideProjectPath(worktreePath, workspace.cwd),
+        )
+      ) {
         return null;
       }
       // A shell that leaves idle subagent children out cannot prove nobody else uses the
@@ -913,6 +966,7 @@ export function useThreadActions() {
       now: new Date().toISOString(),
       delegatedUnderParent: readDelegatedUnderParent(),
     });
+    const openNextChat = nextWorkspaceChat(threadRef);
     let navigatedDuringDelete = false;
     // The missing-thread redirect and the index draft replace this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.
@@ -958,15 +1012,17 @@ export function useThreadActions() {
         ? readThreadShell(scopeThreadRef(threadRef.environmentId, fallbackThreadId))
         : null;
       await navigateAfterThreadDeletion(() =>
-        fallbackThread
-          ? router.navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(
-                scopeThreadRef(fallbackThread.environmentId, fallbackThread.id),
-              ),
-              replace: true,
-            })
-          : router.navigate({ to: "/", replace: true }),
+        openNextChat
+          ? openNextChat()
+          : fallbackThread
+            ? router.navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(
+                  scopeThreadRef(fallbackThread.environmentId, fallbackThread.id),
+                ),
+                replace: true,
+              })
+            : router.navigate({ to: "/", replace: true }),
       );
     }
 

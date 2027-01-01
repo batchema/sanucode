@@ -96,6 +96,11 @@ import {
 } from "../thread/ThreadHostPressureIcon.tsx";
 import * as Actions from "./threadListActions.ts";
 import {
+  readThreadWorkspaceAction,
+  runThreadWorkspaceAction,
+  threadWorkspaceMenuEntry,
+} from "../workspaces/workspaceActions.ts";
+import {
   addThreadToNewGroup,
   joinThreadGroup,
   removeThreadFromGroup,
@@ -614,6 +619,11 @@ function threadCardStatus(
     syncDimmed: syncing && status === "ready",
   };
 }
+
+/** The state a thread's row names, or undefined while it is idle and read. */
+export const threadStatusEntry = (thread: StatusThread) =>
+  STATUS_BY_STATUS[resolveThreadListRowStatus(thread)] ??
+  (threadHasUnseenCompletion(thread) ? DONE_STATUS : undefined);
 
 function Duration(props: {
   readonly environmentId: EnvironmentId;
@@ -1414,6 +1424,12 @@ function ThreadListRowView(props: ThreadRowData) {
       case "turn-into-project":
         void Actions.turnThreadIntoProject(thread);
         return;
+      case "move-to-workspace":
+      case "return-to-threads": {
+        const action = readThreadWorkspaceAction(thread);
+        if (action) runThreadWorkspaceAction(thread, action);
+        return;
+      }
       case "group:new":
         void addThreadToNewGroup(thread);
         return;
@@ -1514,6 +1530,7 @@ function ThreadListRowView(props: ThreadRowData) {
         config?.environment.capabilities.threadProjectFromScratch === true,
       canGroupThreads,
       threadGroups,
+      workspaceAction: readThreadWorkspaceAction(thread),
       resolve: m,
     });
     return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
@@ -2003,6 +2020,7 @@ function threadRowMenu(input: {
   readonly canTurnIntoProject: boolean;
   readonly canGroupThreads: boolean;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
+  readonly workspaceAction: ReturnType<typeof readThreadWorkspaceAction>;
   readonly resolve: MessageResolver;
 }): MenuEntry[] {
   const { thread, context, resolve: m } = input;
@@ -2134,8 +2152,19 @@ function threadRowMenu(input: {
     ];
   })();
   const groupsUnderMore = Platform.OS === "ios";
+  const workspaceEntry =
+    input.workspaceAction && threadWorkspaceMenuEntry(input.workspaceAction, m);
   const organizeBase: RowMenuAction[] = [
     ...(groupsUnderMore ? [] : groupMenuItems),
+    ...(input.workspaceAction && workspaceEntry
+      ? [
+          {
+            id: input.workspaceAction.type === "leave" ? "return-to-threads" : "move-to-workspace",
+            title: workspaceEntry.title,
+            image: workspaceEntry.icon,
+          },
+        ]
+      : []),
     ...(input.canMoveWorkspace
       ? [
           {

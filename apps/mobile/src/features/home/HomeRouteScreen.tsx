@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-selection";
 import { useRememberThreadSearch } from "./useThreadSearchHistory";
 
+import { useCanCreateChatWorkspace, useInboxRows } from "../../state/chatWorkspaces";
 import { useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -32,6 +33,7 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { reviewPrompt } from "../app-store/reviewPrompt";
+import { useOpenNewChatWorkspace } from "../chat-workspaces/chatWorkspaceActions";
 import { HomeScreen } from "./HomeScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
@@ -84,18 +86,26 @@ export function HomeRouteScreen() {
   useThreadListOnScreen(
     visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
   );
-  const threads = useLaunchingThreads(
+  const allThreads = useLaunchingThreads(
     useAtomValueWhileVisible(
       searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
       visible,
     ),
   );
+  const allPendingTasks = usePendingNewTasks();
+  const inbox = useInboxRows(allThreads, allPendingTasks);
+  // Search still finds the chats of workspaces.
+  const { threads, pendingTasks } = searching
+    ? { threads: allThreads, pendingTasks: allPendingTasks }
+    : inbox;
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls();
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
+  const canCreateWorkspace = useCanCreateChatWorkspace();
+  const openNewWorkspace = useOpenNewChatWorkspace();
   const setSearchQuery = (query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
@@ -140,7 +150,6 @@ export function HomeRouteScreen() {
     regenerateThreadTitle,
     unsettleThread,
   } = threadListActions;
-  const pendingTasks = usePendingNewTasks();
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
   const machines = useAtomValue(
@@ -231,6 +240,7 @@ export function HomeRouteScreen() {
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
               onProjectChange: setSelectedProjectKey,
+              ...(canCreateWorkspace ? { onNewWorkspace: openNewWorkspace } : {}),
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),
@@ -280,6 +290,7 @@ export function HomeRouteScreen() {
         onSelectionChange={setSelection}
         onHasSelectableThreadsChange={setHasSelectableThreads}
         onStartNewTask={startNewTask}
+        onNewWorkspace={canCreateWorkspace ? openNewWorkspace : undefined}
         pendingTasks={pendingTasks}
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}

@@ -53,7 +53,7 @@ const projectId = ProjectId.make("project:preferences");
 const runId = RunId.make("run:preferences");
 // Valid at the 256-character limit; a fully parenthesized re-encoding would exceed it.
 const longWhen = Array.from({ length: 15 }, () => "terminalFocus").join(" && ");
-const longRule = { key: "mod+alt+k", command: "terminal.toggle" as const, when: longWhen };
+const longRule = { key: "mod+alt+u", command: "terminal.toggle" as const, when: longWhen };
 const keybindingsSnapshot = {
   keybindings: compileResolvedKeybindingsConfig([...DEFAULT_KEYBINDINGS, longRule]),
   issues: [],

@@ -65,9 +65,11 @@ import {
   canToggleActiveSidebar,
   openAppLink,
   openNewChatWithDraft,
+  openWorkspacePage,
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { chatWorkspaceEnvironment } from "../../state/chatWorkspaces.ts";
 import { useHasCanvases } from "../../state/canvas.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
@@ -81,13 +83,21 @@ import {
   steadyNavigationThreadShellsAtom,
   threadEnvironment,
 } from "../../state/threads.ts";
-import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
+import { inboxLaunchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { openNewWorkspace } from "../workspaces/newWorkspaceDraft.ts";
+import {
+  closeWorkspace,
+  readThreadWorkspaceAction,
+  runThreadWorkspaceAction,
+  threadWorkspaceMenuEntry,
+  WORKSPACE_ICON,
+} from "../workspaces/workspaceActions.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -145,6 +155,7 @@ const ROW_MIN_HEIGHT = 50;
 
 function itemIcon(item: CommandPaletteItem): string {
   if (item.kind === "thread") return "text.bubble";
+  if (item.icon !== undefined) return item.icon;
   return ACTION_ICONS[item.key] ?? "ellipsis";
 }
 
@@ -390,6 +401,11 @@ function OpenCommandPaletteContent() {
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canCreateWorkspace = useAtomValue(
+    chatWorkspaceEnvironment.manageableEnvironmentIdsAtom,
+    (ids) => ids.size > 0,
+  );
+  const workspaces = useAtomValue(chatWorkspaceEnvironment.workspacesAtom);
   const hasCanvases = useHasCanvases(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
@@ -412,6 +428,18 @@ function OpenCommandPaletteContent() {
         searchTerms: ["new task", "chat", "create", "project"],
         run: () => runCommand("newTask"),
       },
+      ...(canCreateWorkspace
+        ? [
+            {
+              key: "newWorkspace",
+              kind: "action" as const,
+              icon: WORKSPACE_ICON,
+              title: m(msg("New workspace")),
+              searchTerms: ["create", "folder", "worktree", "documents"],
+              run: openNewWorkspace,
+            },
+          ]
+        : []),
       {
         key: "addProject",
         kind: "action",
@@ -611,6 +639,33 @@ function OpenCommandPaletteContent() {
             openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
         });
       }
+      // The palette lives briefly, so permissions read as it opens are current enough.
+      const workspaceAction = activeThread ? readThreadWorkspaceAction(activeThread) : null;
+      if (activeThread && workspaceAction) {
+        const entry = threadWorkspaceMenuEntry(workspaceAction, m);
+        actions.push({
+          key: workspaceAction.type === "leave" ? "returnToThreads" : "moveToWorkspace",
+          kind: "action",
+          icon: entry.icon,
+          title: entry.title,
+          searchTerms:
+            workspaceAction.type === "leave"
+              ? ["workspace", "leave workspace", "inbox", "thread list"]
+              : ["workspace", "move", "documents", "folder"],
+          run: () => runThreadWorkspaceAction(activeThread, workspaceAction),
+        });
+      }
+      if (workspaceAction?.type === "leave") {
+        const { workspace } = workspaceAction;
+        actions.push({
+          key: "closeWorkspace",
+          kind: "action",
+          icon: "xmark",
+          title: m(msg("Close workspace")),
+          searchTerms: ["workspace", "close workspace", workspace.name],
+          run: () => void closeWorkspace(workspace),
+        });
+      }
     }
 
     const projectItems: CommandPaletteItem[] = sortProjectsByGroupOrder(projects, projectOrder)
@@ -633,6 +688,23 @@ function OpenCommandPaletteContent() {
           },
         };
       });
+
+    const workspaceItems = workspaces.flatMap((workspace): CommandPaletteItem[] => {
+      const { environmentId, id, projectId } = workspace;
+      const project = projectByKey.get(scopedKey(environmentId, projectId));
+      if (project === undefined) return [];
+      return [
+        {
+          key: `workspace:${scopedKey(environmentId, id)}`,
+          kind: "project",
+          icon: WORKSPACE_ICON,
+          title: workspace.name,
+          detail: `${m(msg("Open workspace"))} · ${project.title}`,
+          searchTerms: [project.title, "open workspace"],
+          run: () => openWorkspacePage({ environmentId, workspaceId: id }),
+        },
+      ];
+    });
 
     const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
       const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
@@ -670,12 +742,14 @@ function OpenCommandPaletteContent() {
         (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
         (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
     );
-    return [...actions, ...projectItems, ...threadItems];
+    return [...actions, ...workspaceItems, ...projectItems, ...threadItems];
   }, [
     activeThread,
     activeThreadRef,
     boringSidebarEnabled,
+    canCreateWorkspace,
     canMoveWorkspace,
+    workspaces,
     shareWithGuestAllowed,
     hasCanvases,
     canTriage,
@@ -953,7 +1027,7 @@ const paletteProjectOrderFamily = Atom.family((m: MessageResolver) =>
         projects: get(environmentProjects.projectsAtom),
         threads: withLaunchingThreads(
           get(steadyNavigationThreadShellsAtom),
-          get(launchingChatsAtom),
+          get(inboxLaunchingChatsAtom),
         ),
         projectGroupingMode: get(preferencesAtom).projectGroupingMode,
       },

@@ -216,6 +216,11 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Thread shells carry `handoffBlocked`. Older servers hide held runs from the shell and never
       send it, so its absence there does not mean a move would be accepted. */
   threadHandoffBlocked: Schema.optionalKey(Schema.Boolean),
+  /** Keeps workspaces and their chats. Hide workspaces where absent; older servers cannot store them. */
+  chatWorkspaces: Schema.optionalKey(Schema.Boolean),
+  /** chatWorkspaces.create takes `threadId`, and chatWorkspaces.listWorktrees and
+      vcs.checkRemoveWorktree answer. */
+  chatWorkspaceLifecycle: Schema.optionalKey(Schema.Boolean),
   /** Server has the Thread groups beta and its `threadGroupsEnabled` setting. */
   threadGroups: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so

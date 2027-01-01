@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
+import type { FolderRef } from "../../routes.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   environmentThreadDetails,
@@ -125,7 +125,7 @@ export function hasMentionCandidates(text: string): boolean {
  * component mounted for text that `hasMentionCandidates`.
  */
 export function useMentionLinks(
-  threadRef: ScopedThreadRef,
+  threadRef: FolderRef,
   text: string,
   variant?: MarkdownStyleVariant,
 ): {
@@ -141,7 +141,9 @@ export function useMentionLinks(
     [candidates.models, text],
   );
   const threadSkills = useAtomValue(
-    candidates.skills ? threadSkillsAtom(JSON.stringify([environmentId, threadId])) : noSkillsAtom,
+    candidates.skills && threadId !== undefined
+      ? threadSkillsAtom(JSON.stringify([environmentId, threadId]))
+      : noSkillsAtom,
   );
   const models = useAtomValue(
     sources.length > 0 ? modelMentionsAtom([environmentId, ...sources].join("\n")) : noModelsAtom,

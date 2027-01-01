@@ -29,6 +29,11 @@ interface ClosedViewStoreState {
   defer: (id: string) => void;
   remove: (id: string) => void;
   forget: (view: ClosedView) => void;
+  /**
+   * Forgets a closed tab whichever thread closed it, for a surface whose id names one resource
+   * everywhere, such as a deleted canvas that any chat of a workspace may have closed.
+   */
+  forgetPanelTab: (surfaceId: string) => void;
 }
 
 const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
@@ -66,6 +71,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   if (view.kind !== "panel-tab") return false;
   const surface = view.surface;
   if (!surface || typeof surface.id !== "string") return false;
+  if ("owner" in surface && typeof surface.owner !== "string") return false;
   switch (surface.kind) {
     case "diff":
     case "files":
@@ -164,6 +170,13 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       forget: (view) =>
         set((state) => {
           const entries = state.entries.filter((entry) => !sameTarget(entry, view));
+          return entries.length === state.entries.length ? state : { entries };
+        }),
+      forgetPanelTab: (surfaceId) =>
+        set((state) => {
+          const entries = state.entries.filter(
+            (entry) => entry.kind !== "panel-tab" || entry.surface.id !== surfaceId,
+          );
           return entries.length === state.entries.length ? state : { entries };
         }),
     }),

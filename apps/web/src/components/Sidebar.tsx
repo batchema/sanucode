@@ -303,6 +303,18 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import { SidebarWorkspaceBlock } from "./sidebar/SidebarWorkspaceBlock";
+import {
+  moveThreadToWorkspace,
+  openWorkspace,
+  readThreadWorkspaceAction,
+  returnThreadToThreads,
+  startWorkspaceChat,
+  workspaceChatKeys,
+} from "../lib/workspaces";
+import { requestNewWorkspace } from "../newWorkspaceDialogStore";
+import { chatWorkspaceEnvironment } from "../state/chatWorkspaces";
+import { useRightPanelStore } from "../rightPanelStore";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -1116,6 +1128,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
+  const canOpenWorkspaces =
+    useAtomValue(chatWorkspaceEnvironment.manageableEnvironmentIdsAtom).size > 0;
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -1242,10 +1256,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
-  const threads =
+  const environmentThreads =
     excludedEnvironmentIds.size === 0
       ? allThreads
       : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
+  const workspaces = useRightPanelStore((state) => state.workspacesByCheckout);
+  const chatKeys = workspaceChatKeys(workspaces);
+  const threads =
+    chatKeys.size === 0
+      ? environmentThreads
+      : environmentThreads.filter((thread) => !chatKeys.has(threadShellKey(thread)));
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1562,8 +1582,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
+  // The list leaves a workspace's chats out, but search still finds them.
+  const searchedThreads =
+    isSearchingThreads && chatKeys.size > 0
+      ? [
+          ...searchableThreads,
+          ...environmentThreads.filter(
+            (thread) =>
+              thread.archivedAt === null &&
+              chatKeys.has(threadShellKey(thread)) &&
+              (scopedProjectKeys === null ||
+                scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+          ),
+        ]
+      : searchableThreads;
   const searchCandidates = isSearchingThreads
-    ? filterSearchableThreads(searchableThreads)
+    ? filterSearchableThreads(searchedThreads)
     : searchableThreads;
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
     const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
@@ -3410,7 +3444,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          searchedThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
         const threadWorkspacePath =
           thread.worktreePath ??
@@ -3454,6 +3488,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   canShareWithGuestAtom(threadRef.environmentId),
                 ),
                 canMoveWorkspace: canMoveThreadWorkspace(thread),
+                chatWorkspace: readThreadWorkspaceAction(thread),
                 canContinueElsewhere:
                   threadCanStartHandoff(thread.handoff) &&
                   readCanMoveThreads(threadRef.environmentId),
@@ -3578,6 +3613,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
+            return;
+          case "join-chat-workspace":
+            await moveThreadToWorkspace(thread);
+            return;
+          case "leave-chat-workspace":
+            await returnThreadToThreads(threadRef);
             return;
           case "move-workspace":
             openThreadWorkspaceDialog(threadRef, "project");
@@ -3867,6 +3908,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
+              onNewWorkspace={
+                canOpenWorkspaces
+                  ? () => requestNewWorkspace(newThreadContext.defaultProjectRef ?? null)
+                  : undefined
+              }
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
@@ -4223,6 +4269,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
+                      <SidebarWorkspaceBlock
+                        key="workspaces"
+                        threads={environmentThreads}
+                        projectByKey={projectByKey}
+                        projectDisplayNameByKey={projectDisplayNameByKey}
+                        routeThreadKey={
+                          routeThreadKey ??
+                          (routeDraftThread
+                            ? scopedThreadKey(
+                                scopeThreadRef(
+                                  routeDraftThread.environmentId,
+                                  routeDraftThread.threadId,
+                                ),
+                              )
+                            : null)
+                        }
+                        onOpenWorkspace={(workspace) =>
+                          void openWorkspace({
+                            router,
+                            handleNewThread,
+                            workspace,
+                            project: projectByKey.get(
+                              `${workspace.environmentId}:${workspace.projectId}`,
+                            ),
+                            threads: environmentThreads,
+                          })
+                        }
+                        onNewChat={(workspace) =>
+                          void startWorkspaceChat(
+                            handleNewThread,
+                            workspace,
+                            projectByKey.get(`${workspace.environmentId}:${workspace.projectId}`),
+                          )
+                        }
+                        onNewWorkspace={() =>
+                          requestNewWorkspace(newThreadContext.defaultProjectRef ?? null)
+                        }
+                      />,
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}

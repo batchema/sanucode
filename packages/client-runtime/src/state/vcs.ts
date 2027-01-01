@@ -464,6 +464,14 @@ export function createVcsEnvironmentAtoms<R, E>(
       label: "environment-data:vcs:cancel-worktree-setup",
       tag: WS_METHODS.worktreeSetupCancel,
     }),
+    /**
+     * What would keep vcs.removeWorktree from removing a worktree, read before offering it.
+     * Needs the chatWorkspaceLifecycle capability.
+     */
+    checkRemoveWorktree: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:check-remove-worktree",
+      tag: WS_METHODS.vcsCheckRemoveWorktree,
+    }),
     removeWorktree: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:remove-worktree",
       tag: WS_METHODS.vcsRemoveWorktree,

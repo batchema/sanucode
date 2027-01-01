@@ -27,6 +27,7 @@ import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
+import type { WorkspaceRef } from "../state/chatWorkspaces.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
@@ -238,6 +239,24 @@ export function openNewChatWithDraft(): void {
   if (container === null || !container.isReady()) return;
   const targetTab: keyof TabRoutes = hasTab("Chats") ? "Chats" : "SettingsTab";
   showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
+}
+
+/** Selects a workspace's page, closing what was open over the list. */
+export function openWorkspacePage(ref: WorkspaceRef): void {
+  if (container === null || !container.isReady()) return;
+  showDetailInTab(
+    hasTab("Chats") ? "Chats" : "SettingsTab",
+    { name: "Workspace", params: ref },
+    [],
+    (route) =>
+      route.name === "Workspace" &&
+      routeParams(route).environmentId === ref.environmentId &&
+      routeParams(route).workspaceId === ref.workspaceId,
+  );
+}
+
+export function openNewWorkspaceSheet(): void {
+  openTabDetail(hasTab("Chats") ? "Chats" : "SettingsTab", "NewWorkspace");
 }
 
 /** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */

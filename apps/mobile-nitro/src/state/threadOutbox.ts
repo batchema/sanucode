@@ -34,7 +34,9 @@ import { OutboxPairings } from "../connection/storage.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import { chatWorkspaceEnvironment, withoutWorkspaceChats } from "./chatWorkspaces.ts";
 import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import { NewChatWorkspace } from "./composerDrafts.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -80,6 +82,7 @@ const QueuedNewChat = Schema.Struct({
   repositories: Schema.optional(Schema.Array(Schema.String)),
   /** A pull request whose worktree the thread runs in, checked out at its head first. */
   pullRequestReference: Schema.optional(Schema.String),
+  workspace: Schema.optional(NewChatWorkspace),
   /** Context chips the first message carries, such as the pull request it is about. */
   context: Schema.optional(OrchestrationMessageContext),
   createdAt: Schema.String,
@@ -152,6 +155,16 @@ export const launchingChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
+/** The launching chats the inbox shows; those of a workspace show on its page. */
+export const inboxLaunchingChatsAtom = Atom.make((get) =>
+  withoutWorkspaceChats(get(launchingChatsAtom), get(chatWorkspaceEnvironment.workspacesAtom)),
+).pipe(
+  Atom.withEquality<ReadonlyArray<QueuedNewChat>>(
+    (a, b) => a.length === b.length && a.every((chat, index) => chat === b[index]),
+  ),
+  Atom.withLabel("nitro:thread-outbox:inbox-sending"),
+);
+
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
@@ -185,7 +198,7 @@ export function withLaunchingThreads(
               projectId: chat.projectId,
               branch: chat.branch,
               workspaceMode: chat.workspaceMode,
-              worktreePath: null,
+              worktreePath: chat.workspace?.worktreePath ?? null,
             },
           },
           chat.title,
@@ -363,6 +376,8 @@ async function deliver(chat: QueuedNewChat) {
     }
     const workspace = await pullRequestWorkspace(chat, signal);
     if (workspace === null || signal.aborted) return;
+    // Before the thread exists, so that it never shows in the inbox.
+    if (!(await joinWorkspace(chat, signal)) || signal.aborted) return;
     const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -427,9 +442,12 @@ async function deliver(chat: QueuedNewChat) {
   }
 }
 
+const isTransient = (cause: Cause.Cause<unknown>) =>
+  Cause.hasInterrupts(cause) || shouldRetryThreadOutboxDelivery(Cause.squash(cause));
+
 function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback: string) {
   const error = Cause.squash(cause);
-  if (Cause.hasInterrupts(cause) || shouldRetryThreadOutboxDelivery(error)) {
+  if (isTransient(cause)) {
     scheduleRetry(chat);
     return Promise.resolve();
   }
@@ -440,13 +458,36 @@ function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback:
 }
 
 /**
+ * Makes the thread a chat of its workspace; false while that waits for a retry. A workspace that
+ * was closed meanwhile does not hold the message back: it starts an ordinary thread in the folder.
+ */
+async function joinWorkspace(chat: QueuedNewChat, signal: AbortSignal): Promise<boolean> {
+  if (chat.workspace === undefined) return true;
+  const { environmentId, threadId, workspace } = chat;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    chatWorkspaceEnvironment.setChat,
+    { environmentId, input: { threadId, id: workspace.id } },
+    { reportFailure: false, signal },
+  );
+  if (signal.aborted) return false;
+  if (result._tag === "Success" || !isTransient(result.cause)) return true;
+  scheduleRetry(chat);
+  return false;
+}
+
+/**
  * Where the thread runs. A thread started from a pull request first gets the PR's worktree at its
  * head, as apps/mobile's outbox prepares it; null when that failed and the chat was settled.
  */
 async function pullRequestWorkspace(chat: QueuedNewChat, signal: AbortSignal) {
   // Older builds saved the pull request even for a Current checkout chat.
   if (chat.pullRequestReference === undefined || chat.workspaceMode !== "worktree")
-    return { workspaceMode: chat.workspaceMode, branch: chat.branch, worktreePath: null };
+    return {
+      workspaceMode: chat.workspaceMode,
+      branch: chat.branch,
+      worktreePath: chat.workspace?.worktreePath ?? null,
+    };
   const checkout = await runAtomCommand(
     appAtomRegistry,
     gitEnvironment.preparePullRequestThread,

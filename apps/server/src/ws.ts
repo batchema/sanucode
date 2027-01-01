@@ -180,6 +180,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as ChatWorkspaces from "./chatWorkspaces.ts";
 import * as Canvases from "./canvas/CanvasService.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -3549,6 +3550,7 @@ const layerWsRpc = (
         const threadViewers = yield* ThreadViewers.ThreadViewers;
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+        const chatWorkspaces = yield* ChatWorkspaces.ChatWorkspaces;
         const canvases = yield* Canvases.CanvasService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const workflows = yield* Workflows.Workflows;
@@ -4163,6 +4165,16 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),
             ),
+          [WS_METHODS.chatWorkspacesSubscribe]: () => chatWorkspaces.subscribeList(),
+          [WS_METHODS.chatWorkspacesCreate]: (input) => chatWorkspaces.create(input),
+          [WS_METHODS.chatWorkspacesRename]: (input) =>
+            chatWorkspaces.rename(input).pipe(Effect.as({})),
+          [WS_METHODS.chatWorkspacesClose]: (input) =>
+            chatWorkspaces.close(input.id).pipe(Effect.as({})),
+          [WS_METHODS.chatWorkspacesSetChat]: (input) =>
+            chatWorkspaces.setChat(input).pipe(Effect.as({})),
+          [WS_METHODS.chatWorkspacesListWorktrees]: (input) =>
+            chatWorkspaces.listWorktrees(input.projectId),
           [WS_METHODS.canvasesSubscribeList]: (input) => canvases.subscribeList(input.threadId),
           [WS_METHODS.canvasesSubscribe]: (input) => canvases.subscribe(input),
           [WS_METHODS.canvasesSave]: (input) => canvases.save(input).pipe(Effect.as({})),
@@ -5161,6 +5173,25 @@ const layerWsRpc = (
                   vcsStatusBroadcaster
                     .refreshLocalStatus(input.path)
                     .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
+                ),
+              ),
+          [WS_METHODS.vcsCheckRemoveWorktree]: (input) =>
+            taskFolders
+              .checkRemoveWorktree({
+                cwd: input.cwd,
+                path: input.path,
+                exceptThreadIds: input.exceptThreadIds ?? [],
+              })
+              .pipe(
+                Effect.map((blocker) => ({ blocker })),
+                Effect.mapError(
+                  (cause) =>
+                    new GitCommandError({
+                      operation: "TaskFolders.checkRemove",
+                      command: "git worktree remove",
+                      cwd: input.cwd,
+                      detail: cause.detail,
+                    }),
                 ),
               ),
           [WS_METHODS.vcsCreateRef]: (input) =>

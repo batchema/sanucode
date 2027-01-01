@@ -59,6 +59,9 @@ export type T3McpToolSummaryAction =
   | "app-navigate"
   | "theme-read"
   | "theme-set"
+  | "workspace-list"
+  | "workspace-create"
+  | "workspace-update"
   | "widget-set"
   | "widget-list"
   | "widget-delete"
@@ -483,6 +486,9 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_app_navigate: tool(["Open", "Opening", "Opened", "a page in the app"], "app-navigate"),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  t3_workspace_list: tool(["List", "Listing", "Listed", "workspaces"], "workspace-list"),
+  t3_workspace_create: tool(["Create", "Creating", "Created", "a workspace"], "workspace-create"),
+  t3_workspace_update: tool(["Update", "Updating", "Updated", "a workspace"], "workspace-update"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
   t3_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
   t3_widget_delete: tool(

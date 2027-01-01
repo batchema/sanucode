@@ -40,6 +40,7 @@ import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
 import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
+import { selectedChatWorkspaceKey } from "../chat-workspaces/chatWorkspaceParams";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
@@ -104,6 +105,7 @@ function ColumnScreen(props: {
   readonly selectedThreadKey?: string | null;
   readonly selectedPullRequestKey?: string | null;
   readonly selectedIssueKey?: string | null;
+  readonly selectedChatWorkspaceKey?: string | null;
   readonly onDismiss: (routeKey: string, native: boolean) => void;
   readonly onAppearance: (
     type: "willAppear" | "didAppear" | "willDisappear" | "didDisappear",
@@ -129,6 +131,7 @@ function ColumnScreen(props: {
         selectedThreadKey: props.selectedThreadKey ?? null,
         selectedPullRequestKey: props.selectedPullRequestKey ?? null,
         selectedIssueKey: props.selectedIssueKey ?? null,
+        selectedChatWorkspaceKey: props.selectedChatWorkspaceKey ?? null,
       }
     : null;
   const key = descriptor.route.key;
@@ -427,6 +430,7 @@ function WorkspaceColumns(
             selectedThreadKey={selectedThreadKey}
             selectedPullRequestKey={selectedPullRequestKey}
             selectedIssueKey={selectedIssueKey}
+            selectedChatWorkspaceKey={selectedChatWorkspaceKey(props.detail)}
             onDismiss={handleNativeDismiss}
             onAppearance={followAppearance}
             navigation={props.navigation}

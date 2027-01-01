@@ -9,7 +9,7 @@ import type {
   StackHeaderMenuIOS,
 } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
-import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { use, useId, useLayoutEffect, useRef } from "react";
 import { View } from "react-native";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
@@ -29,6 +29,7 @@ import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
+import { useRouteBelow } from "./useRouteBelow";
 
 export const listSearchMode = "inline";
 
@@ -90,16 +91,11 @@ export function AppBar(props: AppBarProps) {
       : null;
   const navigation = use(NavigationContext);
   const route = use(NavigationRouteContext);
-  // A thread opened from another thread sits on it, not beside the list, so it keeps Back.
-  const threadBelow = useSyncExternalStore(
-    (onChange) => navigation?.addListener("state", onChange) ?? (() => {}),
-    () => {
-      const routes = navigation?.getState()?.routes;
-      const index = routes?.findIndex((candidate) => candidate.key === route?.key) ?? -1;
-      return route?.name === "Thread" && index > 0 && routes?.[index - 1]?.name === "Thread";
-    },
-  );
-  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  const routeBelow = useRouteBelow();
+  // A thread opened from a thread or a workspace sits on it, not beside the list, so it keeps Back.
+  const stackedThread =
+    route?.name === "Thread" && (routeBelow === "Thread" || routeBelow === "ChatWorkspace");
+  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !stackedThread;
   const rootBack =
     ownsInspectorBar && props.onBack
       ? props.onBack

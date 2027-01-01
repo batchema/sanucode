@@ -19,6 +19,7 @@ import { Button } from "./Button";
 import { SearchField } from "./SearchField";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
 import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
+import { useRouteBelow } from "./useRouteBelow";
 import { useHasWorkspaceAppBar, WorkspaceAppBar } from "./WorkspaceAppBar.android";
 
 export const listSearchMode = "collapsible";
@@ -37,11 +38,14 @@ interface SearchState {
 
 export function AppBar(barProps: AppBarProps) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  // Beside the list, a chat opened on its workspace's page goes back to that page.
+  const onWorkspacePage = useRouteBelow() === "ChatWorkspace";
   const props = {
     ...barProps,
     onBack:
       barProps.onBack ??
-      (layout.usesSplitView ? barProps.backInSplitView?.onPress : barProps.onBackToList),
+      (layout.usesSplitView ? barProps.backInSplitView?.onPress : undefined) ??
+      (!layout.usesSplitView || onWorkspacePage ? barProps.onBackToList : undefined),
   };
   return props.search ? (
     <SearchableAppBar {...props} search={props.search} />

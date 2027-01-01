@@ -149,12 +149,12 @@ vi.mock("../../state/thread-order", () => ({
     };
   },
 }));
+vi.mock("../../state/chatWorkspaces", () => ({ inboxThreadShellsAtom: "thread-shells" }));
 vi.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellsAtom: "thread-shells" },
   showLatestThreadRows: () => {
     state.holdingRows = state.heldReplay;
   },
-  steadyNavigationThreadShellsAtom: "thread-shells",
   steadyShellsHoldingAtom: "steady-shells-holding",
   threadEnvironment: {
     pendingSyncAtom: () => "pending-sync",

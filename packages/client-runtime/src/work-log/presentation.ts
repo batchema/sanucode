@@ -987,6 +987,8 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "project-clone":
     case "environment-update":
     case "theme-set":
+    case "workspace-create":
+    case "workspace-update":
     case "canvas-draw":
     case "canvas-delete":
     case "widget-set":

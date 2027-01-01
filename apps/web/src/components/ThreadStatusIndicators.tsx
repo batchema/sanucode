@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
+import { readRightPanelSheetLayout } from "~/rightPanelLayout";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {

@@ -1,6 +1,11 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ChatWorkspaceId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
@@ -14,6 +19,7 @@ const fixture = vi.hoisted(() => ({
   failClose: false,
   previewSessions: {} as Record<string, unknown>,
   shells: new Map<string, unknown>(),
+  previewCloses: [] as string[],
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
@@ -59,6 +65,7 @@ vi.mock("../state/use-atom-command", () => ({
       input: { threadId: string; terminalId: string; data?: string };
     }) => {
       const key = `${request.environmentId}/${request.input.threadId}/${request.input.terminalId}`;
+      if (label === "preview close") fixture.previewCloses.push(request.input.threadId);
       if (label === "terminal close" && fixture.failClose) return { _tag: "Failure" };
       if (label === "terminal close" || label === "terminal write") fixture.sessions.delete(key);
       return { _tag: "Success" };
@@ -159,3 +166,41 @@ it.each([
     ).toHaveLength(1);
   },
 );
+
+it("closes a workspace browser tab on the chat that opened it, not the one closing it", async () => {
+  fixture.allowed = new Set(["environment-a"]);
+  fixture.previewCloses = [];
+  useRightPanelStore.setState({ byThreadKey: {}, workspacesByCheckout: {} });
+  const opener = scopeThreadRef(EnvironmentId.make("environment-a"), ThreadId.make("opener"));
+  const closer = scopeThreadRef(EnvironmentId.make("environment-a"), ThreadId.make("closer"));
+  const store = useRightPanelStore.getState();
+  store.startWorkspace({
+    id: ChatWorkspaceId.make("workspace-1"),
+    environmentId: EnvironmentId.make("environment-a"),
+    projectId: ProjectId.make("project-1"),
+    cwd: "/repo",
+    name: "Memo",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    chatKeys: [scopedThreadKey(opener), scopedThreadKey(closer)],
+  });
+  store.openBrowser(opener, "tab-1");
+  const surface = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    closer,
+  ).surfaces.find((entry) => entry.kind === "preview")!;
+  function Harness() {
+    const { closeSurface } = useRightPanelSurfaceClose({
+      threadRef: closer,
+      terminalLabelsById: new Map(),
+    });
+    return <button onClick={() => closeSurface(surface)}>Close browser</button>;
+  }
+  await using screen = await render(<Harness />);
+  await screen.getByRole("button").click();
+  expect(fixture.previewCloses).toEqual(["opener"]);
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, closer).surfaces.some(
+      (entry) => entry.id === surface.id,
+    ),
+  ).toBe(false);
+});

@@ -1,5 +1,10 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ChatWorkspaceId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -9,6 +14,16 @@ const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
   })),
   restoreDraftAttachments: vi.fn(),
 }));
+
+const rootWorkspace = {
+  id: ChatWorkspaceId.make("docs"),
+  environmentId: EnvironmentId.make("env"),
+  projectId: ProjectId.make("project"),
+  worktreePath: null,
+  name: "Docs",
+  threadIds: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
 
 const photo = {
   id: "photo",
@@ -53,6 +68,9 @@ vi.mock("../platform/native.ts", () => ({
     writeCacheFile: async () => {},
   }),
 }));
+vi.mock("./chatWorkspaces.ts", () => ({
+  chatWorkspaceEnvironment: { workspacesAtom: Atom.make(() => [rootWorkspace]) },
+}));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
   readDraftAttachments: () => [],
@@ -86,13 +104,20 @@ vi.mock("./threads.ts", () => ({
       : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
     projectAtom: () =>
-      Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
+      Atom.make({
+        environmentId: "env",
+        id: "project",
+        title: "Project",
+        workspaceRoot: "/repo",
+        scripts: [],
+      }),
   },
 }));
 
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  beginWorkspaceChat,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -173,6 +198,24 @@ it("reopens only the unsent draft and leaves its content on its environment when
   ]);
   drafts.setComposerDraftText("env:unsent", " ");
   expect(pending()).toEqual([]);
+});
+
+it("runs only a workspace's own chats in its folder", async () => {
+  beginWorkspaceChat({ ...rootWorkspace, worktreePath: "/worktrees/docs" });
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    workspaceMode: "local",
+    workspace: { id: "docs", worktreePath: "/worktrees/docs" },
+  });
+
+  // Moved to another project and back, the draft is an ordinary thread. The project's own folder
+  // is a workspace, so the thread leaves it alone.
+  selectNewChatProject(rootWorkspace.environmentId, ProjectId.make("other"));
+  selectNewChatProject(rootWorkspace.environmentId, rootWorkspace.projectId);
+  updateNewChat({ workspaceMode: null });
+  await send();
+  expect(enqueueNewChat.mock.calls[1]?.[0]).toMatchObject({ workspaceMode: "worktree" });
+  expect(enqueueNewChat.mock.calls[1]?.[0].workspace).toBeUndefined();
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

@@ -6,7 +6,7 @@ import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/si
 import { useEffect, useRef } from "react";
 import { useDiffPanelStore } from "../diffPanelStore";
 import {
-  selectActiveRightPanelSurface,
+  selectShownRightPanelSurface,
   pullRequestSurface,
   useRightPanelStore,
   withPullRequestUrlHost,
@@ -108,7 +108,8 @@ export function useProactivePanels(input: {
       subagentsKey: previousSubagentsKey,
       userActionRevision,
     } = observation;
-    const openSurface = selectActiveRightPanelSurface(panels.byThreadKey, threadRef);
+    // In a workspace, the side panel its chats share; offers open there too.
+    const openSurface = selectShownRightPanelSurface(panels.byThreadKey, threadRef);
     const previousPullRequest = observedThreadPullRequests.get(threadKey) ?? null;
     // A missing link during loading must not erase the last observed one.
     if (linkedThreadPullRequest !== null || !threadDetailLoading) {

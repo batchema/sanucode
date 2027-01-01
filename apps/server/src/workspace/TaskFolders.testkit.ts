@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ChatWorkspaceId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as ChatWorkspaces from "../chatWorkspaces.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -43,6 +44,8 @@ export interface TaskFoldersTestState {
   onForget?: Effect.Effect<void, TaskFolderError>;
   /** Folders of other registered projects. */
   otherProjectRoots?: ReadonlyArray<string>;
+  /** Worktrees open as workspaces. */
+  workspaceFolders?: ReadonlyArray<string>;
 }
 
 /** The real service, workflow, and stores over real Git, with hooks for concurrency tests. */
@@ -139,7 +142,38 @@ export const layerTaskFoldersWithGit = (
     Layer.provide(sqlite),
     Layer.provide(NodeCrypto.layer),
   );
+  const layerChatWorkspaces = Layer.effect(
+    ChatWorkspaces.ChatWorkspaces,
+    Effect.map(ChatWorkspaces.ChatWorkspaces, (workspaces) =>
+      ChatWorkspaces.ChatWorkspaces.of({
+        ...workspaces,
+        list: () =>
+          Effect.sync(() => ({
+            workspaces: (state.workspaceFolders ?? []).map((worktreePath) => ({
+              id: ChatWorkspaceId.make(worktreePath),
+              projectId: taskFoldersTestProjectId,
+              worktreePath,
+              name: "Memo",
+              createdAt: "2026-06-21T00:00:00.000Z",
+              threadIds: [],
+            })),
+          })),
+      }),
+    ),
+  ).pipe(
+    Layer.provide(ChatWorkspaces.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        layerWorkflow,
+        layerProjectStore,
+        TaskFolderStore.layer.pipe(Layer.provide(sqlite)),
+        sqlite,
+        NodeCrypto.layer,
+      ),
+    ),
+  );
   return TaskFolders.layer.pipe(
+    Layer.provide(layerChatWorkspaces),
     Layer.provideMerge(
       Layer.effect(
         TaskFolderStore.TaskFolderStore,

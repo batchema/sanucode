@@ -1,9 +1,17 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  CanvasId,
+  ChatWorkspaceId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { createMemoryStorage } from "./lib/storage";
+import { reopenClosedView } from "./reopenClosedView";
 import {
   hostRightPanel,
   isPreviewFileSurface,
@@ -11,6 +19,7 @@ import {
   openPanelInPlace,
   pullRequestSurface,
   pullRequestSurfaceId,
+  rightPanelCheckoutKey,
   withPullRequestUrlHost,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
@@ -19,10 +28,33 @@ import {
   showPanelOnPage,
   startPanelOpen,
   useRightPanelStore,
+  narrowSurfaceId,
+  surfaceOwnerRef,
+  workspaceLayoutRef,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));
+const ENV = EnvironmentId.make("env-1");
+const WORKSPACE_ID = ChatWorkspaceId.make("workspace-1");
+
+const workspace = (chatKeys: string[]) => ({
+  id: WORKSPACE_ID,
+  environmentId: ENV,
+  projectId: ProjectId.make("project-1"),
+  cwd: "/repo",
+  name: "Memo",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  chatKeys,
+});
+
+const fileTab = (relativePath: string) => ({
+  id: `file:${relativePath}` as const,
+  kind: "file" as const,
+  relativePath,
+  revealLine: null,
+  revealRequestId: 1,
+});
 
 beforeEach(() => {
   useClosedViewStore.setState({ entries: [] });
@@ -30,6 +62,7 @@ beforeEach(() => {
     byThreadKey: {},
     fileTabsByCheckout: {},
     checkoutByThreadKey: {},
+    workspacesByCheckout: {},
     threadPanelVisibilityByThreadKey: {},
     terminalObservationsByThreadKey: {},
     userActionRevisionByThreadKey: {},
@@ -111,6 +144,208 @@ describe("rightPanelStore", () => {
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
     ).toMatchObject({ isOpen: true, activeSurfaceId: "files", panelPrimary: true });
+  });
+
+  it("gives a workspace's chats one panel, with files in main and the rest beside", async () => {
+    const store = useRightPanelStore.getState();
+    const panel = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    const checkout = rightPanelCheckoutKey("env-1", "/repo");
+    store.reconcileFileSurfaces(refA, checkout);
+    store.openFile(refA, "thread-only.md");
+    store.startWorkspace(workspace([scopedThreadKey(refA), scopedThreadKey(refB)]));
+    const layout = workspaceLayoutRef({ environmentId: ENV, id: WORKSPACE_ID });
+    expect(panel(refA)).toMatchObject({ activeSurfaceId: "files", isOpen: false });
+
+    // The workspace keeps its own files, apart from the threads working in the same folder.
+    store.reconcileFileSurfaces(refA, checkout);
+    store.openFile(refA, "memo.md");
+    store.openFile(refA, "notes.md");
+    expect(panel(refA).isOpen).toBe(false);
+    expect(panel(refA)).toBe(panel(layout));
+    expect(panel(refB)).toBe(panel(layout));
+    expect(useRightPanelStore.getState().fileTabsByCheckout[checkout]).toEqual([
+      expect.objectContaining({ id: "file:thread-only.md" }),
+    ]);
+    expect(panel(layout).surfaces.map((surface) => surface.id)).toEqual([
+      "file:memo.md",
+      "file:notes.md",
+    ]);
+
+    // Any chat acts on the workspace's panel.
+    store.activateSurface(refB, "file:memo.md");
+    expect(panel(refA).activeSurfaceId).toBe("file:memo.md");
+
+    // A side chat opens the side panel and leaves the document in main.
+    store.openThread(refB, ThreadId.make("side-chat"));
+    expect(panel(refA)).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "file:memo.md",
+      sideSurfaceId: "thread:side-chat",
+    });
+    // A narrow window shows only the tab chosen last, including the file main already has.
+    expect(narrowSurfaceId(panel(refA))).toBe("thread:side-chat");
+    store.activateSurface(refB, "file:memo.md");
+    expect(narrowSurfaceId(panel(refA))).toBe("file:memo.md");
+    store.activateSurface(refB, "thread:side-chat");
+    // A rename follows main's file while the side tab is the one chosen last.
+    store.followEntryChange(refB, {
+      _tag: "rename",
+      relativePath: "memo.md",
+      newRelativePath: "plan.md",
+    });
+    expect(panel(refA).activeSurfaceId).toBe("file:plan.md");
+    store.followEntryChange(refB, {
+      _tag: "rename",
+      relativePath: "plan.md",
+      newRelativePath: "memo.md",
+    });
+    expect(panel(refA).activeSurfaceId).toBe("file:memo.md");
+    store.close(refB);
+    expect(panel(refA)).toMatchObject({ isOpen: false, sideSurfaceId: "thread:side-chat" });
+    store.closeSurface(refB, "thread:side-chat");
+    expect(panel(refA)).toMatchObject({ isOpen: false, activeSurfaceId: "file:memo.md" });
+    expect(panel(refA).sideSurfaceId).toBeUndefined();
+    expect(narrowSurfaceId(panel(refA))).toBe("file:memo.md");
+
+    // Showing the chat again while main is maximized restores the whole layout.
+    store.toggleChat(refB);
+    expect(panel(refA).chatHidden).toBe(true);
+    store.setMaximized(refA, true);
+    store.toggleChat(refB);
+    expect(panel(refA).chatHidden).toBeUndefined();
+    expect(panel(refA).maximized).toBeUndefined();
+
+    // The layout stays with the workspace as chats leave, with none left, and across a reload.
+    store.releaseWorkspaceChat(refA);
+    store.releaseWorkspaceChat(refB);
+    expect(panel(refB)).toBe(selectThreadRightPanelState({}, refB));
+    expect(panel(layout).activeSurfaceId).toBe("file:memo.md");
+    await reloadRightPanelStore();
+    useRightPanelStore.getState().addWorkspaceChat(checkout, refB);
+    expect(panel(refB).activeSurfaceId).toBe("file:memo.md");
+
+    // Outside a workspace, a side chat is a tab again.
+    useRightPanelStore.getState().syncWorkspaces(ENV, []);
+    useRightPanelStore.getState().openThread(refB, ThreadId.make("other-chat"));
+    expect(panel(refB)).toMatchObject({ activeSurfaceId: "thread:other-chat" });
+  });
+
+  it("keeps each workspace tab's owner and reconciles only that owner's tabs", () => {
+    const store = useRightPanelStore.getState();
+    const panel = () =>
+      selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        workspaceLayoutRef({ environmentId: ENV, id: WORKSPACE_ID }),
+      );
+    const surface = (id: string) => panel().surfaces.find((entry) => entry.id === id);
+    const canvas = (id: string, title: string) => ({
+      id: CanvasId.make(id),
+      threadId: refB.threadId,
+      title,
+      createdBy: "user" as const,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    store.startWorkspace(workspace([scopedThreadKey(refA), scopedThreadKey(refB)]));
+
+    store.openBrowser(refA, "tab-a");
+    store.openBrowser(refB, "tab-b");
+    store.openCanvas(refB, { id: CanvasId.make("canvas-b"), title: "B" }, true);
+    store.openDevice(refA, { hostId: "host", deviceId: "phone", platform: "ios", name: "Phone" });
+    expect(surface("browser:tab-a")).toMatchObject({ owner: scopedThreadKey(refA) });
+    expect(surface("browser:tab-b")).toMatchObject({ owner: scopedThreadKey(refB) });
+    expect(surface("canvas:canvas-b")).toMatchObject({ owner: scopedThreadKey(refB) });
+    expect(surfaceOwnerRef(refA, surface("device:host:phone")!)).toEqual(refA);
+
+    // A's lists never close B's tabs.
+    store.reconcileBrowserSurfaces(refA, ["tab-a"]);
+    store.reconcileCanvases(refA, [], false);
+    expect(surface("browser:tab-b")).toBeDefined();
+    expect(surface("canvas:canvas-b")).toBeDefined();
+    store.reconcileCanvases(refB, [canvas("canvas-b", "Renamed")], false);
+    expect(surface("canvas:canvas-b")).toMatchObject({ title: "Renamed", owner: "env-1:thread-B" });
+
+    // A chat that leaves keeps its tabs in the layout, still reconciled against its own list.
+    store.releaseWorkspaceChat(refB);
+    store.reconcileBrowserSurfaces(refB, []);
+    expect(surface("browser:tab-b")).toBeUndefined();
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB)).toEqual(
+      selectThreadRightPanelState({}, null),
+    );
+
+    // A closed canvas reopens under its owner, through the chat that closed it.
+    store.closeSurface(refA, "canvas:canvas-b");
+    const [closed] = useClosedViewStore.getState().entries;
+    expect(closed).toMatchObject({ threadRef: refA, surface: { owner: "env-1:thread-B" } });
+    void reopenClosedView(closed!, { openPreview: vi.fn(), workspaceAvailable: true });
+    expect(surface("canvas:canvas-b")).toMatchObject({ owner: "env-1:thread-B" });
+
+    // Deleting a thread closes what it owned wherever it was open.
+    store.removeThread(refB);
+    expect(surface("canvas:canvas-b")).toBeUndefined();
+    expect(surface("browser:tab-a")).toBeDefined();
+  });
+
+  it("opens a workspace chat's proactive offers in its layout, each chat offering its own turns", () => {
+    const store = useRightPanelStore.getState();
+    const layout = workspaceLayoutRef({ environmentId: ENV, id: WORKSPACE_ID });
+    store.startWorkspace(workspace([scopedThreadKey(refA), scopedThreadKey(refB)]));
+    const revision = store.getUserActionRevision(refA);
+    expect(
+      store.openProactive(refA, { kind: "diff", turnId: RunId.make("turn-a") }, revision),
+    ).toBe(true);
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, layout);
+    expect(panel()).toMatchObject({ isOpen: true, sideSurfaceId: "diff" });
+    store.closeSurface(refB, "diff");
+    // B's user action counts for A too: they share the panel.
+    expect(
+      store.openProactive(refA, { kind: "diff", turnId: RunId.make("turn-a2") }, revision),
+    ).toBe(false);
+    const next = store.getUserActionRevision(refB);
+    expect(store.openProactive(refB, { kind: "diff", turnId: RunId.make("turn-b") }, next)).toBe(
+      true,
+    );
+    expect(
+      useRightPanelStore.getState().byThreadKey[scopedThreadKey(refA)]?.proactiveDiffTurnId,
+    ).toBe("turn-a2");
+  });
+
+  it("moves a workspace's panel from its first chat to its own layout", () => {
+    const checkout = rightPanelCheckoutKey("env-1", "/repo");
+    const migrated = migratePersistedRightPanelState(
+      {
+        byThreadKey: {
+          "env-1:thread-A": {
+            isOpen: true,
+            activeSurfaceId: "browser:tab-a",
+            surfaces: [
+              { id: "browser:tab-a", kind: "preview", resourceId: "tab-a" },
+              { id: "diff", kind: "diff" },
+            ],
+          },
+        },
+        fileTabsByCheckout: { [checkout]: [fileTab("memo.md")] },
+        checkoutByThreadKey: { "env-1:thread-A": checkout },
+        workspacesByCheckout: {
+          [checkout]: {
+            ...workspace([scopedThreadKey(refA), scopedThreadKey(refB)]),
+            panelKey: "env-1:thread-A",
+          },
+        },
+      },
+      21,
+    );
+    const layoutKey = scopedThreadKey(workspaceLayoutRef({ environmentId: ENV, id: WORKSPACE_ID }));
+    expect(migrated.byThreadKey["env-1:thread-A"]).toBeUndefined();
+    expect(migrated.checkoutByThreadKey["env-1:thread-A"]).toBeUndefined();
+    expect(migrated.fileTabsByCheckout[checkout]).toHaveLength(1);
+    expect(migrated.workspacesByCheckout[checkout]).not.toHaveProperty("panelKey");
+    expect(migrated.byThreadKey[layoutKey]?.surfaces).toEqual([
+      { id: "browser:tab-a", kind: "preview", resourceId: "tab-a", owner: "env-1:thread-A" },
+      { id: "diff", kind: "diff" },
+      expect.objectContaining({ id: "file:memo.md" }),
+    ]);
   });
 
   it("keeps the checkout's files when a terminal ends in a thread that is not shown", () => {

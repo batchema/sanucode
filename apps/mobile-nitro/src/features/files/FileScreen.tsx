@@ -3,7 +3,6 @@ import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/proj
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError, type ProjectEntryChange } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
@@ -38,7 +37,7 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
-import type { DetailRoutes } from "../../routes.ts";
+import type { DetailRoutes, FolderRef } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -109,18 +108,24 @@ function isAssetView(view: FileView): view is AssetViewKind {
 }
 
 /** What the server may sign for `path`: video and audio, or files outside the workspace, as media. */
-function workspaceAssetResource(
-  threadRef: ScopedThreadRef,
-  cwd: string,
-  path: string,
-): AssetResource {
+function workspaceAssetResource(folder: FolderRef, cwd: string, path: string): AssetResource {
   const kind = filePreviewKind({ name: path });
+  if (folder.threadId === undefined) {
+    // The server signs archives only as downloads, which the in-app viewers read all the same.
+    const archive = kind === "epub" || isZipFile({ name: path });
+    return {
+      _tag: "draft-workspace-file",
+      cwd,
+      path,
+      ...(archive ? { disposition: "attachment" as const } : {}),
+    };
+  }
   return {
     _tag:
       kind === "video" || kind === "audio" || isAbsolutePath(path)
         ? "media-file"
         : "workspace-file",
-    threadId: threadRef.threadId,
+    threadId: folder.threadId,
     path: resolveWorkspaceFilePath(path, cwd),
   };
 }
@@ -132,11 +137,12 @@ function workspaceAssetResource(
 export function ThreadFileScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes, "ThreadFile">>();
   const params = useRoute().params as DetailRoutes["ThreadFile"];
-  const [threadRef] = useState<ScopedThreadRef>(() => ({
-    environmentId: params.environmentId,
-    threadId: params.threadId,
-  }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const [folder] = useState<FolderRef>(() =>
+    params.threadId === undefined
+      ? { environmentId: params.environmentId, workspaceId: params.workspaceId }
+      : { environmentId: params.environmentId, threadId: params.threadId },
+  );
+  const { cwd, projectName } = useThreadWorkspace(folder);
   const access = useFilesystemReadAccess(params.environmentId);
   const theme = useTheme();
   const m = useMessages();
@@ -176,8 +182,7 @@ export function ThreadFileScreen() {
                 title: m(msg({ context: "screen title, workspace files" })`Files`),
                 render: () => (
                   <ThreadFilesInspectorPane
-                    environmentId={threadRef.environmentId}
-                    threadId={threadRef.threadId}
+                    folder={folder}
                     initialDirectory={isAbsolutePath(params.path) ? "" : parent}
                     selectedPath={params.path}
                     onSelectFile={(nextPath) =>
@@ -189,7 +194,7 @@ export function ThreadFileScreen() {
               },
             ],
           },
-    [canUseInspector, cwd, m, navigation, params.path, parent, threadRef, followEntryChange],
+    [canUseInspector, cwd, m, navigation, params.path, parent, folder, followEntryChange],
   );
   const onToggleFilesInspector =
     inspectorConfig === null || split === null
@@ -249,7 +254,7 @@ export function ThreadFileScreen() {
         ]
       : [];
   const fileProps = {
-    threadRef,
+    folder,
     cwd,
     path: params.path,
     title,
@@ -275,7 +280,7 @@ export function ThreadFileScreen() {
 }
 
 interface FileProps {
-  readonly threadRef: ScopedThreadRef;
+  readonly folder: FolderRef;
   readonly cwd: string;
   readonly path: string;
   readonly title: string;
@@ -289,9 +294,9 @@ interface FileProps {
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
-  const resource = workspaceAssetResource(props.threadRef, props.cwd, props.path);
-  const url = useAssetUrl(props.threadRef.environmentId, resource);
-  const annotateAction = useAnnotateAction(props.threadRef);
+  const resource = workspaceAssetResource(props.folder, props.cwd, props.path);
+  const url = useAssetUrl(props.folder.environmentId, resource);
+  const annotateAction = useAnnotateAction(props.folder);
   const actions = headerActions(
     annotateAction(props.view === "image" ? { title: props.title, resource } : null),
     props.onToggleFilesInspector === undefined
@@ -349,7 +354,9 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const insets = useSafeArea("left", "right");
   const sourceBarBottom = useFloatingBottom(12);
   const actionBarBottom = useFloatingBottom(16);
-  const { threadRef, cwd, path } = props;
+  const { folder, cwd, path } = props;
+  // Quotes and comments go to a chat's draft, so a file opened from a workspace takes none.
+  const threadRef = folder.threadId === undefined ? null : folder;
   const [rendered, setRendered] = useState(props.line === undefined);
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -357,13 +364,13 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const fileAtom = projectEnvironment.readFile({
-    environmentId: threadRef.environmentId,
+    environmentId: folder.environmentId,
     input: { cwd, relativePath: path },
   });
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(
-    threadRef.environmentId,
-    previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
+    folder.environmentId,
+    previewsHtml ? workspaceAssetResource(folder, cwd, path) : null,
   );
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
@@ -386,7 +393,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     [file, showsSource],
   );
   const selectionScope =
-    file !== null && showsSource
+    file !== null && showsSource && threadRef !== null
       ? {
           key: JSON.stringify([threadRef.environmentId, threadRef.threadId, `file:${path}`]),
           content: file.contents,
@@ -448,7 +455,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     });
   };
   const quoteSelection = () => {
-    if (activeTarget === null) return;
+    if (activeTarget === null || threadRef === null) return;
     if (!addReviewComment(threadRef, activeTarget, "")) {
       alert(
         m(msg("Too many context items")),
@@ -460,7 +467,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     setQuotedCount((count) => count + 1);
   };
   const commentSelection = () => {
-    if (activeTarget === null) return;
+    if (activeTarget === null || threadRef === null) return;
     navigation.push("ThreadReviewComment", { ...threadRef });
   };
   const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
@@ -560,7 +567,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
               paddingRight: insets.right + 16,
             }}
           >
-            <MessageMarkdown threadRef={threadRef} text={file.contents} directory={fileDirectory} />
+            <MessageMarkdown threadRef={folder} text={file.contents} directory={fileDirectory} />
           </ScrollViewContent>
         </ScrollView>
       );
@@ -576,7 +583,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             : {})}
           {...(props.line === undefined ? {} : { initialLine: props.line })}
           selectedRowIds={selectedRowIds}
-          onPressLine={onPressSourceLine}
+          {...(threadRef === null ? {} : { onPressLine: onPressSourceLine })}
           extraBottomInset={activeTarget !== null ? 120 : 0}
           refreshing={fileResult.waiting}
           onRefresh={refresh}

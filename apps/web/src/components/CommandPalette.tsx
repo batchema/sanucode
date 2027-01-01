@@ -1,4 +1,6 @@
 import { useThreadPopout } from "../threadPopoutStore";
+import { closeWorkspace } from "../lib/workspaces";
+import { chatWorkspaceEnvironment } from "../state/chatWorkspaces";
 import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 import { dockFloatingPreviewInPanel } from "./preview/agentOpenedPreviews";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -215,10 +217,12 @@ import {
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
+  selectWorkspaceOfThread,
   selectActiveRightPanel,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { requestNewWorkspace } from "../newWorkspaceDialogStore";
 import { openNewCanvas } from "../hooks/useThreadCanvases";
 import { canvasEnvironment } from "../state/canvas";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
@@ -1001,7 +1005,24 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
-  const workspaceMode = useRightPanelStore((state) => {
+  const activeWorkspace = useRightPanelStore(
+    (state) =>
+      selectWorkspaceOfThread(
+        state.workspacesByCheckout,
+        activeThread
+          ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
+          : activeDraftThread
+            ? scopedThreadKey(
+                scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId),
+              )
+            : null,
+      )?.workspace ?? null,
+  );
+  const inWorkspace = activeWorkspace !== null;
+  const manageableWorkspaceEnvironmentIds = useAtomValue(
+    chatWorkspaceEnvironment.manageableEnvironmentIdsAtom,
+  );
+  const panelPrimary = useRightPanelStore((state) => {
     const panel = selectThreadRightPanelState(state.byThreadKey, previewPanelThreadRef);
     return panel.isOpen && panel.panelPrimary === true;
   });
@@ -1932,6 +1953,7 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: CANVAS_SEARCH_TERMS,
       title: gt`New canvas`,
       icon: <ShapesIcon className={ITEM_ICON_CLASS} />,
+      // The canvas belongs to the open chat; the store shows it in that chat's panel.
       run: async () => openNewCanvas(registry, canvasThreadRef, gt`Canvas`),
     });
   }
@@ -2070,13 +2092,19 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
-  if (previewPanelThreadRef && !poppedOut && activeCopyProject?.workspaceRoot && !panelsStack) {
+  if (
+    previewPanelThreadRef &&
+    !poppedOut &&
+    activeCopyProject?.workspaceRoot &&
+    !panelsStack &&
+    !inWorkspace
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:swap-panels",
-      searchTerms: ["swap", "mode", "layout", "workspace", "threads", "chat", "files", "editor"],
-      title: workspaceMode ? gt`Switch to threads mode` : gt`Switch to workspace mode`,
-      icon: workspaceMode ? (
+      searchTerms: ["swap", "wide side", "layout", "chat", "panel", "files", "editor"],
+      title: panelPrimary ? gt`Make the chat the wide side` : gt`Make the panel the wide side`,
+      icon: panelPrimary ? (
         <MessagesSquareIcon className={ITEM_ICON_CLASS} />
       ) : (
         <PanelsLeftRightIcon className={ITEM_ICON_CLASS} />
@@ -2084,6 +2112,39 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         useRightPanelStore.getState().swapPanels(previewPanelThreadRef);
         dockFloatingPreviewInPanel(previewPanelThreadRef);
+      },
+    });
+  }
+
+  if (
+    activeWorkspace !== null &&
+    manageableWorkspaceEnvironmentIds.has(activeWorkspace.environmentId)
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:close-workspace",
+      searchTerms: ["close workspace", "workspace", "leave workspace"],
+      title: gt`Close workspace`,
+      icon: <PanelsLeftRightIcon className={ITEM_ICON_CLASS} />,
+      run: () => closeWorkspace(activeWorkspace),
+    });
+  }
+
+  if (projects.some((entry) => manageableWorkspaceEnvironmentIds.has(entry.environmentId))) {
+    actionItems.push({
+      kind: "action",
+      value: "action:new-workspace",
+      searchTerms: ["new workspace", "workspace", "start workspace", "documents", "worktree"],
+      title: activeCopyProject
+        ? gt`New workspace in ${{ project: activeCopyProject.title }}`
+        : gt`New workspace`,
+      icon: <PanelsLeftRightIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        requestNewWorkspace(
+          activeCopyProject
+            ? scopeProjectRef(activeCopyProject.environmentId, activeCopyProject.id)
+            : null,
+        );
       },
     });
   }

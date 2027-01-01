@@ -19,7 +19,12 @@ import {
 } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "@t3tools/client-runtime/element-context";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ChatWorkspaceId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PastedTextAttachmentSource,
@@ -489,6 +494,7 @@ const PersistedDraftThreadState = Schema.Struct({
   ),
   worktreeRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
   group: Schema.optionalKey(ThreadGroup),
+  chatWorkspaceId: Schema.optionalKey(ChatWorkspaceId),
   promotedTo: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -608,6 +614,11 @@ export interface DraftSessionState {
    * own draft for the project: it is never the one an ordinary New thread opens.
    */
   group?: ThreadGroup;
+  /**
+   * The workspace this draft is a chat of. Kept here until the first send claims the thread on the
+   * server, so a discarded draft never leaves a row there. Like a group draft, it is its own draft.
+   */
+  chatWorkspaceId?: ChatWorkspaceId;
   promotedTo?: ScopedThreadRef | null;
 }
 
@@ -656,10 +667,10 @@ interface ComposerDraftStoreState {
   >;
   stickyActiveProvider: ProviderInstanceId | null;
   getComposerDraft: (target: ComposerThreadTarget) => ComposerThreadDraftState | null;
-  /** The project's ordinary draft, or its draft for the group `groupId`. */
+  /** The project's ordinary draft, or its draft for a group or workspace. */
   getDraftSessionByLogicalProjectKey: (
     logicalProjectKey: string,
-    groupId?: string,
+    slot?: DraftSlot,
   ) => ProjectDraftSession | null;
   getDraftThreadByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
   getDraftSessionByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
@@ -689,6 +700,8 @@ interface ComposerDraftStoreState {
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Omitted keeps the draft's group. */
       group?: ThreadGroup | null;
+      /** Omitted keeps the draft's workspace. */
+      chatWorkspaceId?: ChatWorkspaceId | null;
     },
   ) => void;
   setProjectDraftThreadId: (
@@ -1644,15 +1657,25 @@ function logicalProjectDraftKey(logicalProjectKey: string): string {
 }
 
 const GROUP_DRAFT_KEY_SEPARATOR = "\ngroup:";
+const WORKSPACE_DRAFT_KEY_SEPARATOR = "\nworkspace:";
+
+/** Which of a logical project's drafts: its ordinary one, a group's, or a workspace's. */
+export interface DraftSlot {
+  readonly groupId?: string | undefined;
+  readonly chatWorkspaceId?: ChatWorkspaceId | undefined;
+}
 
 /**
- * The key a project's draft is mapped under. A group draft has its own key, so a logical project
- * keeps one ordinary draft and one draft for each group.
+ * The key a project's draft is mapped under. A group or workspace draft has its own key, so a
+ * logical project keeps one ordinary draft and one draft for each group and workspace.
  */
-function draftMappingKey(logicalProjectKey: string, groupId: string | undefined): string {
-  return groupId === undefined
+function draftMappingKey(logicalProjectKey: string, slot: DraftSlot | undefined): string {
+  if (slot?.chatWorkspaceId !== undefined) {
+    return `${logicalProjectKey}${WORKSPACE_DRAFT_KEY_SEPARATOR}${slot.chatWorkspaceId}`;
+  }
+  return slot?.groupId === undefined
     ? logicalProjectKey
-    : `${logicalProjectKey}${GROUP_DRAFT_KEY_SEPARATOR}${groupId}`;
+    : `${logicalProjectKey}${GROUP_DRAFT_KEY_SEPARATOR}${slot.groupId}`;
 }
 
 export function composerTargetKey(target: ScopedThreadRef | DraftId): string {
@@ -1840,6 +1863,7 @@ function createDraftThreadState(
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
     group?: ThreadGroup | null;
+    chatWorkspaceId?: ChatWorkspaceId | null;
   },
 ): DraftThreadState {
   const projectChanged =
@@ -1870,6 +1894,12 @@ function createDraftThreadState(
     projectChanged,
   );
   const group = options?.group === undefined ? existingThread?.group : options.group;
+  const chatWorkspaceId =
+    options?.chatWorkspaceId === undefined
+      ? projectChanged
+        ? undefined
+        : existingThread?.chatWorkspaceId
+      : options.chatWorkspaceId;
   return {
     threadId,
     environmentId: projectRef.environmentId,
@@ -1902,6 +1932,7 @@ function createDraftThreadState(
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
     ...(group ? { group } : {}),
+    ...(chatWorkspaceId ? { chatWorkspaceId } : {}),
     promotedTo: null,
   };
 }
@@ -1966,6 +1997,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
     sameThreadGroup(left.group, right.group) &&
+    left.chatWorkspaceId === right.chatWorkspaceId &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -2161,6 +2193,10 @@ function normalizePersistedDraftThreads(
             }
           : {}),
         ...(isThreadGroup(candidateDraftThread.group) ? { group: candidateDraftThread.group } : {}),
+        ...(typeof candidateDraftThread.chatWorkspaceId === "string" &&
+        candidateDraftThread.chatWorkspaceId.length > 0
+          ? { chatWorkspaceId: ChatWorkspaceId.make(candidateDraftThread.chatWorkspaceId) }
+          : {}),
         promotedTo,
       };
     }
@@ -2181,8 +2217,12 @@ function normalizePersistedDraftThreads(
       const parsedThreadRef = parseScopedThreadKey(threadKeyOrId);
       const threadKey = normalizeLegacyComposerStorageKey(threadKeyOrId);
       logicalProjectDraftThreadKeyByLogicalProjectKey[logicalProjectKey] = threadKey;
-      // A group draft's key is not its logical project key, so it repairs no draft.
-      if (logicalProjectKey.includes(GROUP_DRAFT_KEY_SEPARATOR)) continue;
+      // A group or workspace draft's key is not its logical project key, so it repairs no draft.
+      if (
+        logicalProjectKey.includes(GROUP_DRAFT_KEY_SEPARATOR) ||
+        logicalProjectKey.includes(WORKSPACE_DRAFT_KEY_SEPARATOR)
+      )
+        continue;
       const existingDraftThread = draftThreadsByThreadKey[threadKey];
       if (parsedThreadRef) {
         environmentIdByThreadId.set(parsedThreadRef.threadId, parsedThreadRef.environmentId);
@@ -3020,6 +3060,9 @@ function toHydratedDraftThreadState(
       ? { worktreeRepositories: persistedDraftThread.worktreeRepositories }
       : {}),
     ...(persistedDraftThread.group ? { group: persistedDraftThread.group } : {}),
+    ...(persistedDraftThread.chatWorkspaceId
+      ? { chatWorkspaceId: persistedDraftThread.chatWorkspaceId }
+      : {}),
     promotedTo: persistedDraftThread.promotedTo
       ? scopeThreadRef(
           persistedDraftThread.promotedTo.environmentId as EnvironmentId,
@@ -3046,14 +3089,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
         getComposerDraft: (target) => getComposerDraftState(get(), target),
-        getDraftSessionByLogicalProjectKey: (logicalProjectKey, groupId) => {
+        getDraftSessionByLogicalProjectKey: (logicalProjectKey, slot) => {
           const normalizedLogicalProjectKey = logicalProjectDraftKey(logicalProjectKey);
           if (normalizedLogicalProjectKey.length === 0) {
             return null;
           }
           const draftId =
             get().logicalProjectDraftThreadKeyByLogicalProjectKey[
-              draftMappingKey(normalizedLogicalProjectKey, groupId)
+              draftMappingKey(normalizedLogicalProjectKey, slot)
             ];
           if (!draftId) {
             return null;
@@ -3148,10 +3191,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               existingThread,
               options,
             );
-            const mappingKey = draftMappingKey(
-              normalizedLogicalProjectKey,
-              nextDraftThread.group?.id,
-            );
+            const mappingKey = draftMappingKey(normalizedLogicalProjectKey, {
+              groupId: nextDraftThread.group?.id,
+              chatWorkspaceId: nextDraftThread.chatWorkspaceId,
+            });
             const previousThreadKeyForLogicalProject =
               state.logicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey];
             const hasSameLogicalMapping = previousThreadKeyForLogicalProject === draftId;
@@ -3326,6 +3369,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
               ...(existing.group ? { group: existing.group } : {}),
+              // A draft that leaves the workspace's folder is no longer one of its chats.
+              ...(existing.chatWorkspaceId &&
+              !projectChanged &&
+              nextWorktreePath === existing.worktreePath &&
+              (options.envMode === undefined || options.envMode === existing.envMode)
+                ? { chatWorkspaceId: existing.chatWorkspaceId }
+                : {}),
               promotedTo: existing.promotedTo ?? null,
             };
             const isUnchanged =

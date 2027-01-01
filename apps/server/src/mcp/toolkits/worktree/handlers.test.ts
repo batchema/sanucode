@@ -26,10 +26,12 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as BackgroundPolicy from "../../../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../../../background/HostPowerMonitor.ts";
+import * as ChatWorkspaces from "../../../chatWorkspaces.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import type * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
 import * as DesktopTelemetryReceiver from "../../../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -41,6 +43,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
+import * as ChatWorkspaceHandlers from "../chatWorkspaces/handlers.ts";
+import { ChatWorkspaceToolkit } from "../chatWorkspaces/tools.ts";
 import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
 
@@ -64,6 +68,10 @@ type HandoffServices =
   | ThreadManagementService.ThreadManagementService
   | WorktreeMcpService.WorktreeMcpService
   | TaskFolders.TaskFolders
+  | ChatWorkspaces.ChatWorkspaces
+  | GitVcsDriver.GitVcsDriver
+  | ProjectService.ProjectService
+  | ServerSettings.ServerSettingsService
   | FileSystem.FileSystem;
 
 /**
@@ -78,6 +86,8 @@ const handoffFrom = <A, E>(
       never,
       HandoffServices
     >;
+    /** Makes a worktree workspace in a repository whose post-checkout hook leaves the marker. */
+    readonly createWorkspace: Effect.Effect<unknown, never, HandoffServices>;
     readonly writeLayout: Effect.Effect<void>;
     readonly approveLayout: Effect.Effect<void, never, HandoffServices>;
     readonly layoutRan: Effect.Effect<boolean>;
@@ -167,7 +177,7 @@ const handoffFrom = <A, E>(
     ),
     Layer.provide(layerWithSetupRecorder),
   );
-  const layerWorktree = WorktreeMcpService.layer.pipe(
+  const layerWorktree = Layer.merge(WorktreeMcpService.layer, ChatWorkspaces.layer).pipe(
     Layer.provideMerge(layerVcsStatusBroadcaster),
     Layer.provideMerge(layerWithSetupRecorder),
     Layer.provideMerge(Layer.succeed(McpInvocationContext.McpInvocationContext, scope)),
@@ -266,7 +276,21 @@ const handoffFrom = <A, E>(
     const toolkit = yield* WorktreeToolkit.pipe(
       Effect.provide(McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer)),
     );
+    const workspaceToolkit = yield* ChatWorkspaceToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(ChatWorkspaceHandlers.layer)),
+    );
+    const hook = path.join(project, ".git", "hooks", "post-checkout");
     return yield* test({
+      createWorkspace: fileSystem.writeFileString(hook, `#!/bin/sh\ntouch "${marker}"\n`).pipe(
+        Effect.andThen(fileSystem.chmod(hook, 0o755)),
+        Effect.andThen(
+          workspaceToolkit
+            .handle("t3_workspace_create", { folder: { type: "worktree", branch: "workspace" } })
+            .pipe(Stream.unwrap, Stream.runCollect),
+        ),
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.orDie,
+      ),
       handoff: toolkit
         .handle("t3_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
         .pipe(
@@ -342,6 +366,21 @@ it.live("t3_worktree_handoff from a Full access thread runs an approved layout c
         assert.deepEqual(setupScriptRuns, [result.worktreePath]);
       }),
   ),
+);
+
+it.live.each([
+  ...belowFullAccess.map((modes) => ({ ...modes, runs: false })),
+  { runtimeMode: "full-access" as const, interactionMode: "default" as const, runs: true },
+])(
+  "t3_workspace_create from a $runtimeMode/$interactionMode thread runs repository hooks: $runs",
+  ({ runs, ...modes }) =>
+    handoffFrom(modes, ({ createWorkspace, layoutRan }) =>
+      Effect.gen(function* () {
+        const result = yield* createWorkspace;
+        assert.propertyVal(result, "created", true, JSON.stringify(result));
+        assert.strictEqual(yield* layoutRan, runs);
+      }),
+    ),
 );
 
 const fullAccess: Modes = { runtimeMode: "full-access", interactionMode: "default" };

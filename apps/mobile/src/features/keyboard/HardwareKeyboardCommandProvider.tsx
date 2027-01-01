@@ -115,7 +115,11 @@ export function HardwareKeyboardCommandProvider({
     const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
     commands.add("newTask");
     commands.add("commandPalette");
-    if (pathname !== "/" && !pathname.startsWith("/threads/")) {
+    if (
+      pathname !== "/" &&
+      !pathname.startsWith("/threads/") &&
+      !pathname.startsWith("/workspaces/")
+    ) {
       for (const command of commands) {
         if (command.startsWith("thread.jump.")) commands.delete(command);
       }

@@ -14,7 +14,7 @@ import type { useNavigate } from "@tanstack/react-router";
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
-import { openPanelInPlace, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { openPanelInPlace, sideChatHostRef, useRightPanelStore } from "../rightPanelStore";
 import { isThreadPoppedOut } from "../threadPopoutStore";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
@@ -66,7 +66,8 @@ function canOpenThreadInPanel(
   panelRef: ScopedThreadRef | null,
 ): panelRef is ScopedThreadRef {
   if (panelRef === null) return false;
-  const host = rightPanelHostRef(panelRef);
+  // A workspace's layout names no thread; the chat showing it is the one to compare.
+  const host = sideChatHostRef(panelRef);
   return (
     host.environmentId === threadRef.environmentId &&
     host.threadId !== threadRef.threadId &&
@@ -112,7 +113,7 @@ export function openLinkedThreadRead(input: {
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
-    panelAvailable: panelRef !== null && !isThreadPoppedOut(rightPanelHostRef(panelRef)),
+    panelAvailable: panelRef !== null && !isThreadPoppedOut(sideChatHostRef(panelRef)),
   });
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);

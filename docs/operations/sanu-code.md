@@ -204,15 +204,16 @@ families. Keep the original data if you need full history.
 ## Work beside the chat
 
 Files, diffs, terminals and browser pages open as tabs in a panel beside the chat. The title bar
-switches between two modes: in **Threads** mode the chat is the wide side, and in **Workspace** mode
-the panel is the wide side and the chat becomes the narrow column. The command palette has the same
-switch. Drag the line between them to resize. Each thread remembers its mode and width. On a narrow
-window the panel opens over the chat, so there is only one mode.
+chooses the wide side: with **Chat** the chat is wide, and with **Panel** the panel is wide and the
+chat becomes the narrow column. The command palette has the same switch. Drag the line between them
+to resize. Each thread remembers its wide side and width. On a narrow window the panel opens over
+the chat, so there is no choice to make.
 
-Open files belong to the project folder or worktree, so every thread working there shows the same
-file tabs. Other tabs stay with their thread.
+Ordinary threads in the same project folder or worktree share open file tabs. A
+[workspace](../user/workspaces.md) keeps its own tabs, even when an ordinary thread uses the same
+folder. Both see edits saved to disk.
 
-In **Workspace** mode, the composer shows the open file and adds a link to it to your messages.
+With **Panel** wide, the composer shows the open file and adds a link to it to your messages.
 Turn the chip off to leave the link out for that thread. The agent keeps the thread's usual
 permissions.
 

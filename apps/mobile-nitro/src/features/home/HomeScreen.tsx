@@ -104,6 +104,7 @@ import {
 import { PRODUCT_NAME } from "../../brand.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
+import { chatWorkspaceEnvironment, withoutWorkspaceChats } from "../../state/chatWorkspaces.ts";
 import {
   useAtomValueWhileVisible,
   useSyncExternalStoreWhileVisible,
@@ -139,7 +140,11 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
-import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
+import {
+  inboxLaunchingChatsAtom,
+  launchingChatsAtom,
+  withLaunchingThreads,
+} from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -178,6 +183,13 @@ import {
   threadJumpIndex,
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
+import { openNewWorkspace } from "../workspaces/newWorkspaceDraft.ts";
+import { WORKSPACE_ICON } from "../workspaces/workspaceActions.ts";
+import {
+  WorkspaceListRow,
+  type WorkspaceRowData,
+  WorkspacesHeader,
+} from "../workspaces/WorkspaceListRow.tsx";
 import { openPendingTask, PendingTaskRow } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import {
@@ -259,6 +271,8 @@ type Rows = {
     readonly sidebarPane: boolean;
   };
   empty: { readonly title: string; readonly detail: string };
+  workspaces: { readonly section: "workspaces" | "threads"; readonly sidebarPane: boolean };
+  workspace: WorkspaceRowData;
 };
 
 const LIST_END_GAP = 16;
@@ -310,6 +324,8 @@ const chatRenderers: ListRenderers<Rows> = {
     />
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
+  workspaces: ({ item }) => <WorkspacesHeader {...item.data} />,
+  workspace: ({ item }) => <WorkspaceListRow {...item.data} />,
 };
 
 // Android's list holds its first visible row in place, also at rest at its top, where a new thread
@@ -371,6 +387,8 @@ function measureChatRows(
     projectFolderMore: measured("projectFolderMore"),
     shelf: measured("shelf"),
     showMore: measured("showMore"),
+    workspaces: measured("workspaces"),
+    workspace: measured("workspace"),
   };
   function subscribe() {
     const unsubscribe = rows.subscribe(schedule);
@@ -440,6 +458,13 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
+  workspaces: (left, right) =>
+    left.data.section === right.data.section && left.data.sidebarPane === right.data.sidebarPane,
+  workspace: (left, right) =>
+    left.data.workspace.name === right.data.workspace.name &&
+    left.data.projectTitle === right.data.projectTitle &&
+    left.data.selected === right.data.selected &&
+    left.data.sidebarPane === right.data.sidebarPane,
 };
 
 function sameListItem<Key extends keyof Rows & string>(
@@ -571,7 +596,7 @@ function HiddenInboxThreads(props: { readonly searching: boolean }) {
       ? environmentThreadShells.liveNavigationThreadShellsAtom
       : steadyNavigationThreadShellsAtom,
   );
-  const launching = useAtomValue(launchingChatsAtom);
+  const launching = useAtomValue(props.searching ? launchingChatsAtom : inboxLaunchingChatsAtom);
   const inboxVersion = useSyncExternalStore(
     threadListInboxReturns.subscribe,
     threadListInboxReturns.getSnapshot,
@@ -667,14 +692,26 @@ function ChatsContent() {
       : steadyNavigationThreadShellsAtom,
     focused,
   );
-  const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
+  const launching = useAtomValueWhileVisible(
+    searching ? launchingChatsAtom : inboxLaunchingChatsAtom,
+    focused,
+  );
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
   const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
     inSidebar && selectedSplitDetail?.name === "NewChat" && draft !== null
       ? `${draft.environmentId}:${draft.threadId}`
       : undefined,
   );
-  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(activeDraftKey), focused);
+  const workspaces = useAtomValueWhileVisible(chatWorkspaceEnvironment.workspacesAtom, focused);
+  const canCreateWorkspace = useAtomValue(
+    chatWorkspaceEnvironment.manageableEnvironmentIdsAtom,
+    (ids) => ids.size > 0,
+  );
+  const everyPendingTask = useAtomValueWhileVisible(pendingTasksAtom(activeDraftKey), focused);
+  const allPendingTasks = useMemo(
+    () => (searching ? everyPendingTask : withoutWorkspaceChats(everyPendingTask, workspaces)),
+    [everyPendingTask, workspaces, searching],
+  );
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
   const workspaceState = useAtomValue(workspaceStateAtom);
@@ -1435,7 +1472,67 @@ function ChatsContent() {
     [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
   );
 
+  const knownWorkspaces = useMemo(
+    () =>
+      workspaces.filter(({ environmentId, projectId }) =>
+        projectByKey.has(`${environmentId}:${projectId}`),
+      ),
+    [workspaces, projectByKey],
+  );
+  const workspaceRows = useMemo((): ReadonlyArray<ListItem<Rows>> => {
+    if (searching || selectionMode) return [];
+    const detail = splitRole === "sidebar" ? selectedSplitDetail : null;
+    const shown = knownWorkspaces.filter(
+      ({ environmentId, projectId }) =>
+        (environmentFilter === "all" || environmentId === environmentFilter) &&
+        (projectRefs === null ||
+          projectRefs.some(
+            (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
+          )),
+    );
+    if (shown.length === 0) return [];
+    return [
+      {
+        type: "workspaces",
+        key: "workspaces",
+        data: { section: "workspaces", sidebarPane: inSidebar },
+      },
+      ...shown.map((workspace): ListItem<Rows> => {
+        const { environmentId, id, projectId, threadIds } = workspace;
+        const projectKey = `${environmentId}:${projectId}`;
+        return {
+          type: "workspace",
+          key: `workspace:${environmentId}:${id}`,
+          data: {
+            workspace,
+            projectTitle:
+              projectDisplayNameByKey.get(projectKey) ?? projectByKey.get(projectKey)?.title ?? "",
+            selected:
+              (detail?.name === "Workspace" &&
+                detail.params.environmentId === environmentId &&
+                detail.params.workspaceId === id) ||
+              threadIds.some((threadId) => `${environmentId}:${threadId}` === openSplitThreadKey),
+            sidebarPane: inSidebar,
+          },
+        };
+      }),
+    ];
+  }, [
+    searching,
+    selectionMode,
+    splitRole,
+    selectedSplitDetail,
+    openSplitThreadKey,
+    knownWorkspaces,
+    environmentFilter,
+    projectRefs,
+    projectDisplayNameByKey,
+    projectByKey,
+    inSidebar,
+  ]);
+
   const hasAnyThreads =
+    knownWorkspaces.length > 0 ||
     threads.some((thread) => thread.archivedAt === null) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
@@ -1581,7 +1678,7 @@ function ChatsContent() {
         });
       }
     }
-    if (listRows.length === 0)
+    if (listRows.length === 0 && workspaceRows.length === 0)
       listRows.push({
         type: "empty",
         key: "empty",
@@ -1599,7 +1696,14 @@ function ChatsContent() {
         },
       });
     }
-    const next: ListItem<Rows>[] = [...chips, ...listRows];
+    if (workspaceRows.length > 0 && listRows.length > 0) {
+      listRows.unshift({
+        type: "workspaces",
+        key: "threads",
+        data: { section: "threads", sidebarPane: inSidebar },
+      });
+    }
+    const next: ListItem<Rows>[] = [...chips, ...workspaceRows, ...listRows];
     if (gap > 0) {
       const firstShelf = next.findIndex((row) => row.type === "shelf");
       if (firstShelf >= 0) {
@@ -1635,6 +1739,7 @@ function ChatsContent() {
     rowChipsKey,
     rowChips,
     gap,
+    workspaceRows,
     items,
     jumpHintByKey,
     contextFor,
@@ -1671,6 +1776,30 @@ function ChatsContent() {
   };
   // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
   const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
+  const menuItems = [
+    // The list's own heading offers this too, but only once there is a workspace.
+    ...(canCreateWorkspace
+      ? [
+          {
+            id: "new-workspace",
+            title: m(msg("New workspace")),
+            icon: WORKSPACE_ICON,
+            onPress: openNewWorkspace,
+          },
+        ]
+      : []),
+    // iOS has Select among the chips above the list.
+    ...(Platform.OS === "android" && hasVisibleThreads
+      ? [
+          {
+            id: "select-threads",
+            title: m(msg("Select threads")),
+            icon: "checkmark.circle",
+            onPress: () => startMultiSelect(),
+          },
+        ]
+      : []),
+  ];
   const searchHistory = preferences.threadSearchHistory;
   const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
   const openEnvironments = () =>
@@ -1834,20 +1963,8 @@ function ChatsContent() {
           field: searchField,
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
-        {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
-          ? {
-              menu: {
-                title: m(msg("More actions")),
-                items: [
-                  {
-                    id: "select-threads",
-                    title: m(msg("Select threads")),
-                    icon: "checkmark.circle",
-                    onPress: () => startMultiSelect(),
-                  },
-                ],
-              },
-            }
+        {...(menuItems.length > 0 && !selectionMode
+          ? { menu: { title: m(msg("More actions")), items: menuItems } }
           : {})}
         railCompose
       />

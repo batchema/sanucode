@@ -71,10 +71,14 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
   }
 }
 
-export async function openPendingTask(task: PendingTask, environmentLabel: string | null) {
+export async function openPendingTask(
+  task: PendingTask,
+  environmentLabel: string | null,
+  openDraft: () => void = openNewChatWithDraft,
+) {
   if ("draft" in task) {
     appAtomRegistry.set(newChatDraftAtom, task.draft);
-    openNewChatWithDraft();
+    openDraft();
     return;
   }
   if (task.failure !== undefined) {
@@ -152,6 +156,8 @@ export function PendingTaskRow(props: {
   readonly sidebarPane?: boolean;
   /** The thread jump shortcut, while its modifier is held. */
   readonly jumpHint?: string | undefined;
+  /** Opens the draft the row made current; by default over the list. */
+  readonly openDraft?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -185,7 +191,7 @@ export function PendingTaskRow(props: {
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
-      onPress={() => void openPendingTask(task, props.environmentLabel)}
+      onPress={() => void openPendingTask(task, props.environmentLabel, props.openDraft)}
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
