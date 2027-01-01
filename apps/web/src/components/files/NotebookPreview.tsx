@@ -197,12 +197,12 @@ function NotebookSource(props: {
               editorRef.current = editor;
               const lastLine = props.text.split("\n").length - 1;
               const line = edit.caret?.line ?? 0;
+              wrapper.current?.scrollIntoView({ block: "nearest" });
+              // Without preventScroll, the editor also scrolls a long cell to the caret.
               editor.focus({
                 lineNumber: (line === "last" ? lastLine : Math.min(line, lastLine)) + 1,
                 character: edit.caret?.character ?? 0,
-                preventScroll: true,
               });
-              wrapper.current?.scrollIntoView({ block: "nearest" });
             },
             onComplete: () => {
               editorRef.current = null;

@@ -4,6 +4,7 @@ import {
   applyVimSteps,
   changedRange,
   clampNormalCursor,
+  lineStart,
   type VimMode,
   type VimOutcome,
   type VimState,
@@ -134,11 +135,11 @@ function crossEdge(editor: SourceEditor, direction: "down" | "up", vim: SourceVi
   if (!vim.onEdge || !state.pending.every((key) => /^[0-9]$/.test(key))) return false;
   const text = editorText(editor);
   const cursor = clampNormalCursor(text, caretOffset(editor, text));
-  const lineStart = text.lastIndexOf("\n", cursor - 1) + 1;
-  const atEdge = direction === "down" ? !text.includes("\n", cursor) : lineStart === 0;
+  const start = lineStart(text, cursor);
+  const atEdge = direction === "down" ? !text.includes("\n", cursor) : start === 0;
   if (!atEdge) return false;
   vim.state.current = { ...state, pending: [] };
-  vim.onEdge(direction, state.column ?? cursor - lineStart);
+  vim.onEdge(direction, state.column ?? cursor - start);
   return true;
 }
 

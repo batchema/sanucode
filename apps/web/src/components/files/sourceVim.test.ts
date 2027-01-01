@@ -94,6 +94,7 @@ describe("source vim", () => {
     ["one\ntw|o", "j", "one\ntw|o down@2"],
     ["o|ne\ntwo", "$k", "on|e\ntwo up@Infinity"],
     ["one\n|two", "dj", "one\n|two"],
+    ["|\ntwo", "k", "|\ntwo up@0"],
   ])("%j with %j gives %j", (start, keys, expected) => {
     expect(press(start, keys)).toBe(expected);
   });
