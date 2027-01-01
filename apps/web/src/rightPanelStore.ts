@@ -4,12 +4,14 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import {
+  type CanvasId,
   type ChatWorkspaceId,
   EnvironmentId,
   type ProjectId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import type { CanvasSummary } from "@t3tools/contracts/canvas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -44,6 +46,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "canvas",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -126,6 +129,7 @@ export type RightPanelSurface =
   | ThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
   | LinkedThreadSurface
+  | CanvasSurface
   /** A run opened on the Workflows page, titled as the run is for its tab. */
   | {
       id: `workflow-run:${string}`;
@@ -134,6 +138,26 @@ export type RightPanelSurface =
       runId: string;
       title: string;
     };
+
+export type CanvasSurface = {
+  id: `canvas:${string}`;
+  kind: "canvas";
+  canvasId: CanvasId;
+  title: string;
+  /** The server has listed it, so once it no longer does the canvas was deleted. */
+  saved?: true;
+};
+
+const canvasSurface = (
+  canvas: Pick<CanvasSummary, "id" | "title">,
+  saved: boolean,
+): CanvasSurface => ({
+  id: `canvas:${canvas.id}`,
+  kind: "canvas",
+  canvasId: canvas.id,
+  title: canvas.title,
+  ...(saved ? { saved: true } : {}),
+});
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -195,6 +219,8 @@ export interface ThreadRightPanelState {
   proactiveDiffTurnId?: RunId;
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
+  /** Agents' canvases that already opened by themselves here, so a closed one stays closed. */
+  offeredCanvasIds?: string[];
 }
 
 export interface ThreadPanelVisibility {
@@ -298,7 +324,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "canvas"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -306,6 +339,19 @@ interface RightPanelStoreState {
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
+  /** `saved`: the server has it. A new canvas exists only here until its first stroke. */
+  openCanvas: (
+    ref: ScopedThreadRef,
+    canvas: Pick<CanvasSummary, "id" | "title">,
+    saved: boolean,
+  ) => void;
+  renameCanvas: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
+  /** Matches canvas tabs to the server's list, and with `autoOpen` shows an agent's new one. */
+  reconcileCanvases: (
+    ref: ScopedThreadRef,
+    canvases: ReadonlyArray<CanvasSummary>,
+    autoOpen: boolean,
+  ) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   /** Drops a powered-off device's tab from every thread, so an agent can still open it again. */
   closeStoppedDevice: (
@@ -447,6 +493,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "canvas"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -1295,6 +1342,12 @@ export function migratePersistedRightPanelState(
                         }),
                       ];
                     }
+                    if (surface.kind === "canvas") {
+                      return typeof surface.canvasId === "string" &&
+                        typeof surface.title === "string"
+                        ? [surface]
+                        : [];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1402,6 +1455,13 @@ export function migratePersistedRightPanelState(
                           validThreadState.dismissedDeviceSurfaceIds.filter(
                             (id): id is string => typeof id === "string",
                           ),
+                      }
+                    : {}),
+                  ...(Array.isArray(validThreadState?.offeredCanvasIds)
+                    ? {
+                        offeredCanvasIds: validThreadState.offeredCanvasIds.filter(
+                          (id): id is string => typeof id === "string",
+                        ),
                       }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
@@ -1580,6 +1640,61 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }),
         );
       },
+      openCanvas: (ref, canvas, saved) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, canvasSurface(canvas, saved)),
+          ),
+        ),
+      renameCanvas: (ref, surfaceId, title) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === surfaceId && surface.kind === "canvas"
+                ? { ...surface, title }
+                : surface,
+            ),
+          })),
+        ),
+      reconcileCanvases: (ref, canvases, autoOpen) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const current = selectThreadRightPanelState(state.byThreadKey, ref);
+          const listed = new Map(canvases.map((canvas) => [canvas.id, canvas]));
+          const deleted = new Set<string>();
+          let changed = false;
+          const surfaces = current.surfaces.map((surface) => {
+            if (surface.kind !== "canvas") return surface;
+            const canvas = listed.get(surface.canvasId);
+            if (!canvas) {
+              if (surface.saved) deleted.add(surface.id);
+              return surface;
+            }
+            if (surface.saved && surface.title === canvas.title) return surface;
+            changed = true;
+            return canvasSurface(canvas, true);
+          });
+          const offered = new Set(current.offeredCanvasIds);
+          const offers = autoOpen
+            ? canvases.filter(({ id, createdBy }) => createdBy === "agent" && !offered.has(id))
+            : [];
+          if (!changed && deleted.size === 0 && offers.length === 0) return state;
+          // Replacing a side thread's tab would unmount its composer mid-keystroke.
+          const activate =
+            !current.isOpen ||
+            current.surfaces.find(({ id }) => id === current.activeSurfaceId)?.kind !== "thread";
+          const newest = offers.at(-1);
+          return automaticUpdate(state, threadKey, (thread) => {
+            const next = withoutSurfaces({ ...thread, surfaces }, deleted);
+            return newest === undefined
+              ? next
+              : {
+                  ...upsertSurface(next, canvasSurface(newest, true), activate),
+                  offeredCanvasIds: [...offered, ...offers.map(({ id }) => id)],
+                };
+          });
+        }),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {

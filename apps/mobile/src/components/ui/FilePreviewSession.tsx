@@ -17,6 +17,7 @@ import {
 } from "../../lib/attachmentDownload";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
+import { assetMediaReference } from "@t3tools/client-runtime/media-reference";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { refreshAssetUrl } from "../../state/assets";
 import {
@@ -25,6 +26,8 @@ import {
   filePreviewName,
   filePreviewSourceIdentifier,
 } from "../../lib/filePreviewGallery";
+import { ImageAnnotator } from "../../features/threads/ImageAnnotator";
+import { useImageAnnotationThread } from "../../features/threads/useImageAnnotationThread";
 import { FilePreviewGallery } from "./FilePreviewGallery";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import type {
@@ -120,6 +123,9 @@ function ResolvedFilePreview(
     readonly onRequestClose: () => void;
     readonly onOpenError?: (error: unknown) => void;
     readonly onPresent: (isFinished: () => boolean) => void;
+    /** The page being drawn on. */
+    readonly annotating: number | null;
+    readonly onAnnotate: (page: number) => void;
     readonly onAttachFile?: FilePreviewModalProps["onAttachFile"];
   },
 ) {
@@ -131,6 +137,8 @@ function ResolvedFilePreview(
   const [items] = useState(() => filePreviewGallery(props.source, []));
   const selectedKey = filePreviewKey(props.source);
   const selectedIndex = items.findIndex((item) => filePreviewKey(item) === selectedKey);
+  const annotationThread = useImageAnnotationThread();
+  const { annotating } = props;
   // Undefined while resolving, null once it cannot be.
   const [uris, setUris] = useState<readonly (string | null | undefined)[]>(() =>
     items.map((item) => ("uri" in item ? item.uri : undefined)),
@@ -177,6 +185,25 @@ function ResolvedFilePreview(
   }, [items, selectedIndex]);
   const selected = { ...items[selectedIndex]!, name: filePreviewName(items[selectedIndex]!) };
   if (selected.kind === "image") {
+    const annotated = annotating === null ? undefined : items[annotating];
+    const annotatedUri = annotating === null ? undefined : uris[annotating];
+    if (annotated && annotatedUri && annotationThread) {
+      return (
+        <ImageAnnotator
+          uri={annotatedUri}
+          source={{
+            name: annotated.name ?? filePreviewName(annotated),
+            reference:
+              annotated.reference ??
+              annotated.actionsSource?.reference ??
+              ("resource" in annotated ? assetMediaReference(annotated.resource) : undefined),
+            origin: annotated.origin,
+          }}
+          thread={annotationThread}
+          onClose={props.onRequestClose}
+        />
+      );
+    }
     // A viewer that resets image gestures when its sources change waits for every image.
     if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
     const images = items.map((item, index) => {
@@ -193,6 +220,8 @@ function ResolvedFilePreview(
         source={{ kind: "image", images, selectedIndex }}
         onRequestClose={props.onRequestClose}
         onAttachFile={props.onAttachFile}
+        // A draft's own image is already attached.
+        onAnnotate={annotationThread && !("attachment" in selected) ? props.onAnnotate : undefined}
         onPresent={props.onPresent}
         {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
       />
@@ -271,12 +300,15 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
     readonly count: number;
     readonly presented: { readonly isFinished: () => boolean } | null;
   }>({ source: props.source, count: 0, presented: null });
+  const [annotating, setAnnotating] = useState<number | null>(null);
   if (opening.source !== props.source) {
     const sameItem =
       opening.source !== null &&
       props.source !== null &&
       filePreviewKey(opening.source) === filePreviewKey(props.source);
-    const reopened = sameItem && opening.presented?.isFinished() === true;
+    if (!sameItem) setAnnotating(null);
+    // The viewer also closes to draw on an image, which reopening it would throw away.
+    const reopened = sameItem && annotating === null && opening.presented?.isFinished() === true;
     setOpening({
       source: props.source,
       count: opening.count + (reopened ? 1 : 0),
@@ -301,6 +333,8 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
       Viewer={props.Viewer}
       onAttachFile={props.onAttachFile}
       onPresent={onPresent}
+      annotating={annotating}
+      onAnnotate={setAnnotating}
       {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
     />
   );

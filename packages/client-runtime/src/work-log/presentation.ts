@@ -989,6 +989,8 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "theme-set":
     case "workspace-create":
     case "workspace-update":
+    case "canvas-draw":
+    case "canvas-delete":
     case "widget-set":
     case "widget-delete":
     case "mcp-server-update":

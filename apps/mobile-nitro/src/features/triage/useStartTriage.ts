@@ -9,6 +9,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { t3Platform } from "../../platform/native.ts";
@@ -26,8 +27,7 @@ function nitroClientMetadata(): AuthClientPresentationMetadata {
   const osMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const deviceModel = build.deviceName.trim();
   return {
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
-    label: "T3 Code Mobile",
+    label: PRODUCT_NAME,
     deviceType: "mobile",
     ...(Platform.OS === "ios"
       ? { os: "iOS" as const }

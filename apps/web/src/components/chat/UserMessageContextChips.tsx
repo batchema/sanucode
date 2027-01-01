@@ -50,9 +50,9 @@ import {
   PullRequestChip,
   UnresolvedChip,
 } from "../contextChipParts";
+import { previewAnnotationTargetText } from "@t3tools/client-runtime/preview-annotation-context";
 import {
   isPullRequestSummaryContext,
-  previewAnnotationTargetText,
   pullRequestContextDisplayState,
   pullRequestContextKindLabel,
   reviewCommentContextLabel,
@@ -248,7 +248,7 @@ function UserMessagePreviewAnnotationDetails(props: {
         >
           <img
             src={props.image.previewUrl}
-            alt={gt`Annotated preview crop`}
+            alt={gt`Annotated image`}
             className="max-h-64 w-full object-contain"
           />
         </button>

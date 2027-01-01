@@ -1,5 +1,7 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 
+import { readComposerImageBytes } from "../components/chat/composerAttachmentFiles";
+import type { ComposerImageAttachment } from "../composerDraftStore";
 import { dataUrlToFile } from "./imageCompression";
 
 export type PreviewAnnotationCapture =
@@ -24,4 +26,22 @@ export function capturePreviewAnnotationScreenshot(
   } catch {
     return { status: "failed" };
   }
+}
+
+/** An annotation's image shares the annotation's id, which is what ties the two in a draft. */
+export async function annotationImageAttachment(
+  annotationId: string,
+  file: File,
+  previewUrl: string,
+): Promise<ComposerImageAttachment> {
+  await readComposerImageBytes(file);
+  return {
+    type: "image",
+    id: annotationId,
+    name: file.name,
+    mimeType: file.type,
+    sizeBytes: file.size,
+    previewUrl,
+    file,
+  };
 }

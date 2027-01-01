@@ -1,3 +1,4 @@
+import { changeRequestImageOrigin } from "@t3tools/client-runtime/preview-annotation-context";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
@@ -1457,7 +1458,10 @@ export function PullRequestScreen() {
   };
 
   return (
-    <ForgeChangeRequest changeRequest={link}>
+    <ForgeChangeRequest
+      changeRequest={link}
+      origin={changeRequestImageOrigin(link?.provider, params.number)}
+    >
       <OverviewContext.Provider value={overview}>
         <ActionsContext.Provider value={actions}>
           <OpenFileContext.Provider value={openFile}>

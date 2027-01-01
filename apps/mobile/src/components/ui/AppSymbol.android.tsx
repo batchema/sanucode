@@ -112,6 +112,8 @@ import IconMinus from "@tabler/icons-react-native/IconMinus";
 import IconMoon from "@tabler/icons-react-native/IconMoon";
 import IconNetwork from "@tabler/icons-react-native/IconNetwork";
 import IconPalette from "@tabler/icons-react-native/IconPalette";
+import IconPointer from "@tabler/icons-react-native/IconPointer";
+import IconSquare from "@tabler/icons-react-native/IconSquare";
 import IconPencil from "@tabler/icons-react-native/IconPencil";
 import IconPlug from "@tabler/icons-react-native/IconPlug";
 import IconPhoto from "@tabler/icons-react-native/IconPhoto";
@@ -272,6 +274,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   mic: IconMicrophone,
   paintbrush: IconPalette,
   pencil: IconPencil,
+  "cursorarrow.click": IconPointer,
+  square: IconSquare,
   "pencil.circle": IconPencil,
   "person.crop.circle": IconUserCircle,
   "person.crop.circle.badge.exclamationmark.fill": IconUserExclamation,

@@ -35,6 +35,7 @@ import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
@@ -295,7 +296,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     />
                   ) : attribution === "t3code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by T3 Code"))}
+                      {m(msg`Sent by ${{ product: PRODUCT_NAME }}`)}
                     </Text>
                   ) : null}
                   <Text

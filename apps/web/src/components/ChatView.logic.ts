@@ -108,11 +108,8 @@ import {
   removeInlineContextReference,
   stripInlineContextReferences,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import {
-  previewAnnotationContextLabel,
-  reviewCommentContextLabel,
-  terminalContextReference,
-} from "../lib/composerContextRecords";
+import { previewAnnotationContextLabel } from "@t3tools/client-runtime/preview-annotation-context";
+import { reviewCommentContextLabel, terminalContextReference } from "../lib/composerContextRecords";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { type ComposerSubmissionIntent } from "../composer-logic";

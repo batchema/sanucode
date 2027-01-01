@@ -386,6 +386,37 @@ function wholeCjkFontsOnlyPlugin(): Plugin {
   };
 }
 
+// Excalidraw loads its fonts by URL while the canvas runs, and asks a CDN for any it cannot find.
+const EXCALIDRAW_FONTS = `${import.meta.dirname}/node_modules/@excalidraw/excalidraw/dist/prod/fonts`;
+function excalidrawFontsPlugin(): Plugin {
+  const names = () =>
+    NodeFS.readdirSync(EXCALIDRAW_FONTS, { recursive: true, encoding: "utf8" })
+      .map((name) => name.replaceAll("\\", "/"))
+      // Excalidraw offers Liberation Sans only to servers, and its licence is not one we ship.
+      .filter((name) => name.endsWith(".woff2") && !name.startsWith("Liberation/"));
+  return {
+    name: "t3code:excalidraw-fonts",
+    configureServer(server) {
+      const known = new Set(names());
+      server.middlewares.use("/excalidraw/fonts/", (request, response, next) => {
+        const name = decodeURIComponent((request.url ?? "").replace(/^\/|\?.*$/g, ""));
+        if (!known.has(name)) return next();
+        response.setHeader("Content-Type", "font/woff2");
+        NodeFS.createReadStream(`${EXCALIDRAW_FONTS}/${name}`).pipe(response);
+      });
+    },
+    generateBundle() {
+      for (const name of names()) {
+        this.emitFile({
+          type: "asset",
+          fileName: `excalidraw/fonts/${name}`,
+          source: NodeFS.readFileSync(`${EXCALIDRAW_FONTS}/${name}`),
+        });
+      }
+    },
+  };
+}
+
 // Bundled dev never evicts emitted files from memory (vitejs/vite#23781), so hashed names keep
 // a copy of every changed chunk from every rebuild. Fixed names overwrite the previous copy.
 function bundledDevStableNamesPlugin(): Plugin {
@@ -464,6 +495,7 @@ export default defineConfig(({ command, mode }) => {
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
+      excalidrawFontsPlugin(),
       builtDev
         ? undefined
         : thirdPartyLicensesPlugin({
@@ -587,7 +619,7 @@ export default defineConfig(({ command, mode }) => {
       sourcemap: buildSourcemap,
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
-        input: ["index.html", "epub-preview.html"],
+        input: ["index.html", "epub-preview.html", "canvas.html"],
         output: {
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
           assetFileNames: (asset) =>

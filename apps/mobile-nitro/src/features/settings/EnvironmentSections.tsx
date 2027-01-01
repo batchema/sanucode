@@ -33,6 +33,7 @@ import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import {
@@ -214,7 +215,7 @@ function supportsEnvironmentUpdate(capabilities: {
   );
 }
 
-/** The T3 Code version on the environment, a release check and the update itself. */
+/** The Sanu Code version on the environment, a release check and the update itself. */
 export function ServerUpdateSection(props: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
@@ -297,7 +298,7 @@ export function ServerUpdateSection(props: {
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
     : props.outdated && release === null
-      ? m(msg`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`)
+      ? m(msg`This app needs a newer version of ${{ product: PRODUCT_NAME }} on this machine.`)
       : release === null
         ? null
         : release.targetVersion === null
@@ -309,7 +310,7 @@ export function ServerUpdateSection(props: {
   const failure = failureMessage === null ? null : splitMoreInfoLink(failureMessage);
 
   return (
-    <GroupedSection title="T3 Code">
+    <GroupedSection title={PRODUCT_NAME}>
       <TextBlock
         title={version === null ? m(msg("Update required")) : m(msg`Version ${{ version }}`)}
         lines={[

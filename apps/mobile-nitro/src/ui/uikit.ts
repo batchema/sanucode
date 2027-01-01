@@ -1,8 +1,10 @@
 import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
+import { annotateRender } from "@t3tools/client-runtime/html-render-citation";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
+import { PRODUCT_NAME } from "../brand.ts";
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
 
@@ -65,7 +67,8 @@ export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffe
 export function presentImageViewer(
   items: ImageViewerItem[],
   selectedIndex: number,
-  onDismiss: () => void,
+  onDismiss: (annotatedPage: number | undefined) => void,
+  canAnnotate: boolean,
 ): void {
   native ??= new T3UIKit();
   const position = "{position}";
@@ -74,13 +77,14 @@ export function presentImageViewer(
     items,
     selectedIndex,
     {
+      ...(canAnnotate ? { annotate: m(annotateRender) } : {}),
       loadFailed: m(msg("This image could not be loaded.")),
       tryAgain: m(msg("Try Again")),
       save: m(msg("Save image")),
       saved: m(msg("Saved to Photos")),
       saveFailed: m(msg("Could not save image")),
       saveFailedDetail: m(msg("Try again.")),
-      photosDenied: m(msg("Allow T3 Code to add photos in Settings.")),
+      photosDenied: m(msg`Allow ${{ product: PRODUCT_NAME }} to add photos in Settings.`),
       ok: m(msg("OK")),
       counter: m(msg`${{ position }} of ${{ total }}`),
     },
@@ -386,7 +390,7 @@ export function mediaLibraryKind(mimeType: string): "image" | "video" | null {
   return null;
 }
 
-/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/T3 Code on Android. */
+/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/Sanu Code on Android. */
 export function saveToMediaLibrary(
   url: string,
   mimeType: string,

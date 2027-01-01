@@ -94,6 +94,9 @@ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ChatWorkspaceToolkit } from "./toolkits/chatWorkspaces/tools.ts";
 import * as ChatWorkspaceHandlers from "./toolkits/chatWorkspaces/handlers.ts";
+import { CanvasReadTool, CanvasReadToolkit, CanvasWriteToolkit } from "./toolkits/canvas/tools.ts";
+import * as CanvasHandlers from "./toolkits/canvas/handlers.ts";
+import * as Canvases from "../canvas/CanvasService.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -957,7 +960,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
+  readonly screenshot?: {
     readonly mimeType: "image/png";
     readonly data: string;
     readonly width: number;
@@ -1062,6 +1065,16 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
+              // `canvas_read` takes a picture only when asked for one.
+              if (screenshot === undefined) {
+                return Effect.succeed(
+                  new McpSchema.CallToolResult({
+                    isError: false,
+                    structuredContent: rest,
+                    content: [{ type: "text", text: JSON.stringify(rest) }],
+                  }),
+                );
+              }
               const metadata = {
                 ...rest,
                 screenshot: {
@@ -1153,6 +1166,31 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
       isOrchestratorMcpFailure(error) || AiError.isAiError(error)
         ? error.message
         : "HTML preview failed.",
+  );
+});
+
+const registerCanvasRead = Effect.fn("McpHttpServer.registerCanvasRead")(function* () {
+  const canvases = yield* Canvases.CanvasService;
+  const htmlRender = yield* HtmlRender.HtmlRender;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(CanvasReadToolkit);
+  yield* registerImageTool(
+    CanvasReadTool,
+    (payload) =>
+      built
+        .handle("canvas_read", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(Canvases.CanvasService, canvases),
+        Effect.provideService(HtmlRender.HtmlRender, htmlRender),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "canvas",
+    (error) =>
+      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+        ? error.message
+        : "Reading the canvas failed.",
   );
 });
 
@@ -1643,6 +1681,11 @@ export const layerHtmlToolkit = Layer.mergeAll(
   imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
 ).pipe(Layer.provide(HtmlRender.layer));
 
+const layerCanvasToolkit = Layer.mergeAll(
+  servedToolkitRegistration(CanvasWriteToolkit, CanvasHandlers.layerWrite),
+  imageToolRegistration(registerCanvasRead(), CanvasHandlers.layerRead),
+).pipe(Layer.provide(HtmlRender.layer));
+
 const layerPreviewStandardToolkitRegistration = servedToolkitRegistration(
   PreviewStandardToolkit,
   PreviewHandlers.layerStandard,
@@ -1795,6 +1838,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
+  layerCanvasToolkit,
   layerMessageToolkit,
 );
 

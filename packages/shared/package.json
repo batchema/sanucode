@@ -122,6 +122,7 @@
     "./relayClient": "./src/relayClient.ts",
     "./relayTracing": "./src/relayTracing.ts",
     "./preview": "./src/preview.ts",
+    "./previewAssetUrl": "./src/previewAssetUrl.ts",
     "./previewViewport": "./src/previewViewport.ts",
     "./mediaPreview": "./src/mediaPreview.ts",
     "./filePreview": "./src/filePreview.ts",

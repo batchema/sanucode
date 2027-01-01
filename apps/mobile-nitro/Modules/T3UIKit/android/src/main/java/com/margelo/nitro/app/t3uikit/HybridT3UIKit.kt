@@ -685,7 +685,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           put(MediaStore.MediaColumns.MIME_TYPE, baseMime)
           put(
             MediaStore.MediaColumns.RELATIVE_PATH,
-            "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code",
+            "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/Sanu Code",
           )
           put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -1328,9 +1328,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     items: Array<ImageViewerItem>,
     selectedIndex: Double,
     labels: ImageViewerLabels,
-    onDismiss: Callback<() -> Unit>,
+    onDismiss: Callback<(annotatedPage: Double?) -> Unit>,
   ) {
-    onDismiss.callAndForget()
+    onDismiss.callAndForget(null)
   }
 
   override fun updateImageViewer(index: Double, url: String) {}

@@ -77,11 +77,16 @@ export function PreviewChromeRow({
   onPickElement,
   pickActive,
   pickDisabled,
-  pickDisabledReason,
+  pickDisabledReason: pageError,
   trailingActions,
   leadingActions,
 }: Props) {
   const gt = useGT();
+  const controlHint = inputDisabled
+    ? gt`You need control of the page to annotate or capture it.`
+    : undefined;
+  const pickDisabledReason = pageError ?? controlHint;
+  const captureHint = captureDisabled ? controlHint : undefined;
   const [draft, setDraft] = useState(url);
   const [inputFocused, setInputFocused] = useState(false);
 
@@ -258,14 +263,19 @@ export function PreviewChromeRow({
               <Button
                 variant={recording ? "secondary" : "ghost"}
                 size="icon-xs"
-                onClick={(event) => onCapture(event.shiftKey)}
+                onClick={captureDisabled ? undefined : (event) => onCapture(event.shiftKey)}
+                aria-description={captureHint}
+                aria-disabled={captureHint ? true : undefined}
                 aria-label={recording ? gt`Stop recording` : gt`Capture screenshot`}
                 type="button"
                 className="relative"
-                disabled={captureDisabled}
+                disabled={captureDisabled && !captureHint}
               />
             }
-            label={recording ? gt`Stop recording` : gt`Screenshot · Shift-click to record`}
+            label={
+              captureHint ??
+              (recording ? gt`Stop recording` : gt`Screenshot · Shift-click to record`)
+            }
           >
             <Camera className={cn(recording && "text-destructive")} />
             {recording ? (

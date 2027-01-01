@@ -12,6 +12,7 @@ import {
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
+  ANNOTATION_METHOD,
   SELECTION_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
@@ -27,6 +28,7 @@ import {
   nativeOpenImage,
   selection,
   filePreviewScroll,
+  imageAnnotation,
 } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
 
@@ -655,4 +657,75 @@ export function readHtmlRenderSelection(data: unknown) {
   )
     return undefined;
   return text.trim() ? { text, left, top, bottom } : null;
+}
+
+export type HtmlRenderTool = "draw" | "select" | "region";
+
+export function htmlRenderAnnotationMessage(action: HtmlRenderTool | "undo" | "cancel" | "export") {
+  return { jsonrpc: "2.0", method: ANNOTATION_METHOD, params: { action } };
+}
+
+export function readHtmlRenderAnnotation(data: unknown) {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (
+    jsonrpc !== "2.0" ||
+    method !== ANNOTATION_METHOD ||
+    typeof params !== "object" ||
+    params === null
+  )
+    return undefined;
+  const { text } = params as Record<string, unknown>;
+  return typeof text === "string" && text.length <= 7600 ? text : undefined;
+}
+
+/** A page showing one image to draw on. It takes the render's annotation messages, plus "export". */
+export function imageAnnotationPage(input: {
+  /** A data URL: an image from elsewhere could be drawn on but not read back. */
+  readonly dataUrl: string;
+  readonly background: string;
+  readonly maxBytes: number;
+  /** The longest side of the marked-up copy, for a client that shrinks attachments. */
+  readonly maxEdge?: number | undefined;
+}): string {
+  const attribute = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  // Fixed, because percentage and vh heights are zero in an Android web view that wraps its content.
+  return (
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
+    `<style>html{background:${input.background}}` +
+    "body{position:fixed;inset:0;margin:0;display:flex;align-items:center;justify-content:center}" +
+    "img{max-width:100%;max-height:100%}</style>" +
+    `<img alt="" data-max-bytes="${input.maxBytes}" data-max-edge="${input.maxEdge ?? Infinity}" src="${attribute(input.dataUrl)}">` +
+    `<script>${imageAnnotation}</script>`
+  );
+}
+
+export interface AnnotatedImage {
+  readonly dataUrl: string;
+  readonly mimeType: "image/png" | "image/jpeg";
+  readonly width: number;
+  readonly height: number;
+  readonly regions: number;
+  readonly strokes: number;
+}
+
+/** The marked-up picture the page answers "export" with; null when it could not be read back. */
+export function readAnnotatedImage(data: unknown): AnnotatedImage | null | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== ANNOTATION_METHOD) return undefined;
+  if (typeof params !== "object" || params === null || !("image" in params)) return undefined;
+  const { image, width, height, regions, strokes } = params as Record<string, unknown>;
+  if (
+    typeof image !== "string" ||
+    typeof width !== "number" ||
+    typeof height !== "number" ||
+    typeof regions !== "number" ||
+    typeof strokes !== "number"
+  )
+    return null;
+  const mimeType = /^data:(image\/(?:png|jpeg));base64,./.exec(image)?.[1];
+  return mimeType === "image/png" || mimeType === "image/jpeg"
+    ? { dataUrl: image, mimeType, width, height, regions, strokes }
+    : null;
 }

@@ -44,8 +44,10 @@ import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import {
   ExternalFilePreview,
   FittedImage,
+  headerActions,
   SystemFilePreview,
   urlMenuItems,
+  useAnnotateAction,
 } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
@@ -194,23 +196,26 @@ function AttachmentContent(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
-  const { state: asset, refused } = useShownAssetUrl(
-    props.environmentId,
+  const resource =
     "id" in attachment
       ? {
-          _tag: "attachment",
+          _tag: "attachment" as const,
           attachmentId: attachment.id,
           fileName: attachment.name,
           mimeType: attachment.mimeType,
-          disposition: "inline",
+          disposition: "inline" as const,
         }
-      : null,
-  );
+      : null;
+  const { state: asset, refused } = useShownAssetUrl(props.environmentId, resource);
   const url = asset._tag === "Success" ? asset.url : null;
   // The host refused the file (deleted, or unreachable): say so instead of loading forever. A
   // dropped connection is not that, and must not close a viewer that is already open.
   const unavailable = refused && !props.localAudioUrl;
   const viewer = attachmentViewer(attachment);
+  const annotateAction = useAnnotateAction({ environmentId: props.environmentId });
+  const actions = headerActions(
+    annotateAction(viewer === "image" && resource ? { title: attachment.name, resource } : null),
+  );
   const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
   const subtitle =
     attachment.sizeBytes > 0
@@ -251,6 +256,7 @@ function AttachmentContent(props: {
               text: voiceMessageDuration(attachment) === null ? attachment.name : m(msg("Audio")),
               subtitle,
             }}
+            {...(actions ? { actions } : {})}
             menu={{
               title: m(msg("File actions")),
               items: urlMenuItems(url, m, {

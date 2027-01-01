@@ -64,7 +64,7 @@ import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { FittedImage, headerActions, urlMenuItems, useAnnotateAction } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
@@ -294,22 +294,23 @@ interface FileProps {
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(
-    props.folder.environmentId,
-    workspaceAssetResource(props.folder, props.cwd, props.path),
+  const resource = workspaceAssetResource(props.folder, props.cwd, props.path);
+  const url = useAssetUrl(props.folder.environmentId, resource);
+  const annotateAction = useAnnotateAction(props.folder);
+  const actions = headerActions(
+    annotateAction(props.view === "image" ? { title: props.title, resource } : null),
+    props.onToggleFilesInspector === undefined
+      ? null
+      : {
+          item: { id: "files", title: m(msg("Files")), systemImage: "sidebar.right" },
+          onPress: props.onToggleFilesInspector,
+        },
   );
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: props.title, subtitle: props.subtitle }}
-        {...(props.onToggleFilesInspector === undefined
-          ? {}
-          : {
-              actions: {
-                items: [{ id: "files", title: m(msg("Files")), systemImage: "sidebar.right" }],
-                onSelect: props.onToggleFilesInspector,
-              },
-            })}
+        {...(actions ? { actions } : {})}
         menu={{
           title: m(msg("File actions")),
           items: [

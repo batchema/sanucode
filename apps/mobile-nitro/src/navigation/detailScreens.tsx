@@ -43,6 +43,8 @@ import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
 import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
+import { ImageAnnotationScreen } from "../features/thread/ImageAnnotationScreen.tsx";
+import { annotateRender } from "@t3tools/client-runtime/html-render-citation";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
 import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
@@ -60,6 +62,7 @@ import {
 import { WorkspaceScreen } from "../features/workspaces/WorkspaceScreen.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
+import { ThreadCanvasScreen } from "../features/thread/ThreadCanvasScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
@@ -254,6 +257,11 @@ export function detailScreens(m: MessageResolver) {
         options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
       />
       <DetailStack.Screen
+        name="ThreadCanvas"
+        component={ThreadCanvasScreen}
+        options={{ title: m(msg("Canvas")) }}
+      />
+      <DetailStack.Screen
         name="ThreadReviewComment"
         component={ReviewCommentScreen}
         options={{ title: m(msg("Add comment")) }}
@@ -284,6 +292,11 @@ export function detailScreens(m: MessageResolver) {
         name="ImagePreview"
         component={ImagePreviewScreen}
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="ImageAnnotation"
+        component={ImageAnnotationScreen}
+        options={{ title: m(annotateRender) }}
       />
       <DetailStack.Screen
         name="GitOverview"

@@ -1,3 +1,4 @@
+import { annotateRender } from "@t3tools/client-runtime/html-render-citation";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -5,7 +6,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
-import { useRoute } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -16,7 +17,7 @@ import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, type NavigationBarProps } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -32,6 +33,7 @@ import {
   showToast,
 } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { annotateImage, annotationThread, previewedImages } from "./openImagePreview.ts";
 
 export type ImageGalleryItem = {
   readonly title: string;
@@ -274,7 +276,7 @@ export async function saveMediaUrlToLibrary(
   const mimeType = inferMediaMimeType(media.name, url, media.mimeType);
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
   if (libraryKind === null || mimeType === null) return false;
-  const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
+  const folder = libraryKind === "video" ? "Movies/Sanu Code" : "Pictures/Sanu Code";
   const toastMessage = Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
   try {
     await saveToMediaLibrary(
@@ -457,11 +459,48 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
   ];
 }
 
+interface HeaderAction {
+  readonly item: NonNullable<NavigationBarProps["actions"]>["items"][number];
+  readonly onPress: () => void;
+}
+
+/** The bar's buttons, leaving out those that don't apply. */
+export function headerActions(
+  ...actions: ReadonlyArray<HeaderAction | null>
+): NavigationBarProps["actions"] {
+  const shown = actions.filter((action) => action !== null);
+  return shown.length === 0
+    ? undefined
+    : {
+        items: shown.map(({ item }) => item),
+        onSelect: (id) => shown.find(({ item }) => item.id === id)?.onPress(),
+      };
+}
+
+/** The bar's pencil for a shown image; null where no thread can take the marked-up copy. */
+export function useAnnotateAction(
+  source: Pick<DetailRoutes["ImagePreview"], "environmentId" | "origin">,
+): (image: ImageGalleryItem | null | undefined) => HeaderAction | null {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const m = useMessages();
+  const [thread] = useState(() => annotationThread(navigation));
+  return (image) =>
+    thread === null || !image
+      ? null
+      : {
+          item: { id: "annotate", title: m(annotateRender), systemImage: "pencil" },
+          onPress: () => annotateImage(navigation, thread, source, image),
+        };
+}
+
 /**
  * Full-screen pinch-to-zoom image viewer and multi-image swipe gallery, matching RN's FilePreviewGallery.
  */
 export function ImagePreviewScreen() {
   const params = useRoute().params as DetailRoutes["ImagePreview"];
+  const annotateAction = useAnnotateAction(params);
+  const annotateActions = (page: number) =>
+    headerActions(annotateAction(previewedImages(params)[page]));
   if ("items" in params) {
     if (params.items.length === 0) {
       return <ImagePreview title={params.title} url={null} />;
@@ -471,13 +510,14 @@ export function ImagePreviewScreen() {
         environmentId={params.environmentId}
         items={params.items}
         initialIndex={params.initialIndex ?? 0}
+        annotateActions={annotateActions}
       />
     );
   }
   return "url" in params ? (
-    <ImagePreview title={params.title} url={params.url} />
+    <ImagePreview title={params.title} url={params.url} actions={annotateActions(0)} />
   ) : (
-    <AssetImagePreview {...params} />
+    <AssetImagePreview {...params} actions={annotateActions(0)} />
   );
 }
 
@@ -485,9 +525,14 @@ function AssetImagePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly resource: AssetResource;
+  readonly actions: NavigationBarProps["actions"];
 }) {
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <ImagePreview
+      title={props.title}
+      url={useAssetUrl(props.environmentId, props.resource)}
+      actions={props.actions}
+    />
   );
 }
 
@@ -528,7 +573,11 @@ export function MediaMenu(props: {
   );
 }
 
-function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
+function ImagePreview(params: {
+  readonly title: string;
+  readonly url: string | null;
+  readonly actions?: NavigationBarProps["actions"];
+}) {
   const theme = useTheme();
   const m = useMessages();
   const { url } = params;
@@ -536,6 +585,7 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: params.title }}
+        {...(params.actions ? { actions: params.actions } : {})}
         menu={{
           title: m(msg("Image")),
           items: urlMenuItems(url, m, {
@@ -567,6 +617,7 @@ function GalleryPreview(props: {
   readonly environmentId: EnvironmentId;
   readonly items: ReadonlyArray<ImageGalleryItem>;
   readonly initialIndex: number;
+  readonly annotateActions: (page: number) => NavigationBarProps["actions"];
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -588,6 +639,7 @@ function GalleryPreview(props: {
 
   const currentItem = props.items[page] ?? props.items[0];
   const currentUrl = resolvedUrls[page] ?? null;
+  const actions = props.annotateActions(page);
   const subtitle = props.items.length > 1 ? `${page + 1} / ${props.items.length}` : undefined;
 
   return (
@@ -608,6 +660,7 @@ function GalleryPreview(props: {
           text: currentItem?.title ?? m(msg("Image")),
           ...(subtitle === undefined ? {} : { subtitle }),
         }}
+        {...(actions ? { actions } : {})}
         menu={{
           title: m(msg("Image")),
           items: urlMenuItems(

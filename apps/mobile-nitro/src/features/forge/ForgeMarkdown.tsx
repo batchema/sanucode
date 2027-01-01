@@ -81,9 +81,13 @@ const ForgeChangeRequestContext = createContext<{
   readonly url: string;
 } | null>(null);
 
+const ForgeOriginContext = createContext<string | undefined>(undefined);
+
 /** Names the change request or issue the markdown inside belongs to, whose forge its root-relative URLs mean. */
 export function ForgeChangeRequest(props: {
   readonly changeRequest: { readonly provider: string; readonly url: string } | null;
+  /** The same, as an image marked up from the markdown says where it came from. */
+  readonly origin: string;
   readonly children: ReactNode;
 }) {
   const provider = props.changeRequest?.provider;
@@ -94,7 +98,9 @@ export function ForgeChangeRequest(props: {
   );
   return (
     <ForgeChangeRequestContext.Provider value={value}>
-      {props.children}
+      <ForgeOriginContext.Provider value={props.origin}>
+        {props.children}
+      </ForgeOriginContext.Provider>
     </ForgeChangeRequestContext.Provider>
   );
 }
@@ -148,12 +154,14 @@ function ForgeInlineImage(props: {
   const maxWidth = Math.max(160, useTimelineEmbedWidth() - 16);
   const media = useForgeMediaUrl(props.url, props.location);
   const size = displaySize(maxWidth, media.dimensions);
+  const origin = useContext(ForgeOriginContext);
 
   const open = () => {
     if (props.location !== null && props.galleryIndex !== undefined) {
       openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
+        origin,
         items: props.gallery,
         initialIndex: props.galleryIndex,
       });
@@ -163,6 +171,7 @@ function ForgeInlineImage(props: {
       openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
+        origin,
         resource: media.source.resource,
       });
       return;
@@ -171,6 +180,7 @@ function ForgeInlineImage(props: {
       openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
+        origin,
         url: media.uri,
       });
       return;

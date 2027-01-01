@@ -2,6 +2,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { changedCanvasTitle } from "@t3tools/client-runtime/state/canvas";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -242,6 +243,7 @@ import { PopoverCreateHandle } from "./ui/popover";
 import {
   isWorkspaceMainSurface,
   narrowSurfaceId,
+  type CanvasSurface,
   type RightPanelSurface,
   rightPanelCheckoutKey,
   selectWorkspaceOfThread,
@@ -450,6 +452,8 @@ import {
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
+import { useThreadCanvases } from "../hooks/useThreadCanvases";
+import { canvasEnvironment } from "../state/canvas";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
@@ -3664,6 +3668,15 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.lineage.sideChat !== true &&
     !isSubagentThread &&
     serverConfig?.environment.capabilities.sideChats === true;
+  const canvasesOffered =
+    // A pop-out shows one conversation, and a side chat's panel belongs to its parent.
+    !embedded && !poppedOut && serverConfig?.environment.capabilities.canvases === true;
+  const openNewCanvas = useThreadCanvases({
+    threadRef: canvasesOffered ? panelThreadRef : null,
+    // Like the pages and devices an agent opens, not one of the optional proactive panels.
+    autoOpen: !shouldUsePlanSidebarSheet,
+  });
+  const renameCanvas = useAtomCommand(canvasEnvironment.rename);
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     readSettings: () => ({
@@ -4396,6 +4409,23 @@ export default function ChatView(props: ChatViewProps) {
             messages(msg({ context: "a simulator or emulator" })`Device`),
           );
     },
+    onRenameCanvas: canOperateThread
+      ? (surface: CanvasSurface, value: string) => {
+          const title = changedCanvasTitle(value, surface.title);
+          if (!panelThreadRef || title === null) return;
+          useRightPanelStore.getState().renameCanvas(panelThreadRef, surface.id, title);
+          // An empty canvas is not on the server yet; its first save brings the name.
+          if (!surface.saved) return;
+          void renameCanvas({
+            environmentId: panelThreadRef.environmentId,
+            input: {
+              threadId: panelThreadRef.threadId,
+              canvasId: surface.canvasId,
+              title,
+            },
+          });
+        }
+      : undefined,
     onCloseOtherSurfaces: closeOtherRightPanelSurfacesStable,
     onCloseSurfacesToRight: closeRightPanelSurfacesToRightStable,
     onCloseAllSurfaces: closeAllRightPanelSurfacesStable,
@@ -4410,6 +4440,7 @@ export default function ChatView(props: ChatViewProps) {
     onAddPullRequest: addPullRequestSurfaceStable,
     onAddPullRequests: addPullRequestsSurfaceStable,
     onAddDevice: addDeviceSurfaceStable,
+    onAddCanvas: canvasesOffered ? openNewCanvas : undefined,
     onAddSubagents: isServerThread ? addSubagentsSurfaceStable : undefined,
     onAddSideChat: sideChatsOffered ? openSideChatStable : undefined,
     browserAvailable: canOperatePreview && browserAvailable,
@@ -4419,6 +4450,7 @@ export default function ChatView(props: ChatViewProps) {
     pullRequestAvailable: pullRequestSurfaceAvailable,
     pullRequestsAvailable: linkedItemsSurfaceAvailable,
     deviceAvailable: panelThreadRef !== null,
+    canvasAvailable: canOperateThread,
     subagentsAvailable: subagentsSurfaceAvailable,
     subagentsStatus: subagentsTabStatus,
     sideChatAvailable: sideChat.available,
@@ -5246,6 +5278,7 @@ export default function ChatView(props: ChatViewProps) {
             pullRequestAvailable={false}
             pullRequestsAvailable={false}
             deviceAvailable={false}
+            onAddCanvas={undefined}
             subagentsAvailable={false}
             sideChatAvailable={false}
           >

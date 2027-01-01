@@ -104,11 +104,11 @@ import {
   ensureInlineContextReferences,
   formatInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { previewAnnotationContextReference } from "@t3tools/client-runtime/preview-annotation-context";
 import {
   asKnownContextRecord,
   buildMessageContext,
   copyableAttachmentContextRecord,
-  previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";

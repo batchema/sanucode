@@ -11,6 +11,8 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   formatComposerContextReference,
   projectComposerContextForProvider,
+  referencedComposerContext,
+  uploadedComposerContext,
 } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -18,8 +20,6 @@ import {
   composerSkillLabels,
   composerContextSendBlockReason,
   composerMentionPath,
-  referencedComposerContext,
-  uploadedComposerContext,
   serializeComposerMessageForServer,
 } from "./composerContext";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";

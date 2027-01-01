@@ -444,7 +444,8 @@ export function HtmlRenderTimelineRow({
   const { threadRef } = ctx;
   const selectionAction = (action: typeof ctx.onCiteAssistantText) =>
     threadRef && action
-      ? (text: string) => action(htmlRenderCitation(threadRef, row.id, text))
+      ? (text: string, comment?: string) =>
+          action(htmlRenderCitation(threadRef, row.id, text, comment))
       : undefined;
 
   if (ctx.renderHtmlRender) {

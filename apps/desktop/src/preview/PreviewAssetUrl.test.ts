@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { withoutPreviewAssetToken } from "./PreviewAssetUrl.ts";
+import { withoutPreviewAssetToken } from "@t3tools/shared/previewAssetUrl";
 
 const TOKEN = `eyJ2IjoxfQ.${"c2ln-_".repeat(7)}0`;
 const ORIGIN = "http://127.0.0.1:6497";

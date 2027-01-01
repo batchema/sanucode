@@ -1,5 +1,9 @@
 import {
   HTML_RENDER_CITE_HEIGHT,
+  attachAnnotation,
+  mobileRenderAnnotationActions,
+  annotationComment,
+  htmlRenderAnnotationText,
   htmlRenderCitation,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
@@ -10,6 +14,9 @@ import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/bas
 import {
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
   readHtmlRenderSelection,
+  readHtmlRenderAnnotation,
+  htmlRenderAnnotationMessage,
+  type HtmlRenderTool,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -31,13 +38,14 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
+import { alert, prompt } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { AnnotationToolbar } from "./AnnotationToolbar.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
-const ACTION_ROW_HEIGHT = 32;
+const ACTION_ROW_HEIGHT = 48;
 const FULL_SCREEN_GUTTER = 16;
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
@@ -89,7 +97,8 @@ function htmlRenderResource(attachmentId: string, title: string) {
  */
 function HtmlRenderFrame(props: {
   readonly uri: string;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly title: string;
+  readonly onCite?: ((text: string, comment?: string) => boolean) | undefined;
   readonly nested: boolean;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
@@ -114,7 +123,31 @@ function HtmlRenderFrame(props: {
     shownTheme.current = theme;
     post.current?.(htmlRenderThemeMessage(theme));
   }, [theme]);
+  const [tool, setTool] = useState<HtmlRenderTool | null>(null);
+  const [targets, setTargets] = useState("");
+  const annotate = (action: HtmlRenderTool | "cancel" | "undo") => {
+    if (action !== "undo") setTool(action === "cancel" ? null : action);
+    if (!tool || action === "cancel") setTargets("");
+    setSelected("");
+    const message = htmlRenderAnnotationMessage(action);
+    post.current?.(message);
+  };
+  const attach = () => {
+    const onConfirm = (comment: string) => {
+      if (props.onCite?.(htmlRenderAnnotationText(props.title, targets), comment))
+        annotate("cancel");
+    };
+    void prompt({
+      title: m(annotationComment),
+      initialValue: "",
+      confirmText: m(attachAnnotation),
+    }).then((value) => {
+      if (value !== undefined) onConfirm(value);
+    });
+  };
   const restart = () => {
+    setTool(null);
+    setTargets("");
     crashes.current += 1;
     if (crashes.current > 1) {
       props.onLoadError?.();
@@ -131,7 +164,7 @@ function HtmlRenderFrame(props: {
       ref={container}
       layout={
         props.nested
-          ? { flex: 1 }
+          ? { flex: 1, paddingTop: ACTION_ROW_HEIGHT }
           : { flex: 1, paddingLeft: FULL_SCREEN_GUTTER, paddingRight: FULL_SCREEN_GUTTER }
       }
       style={props.nested ? undefined : { background: theme.variables["--background"] }}
@@ -142,7 +175,8 @@ function HtmlRenderFrame(props: {
         layout={{ flex: 1 }}
         opensLinksExternally
         nested={props.nested}
-        scrollEnabled={!props.nested || overflow.x || overflow.y}
+        scrollEnabled={!tool && (!props.nested || overflow.x || overflow.y)}
+        blocksBackSwipe={tool !== null}
         injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
         onAttach={(send) => {
           post.current = send;
@@ -160,6 +194,11 @@ function HtmlRenderFrame(props: {
         onTerminate={restart}
         onMessage={(data) => {
           const message = parseMessage(data);
+          if (tool) {
+            const targets = readHtmlRenderAnnotation(message);
+            if (targets !== undefined) setTargets(targets);
+            return;
+          }
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
           if (selection && props.nested && container.current) {
@@ -168,7 +207,10 @@ function HtmlRenderFrame(props: {
             setCiteTop(
               htmlRenderCiteTop({
                 selection,
-                frame: { top: frame.y, height: frame.height },
+                frame: {
+                  top: frame.y + ACTION_ROW_HEIGHT,
+                  height: frame.height - ACTION_ROW_HEIGHT,
+                },
                 screen: { top: screen.y, height: screen.height },
               }),
             );
@@ -177,11 +219,22 @@ function HtmlRenderFrame(props: {
           if (next !== null) setOverflow(next);
         }}
       />
+      {loaded && (props.onCite || tool) && !selected ? (
+        <AnnotationToolbar
+          actions={mobileRenderAnnotationActions(tool, targets, !!props.onCite)}
+          onAction={(id) => (id === "attach" ? attach() : annotate(id))}
+          layout={{
+            position: "absolute",
+            top: props.nested ? 0 : top + 8,
+            right: props.nested ? 40 : 8,
+          }}
+        />
+      ) : null}
       {props.onCite && selected ? (
         <Pressable
           layout={{
             position: "absolute",
-            top: props.nested ? citeTop : top + 8,
+            top: props.nested ? citeTop + ACTION_ROW_HEIGHT : top + 8,
             right: 12,
             padding: 10,
             minHeight: HTML_RENDER_CITE_HEIGHT,
@@ -316,9 +369,44 @@ export function TimelineHtmlRender(props: {
   const page = useHtmlRenderPage(props.environmentId, resource);
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
+      <View layout={{ height: height + ACTION_ROW_HEIGHT }}>
+        {page.uri !== null ? (
+          <HtmlRenderFrame
+            key={page.key}
+            uri={page.uri}
+            title={title}
+            onCite={
+              props.citeItemId && props.canQuote
+                ? (text, comment) =>
+                    insertComposerCitation(
+                      props,
+                      htmlRenderCitation(props, props.citeItemId!, text, comment),
+                    )
+                : undefined
+            }
+            nested
+            onLoad={page.handleLoad}
+            onLoadError={page.handleLoadError}
+          />
+        ) : page.failed ? (
+          <>
+            <NewSessionListener
+              environmentId={props.environmentId}
+              onSession={page.handleNewSession}
+            />
+            <PageUnavailable onReload={page.reload} />
+          </>
+        ) : (
+          <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+            <ActivityIndicator />
+          </View>
+        )}
+      </View>
       <View
         layout={{
-          height: ACTION_ROW_HEIGHT,
+          position: "absolute",
+          top: 8,
+          right: 16,
           flexDirection: "row",
           alignItems: "flex-start",
           justifyContent: "flex-end",
@@ -353,38 +441,6 @@ export function TimelineHtmlRender(props: {
           </Pressable>
         ) : null}
       </View>
-      <View layout={{ height }}>
-        {page.uri !== null ? (
-          <HtmlRenderFrame
-            key={page.key}
-            uri={page.uri}
-            onCite={
-              props.citeItemId && props.canQuote
-                ? (text) =>
-                    insertComposerCitation(
-                      props,
-                      htmlRenderCitation(props, props.citeItemId!, text),
-                    )
-                : undefined
-            }
-            nested
-            onLoad={page.handleLoad}
-            onLoadError={page.handleLoadError}
-          />
-        ) : page.failed ? (
-          <>
-            <NewSessionListener
-              environmentId={props.environmentId}
-              onSession={page.handleNewSession}
-            />
-            <PageUnavailable onReload={page.reload} />
-          </>
-        ) : (
-          <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-            <ActivityIndicator />
-          </View>
-        )}
-      </View>
     </View>
   );
 }
@@ -405,12 +461,13 @@ export function HtmlRenderScreen() {
         <HtmlRenderFrame
           key={page.key}
           uri={page.uri}
+          title={params.title}
           onCite={
             params.citeItemId && !locked
-              ? (text) => {
+              ? (text, comment) => {
                   const inserted = insertComposerCitation(
                     params,
-                    htmlRenderCitation(params, params.citeItemId!, text),
+                    htmlRenderCitation(params, params.citeItemId!, text, comment),
                   );
                   if (inserted) navigation.goBack();
                   return inserted;

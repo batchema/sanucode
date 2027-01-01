@@ -18,7 +18,7 @@ import {
   movePreparingComposerImagesToThread,
 } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
-import { elementContextToPreviewAnnotation } from "./lib/elementContext";
+import { elementContextToPreviewAnnotation } from "@t3tools/client-runtime/element-context";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -108,9 +108,11 @@ import {
   removeInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
-  fileContextReference,
   previewAnnotationContextId,
   previewAnnotationContextReference,
+} from "@t3tools/client-runtime/preview-annotation-context";
+import {
+  fileContextReference,
   reviewCommentContextId,
   reviewCommentContextReference,
   terminalContextReference,

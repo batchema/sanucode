@@ -226,9 +226,58 @@
           ]
         }
       ]
+    },
+    {
+      "bundles": ["desktop", "web"],
+      "license": "OFL-1.1 AND MIT",
+      "name": "Excalidraw canvas fonts",
+      "sourceUrl": "https://github.com/excalidraw/excalidraw/tree/master/packages/excalidraw/fonts",
+      "generatedNotices": [
+        {
+          "licenseId": "OFL-1.1",
+          "copyrights": [
+            "Copyright 2020 The Assistant Project Authors (https://github.com/hafontia/Assistant)",
+            "Copyright 2010 The Source Sans Pro Authors (https://github.com/adobe-fonts/source-sans-pro)",
+            "Copyright (c) 2020 Microsoft Corporation (Cascadia Code)",
+            "Copyright (c) 2024 Excalidraw (Excalifont)",
+            "Copyright (c) 2011 Juan Montoreano (juan@remolacha.biz)",
+            "Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)",
+            "Copyright (c) 2011 Your Own Font Foundry (Virgil)",
+            "Copyright (c) 2020 LXGW (Xiaolai SC)"
+          ],
+          "preamble": [
+            "Web font subsets of Assistant, Cascadia Code, Excalifont, Lilita One, Nunito, Virgil and Xiaolai SC, as published by Excalidraw. Reserved Font Names include Source and Lilita One."
+          ]
+        },
+        {
+          "licenseId": "MIT",
+          "copyrights": [
+            "Copyright (c) 2018 Shannon Miwa",
+            "Copyright (c) 2023 Jesus Gonzalez",
+            "Copyright (c) 2023 Rodrigo Batista de Moraes",
+            "Copyright (c) 2024 Fini Jastrow",
+            "Copyright (c) 2024 Kyle Beechly"
+          ],
+          "preamble": ["Web font subset of Comic Shanns, as published by Excalidraw."]
+        }
+      ]
     }
   ],
   "packageOverrides": [
+    {
+      "name": "@excalidraw/excalidraw",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2020 Excalidraw"]
+      }
+    },
+    {
+      "repositoryUrl": "https://github.com/radix-ui/primitives",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2022 WorkOS"]
+      }
+    },
     {
       "name": "@microsoft/copilot-sdk",
       "version": "2.0.16",

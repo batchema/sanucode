@@ -1,3 +1,4 @@
+import type { MediaReference } from "@t3tools/client-runtime/media-reference";
 import { lazy, Suspense } from "react";
 
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
@@ -10,6 +11,7 @@ export function PreviewImage(props: {
   readonly mimeType?: string;
   readonly onError?: (message: string) => void;
   readonly isLocalFile?: boolean;
+  readonly reference?: MediaReference;
 }) {
   return (
     <Suspense fallback={<FileSurfaceLoading />}>

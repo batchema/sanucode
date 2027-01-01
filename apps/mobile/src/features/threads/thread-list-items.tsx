@@ -580,18 +580,6 @@ export const ThreadListWorkingShelfHeader = memo(function ThreadListWorkingShelf
   return <ThreadListShelfHeader {...props} kind="working" />;
 });
 
-export const ThreadListInboxHeader = memo(function ThreadListInboxHeader(props: {
-  readonly pane?: "screen" | "sidebar";
-}) {
-  const gt = useGT();
-  return (
-    <ThreadListSectionDivider
-      label={gt({ context: "thread list section, threads not running" })`Inbox`}
-      pane={props.pane}
-    />
-  );
-});
-
 export const ThreadListSnoozedShelfHeader = memo(function ThreadListSnoozedShelfHeader(
   props: ThreadListShelfHeaderProps,
 ) {

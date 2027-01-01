@@ -1,7 +1,7 @@
 import type { PickedElementPayload } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
-import { normalizeElementContextSelection } from "./elementContext";
+import { normalizeElementContextSelection } from "./elementContext.ts";
 
 function makePayload(overrides?: Partial<PickedElementPayload>): PickedElementPayload {
   return {

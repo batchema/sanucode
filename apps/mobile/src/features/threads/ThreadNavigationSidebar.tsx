@@ -100,7 +100,6 @@ import {
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
-  ThreadListInboxHeader,
   ThreadListWorkingShelfHeader,
 } from "./thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
@@ -782,8 +781,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             pane="sidebar"
           />
         );
-      case "list-inbox-header":
-        return <ThreadListInboxHeader pane="sidebar" />;
       case "list-snoozed-shelf":
         return (
           <ThreadListSnoozedShelfHeader

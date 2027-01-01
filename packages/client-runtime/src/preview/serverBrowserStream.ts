@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
+import * as Schema from "effect/Schema";
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
+  PreviewStreamElement,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
@@ -8,6 +10,8 @@ import {
 } from "@t3tools/contracts/preview";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+const isStreamElement = Schema.is(PreviewStreamElement);
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
 
@@ -20,6 +24,7 @@ export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
 
 export interface PreviewStreamControl {
   readonly canOperate: boolean;
+  readonly canPickElement?: boolean;
   readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
   readonly generation: number;
   readonly dialog: null | {
@@ -108,6 +113,12 @@ export type PreviewStreamInput =
   | { readonly type: "history"; readonly delta: -1 | 1 }
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
+  | ({
+      readonly type: "pick";
+      readonly id: string;
+      readonly x: number;
+      readonly y: number;
+    } & PreviewStreamViewport)
   | { readonly type: "probe"; readonly x: number; readonly y: number }
   | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
 
@@ -227,6 +238,7 @@ export interface PreviewStreamTarget {
 export interface PreviewStreamEvents {
   readonly onFrame: (jpeg: ArrayBuffer) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
+  readonly onPick?: (id: string, element: PreviewStreamElement | null) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
@@ -343,6 +355,8 @@ export function createPreviewStreamClient(
         width,
         height,
         editable,
+        element,
+        canPickElement,
         canOperate,
         controller,
         generation,
@@ -420,6 +434,8 @@ export function createPreviewStreamClient(
           sizeBytes,
           url: previewStreamDownloadUrl(target, id),
         });
+      } else if (type === "pick" && typeof id === "string") {
+        events.onPick?.(id, isStreamElement(element) ? element : null);
       } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0;
         events.onViewport({ width, height });
@@ -442,6 +458,7 @@ export function createPreviewStreamClient(
       ) {
         const nextControl: PreviewStreamControl = {
           canOperate,
+          ...(canPickElement === true ? { canPickElement } : {}),
           controller,
           generation,
           dialog,

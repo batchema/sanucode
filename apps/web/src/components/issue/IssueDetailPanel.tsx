@@ -1,3 +1,4 @@
+import { issueImageOrigin } from "@t3tools/client-runtime/preview-annotation-context";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
@@ -549,6 +550,7 @@ export function IssueDetailPanel({
     threadRef,
     repository: null,
     projectId: reference.projectId,
+    origin: issueImageOrigin(detail.displayKey),
   };
 
   const timeline: ReadonlyArray<TimelineItem> = [

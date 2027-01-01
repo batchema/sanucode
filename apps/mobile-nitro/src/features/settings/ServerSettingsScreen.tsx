@@ -32,6 +32,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -1056,7 +1057,7 @@ function MaintenanceSections(props: {
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
   readonly title: string;
-  readonly description: string;
+  readonly description: string | Msg;
 }> = [
   { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
   {
@@ -1067,7 +1068,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "auto",
     title: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
+    description: msg`Agents also report ${{ product: PRODUCT_NAME }} problems they hit on their own.`,
   },
 ];
 

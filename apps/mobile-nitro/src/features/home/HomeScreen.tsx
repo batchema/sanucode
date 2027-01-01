@@ -101,6 +101,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { chatWorkspaceEnvironment, withoutWorkspaceChats } from "../../state/chatWorkspaces.ts";
@@ -193,7 +194,6 @@ import { openPendingTask, PendingTaskRow } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
-  InboxHeader,
   ListEmptyCard,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
@@ -257,7 +257,6 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
-  inbox: { readonly sidebarPane: boolean };
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
@@ -307,7 +306,6 @@ const chatRenderers: ListRenderers<Rows> = {
     return <ProjectFolderHeader {...headerProps} />;
   },
   projectFolderMore: ({ item }) => <ProjectFolderMoreRow {...item.data} />,
-  inbox: ({ item }) => <InboxHeader sidebarPane={item.data.sidebarPane} />,
   shelf: ({ item }) => (
     <ShelfHeader
       kind={item.data.kind}
@@ -387,7 +385,6 @@ function measureChatRows(
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
-    inbox: measured("inbox"),
     shelf: measured("shelf"),
     showMore: measured("showMore"),
     workspaces: measured("workspaces"),
@@ -451,7 +448,6 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   projectFolderMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.sidebarPane === right.data.sidebarPane,
-  inbox: (left, right) => left.data.sidebarPane === right.data.sidebarPane,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
     left.data.expanded === right.data.expanded &&
@@ -1075,7 +1071,6 @@ function ChatsContent() {
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
-        inboxHeaderIndex: layout.inboxHeaderIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
         snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -1439,7 +1434,7 @@ function ChatsContent() {
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
   const mightFitShelves =
     items.length * SHELF_MIN_HEIGHT < height &&
-    (layout.snoozedCount > 0 || layout.settledCount > 0);
+    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
   const topInset = useSafeArea(
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
@@ -1663,8 +1658,6 @@ function ChatsContent() {
             onPress: () => toggleProjectFolderShowAll(entry.folderKey),
           },
         });
-      } else if (entry.type === "list-inbox-header") {
-        listRows.push({ type: "inbox", key: entry.key, data: { sidebarPane: inSidebar } });
       } else {
         const kind: ShelfKind =
           entry.type === "list-working-shelf"
@@ -1712,9 +1705,7 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...workspaceRows, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex(
-        (row) => row.type === "shelf" && row.data.kind !== "working",
-      );
+      const firstShelf = next.findIndex((row) => row.type === "shelf");
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
@@ -1952,7 +1943,7 @@ function ChatsContent() {
       {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
         title={{
-          text: "T3 Code",
+          text: PRODUCT_NAME,
           brand: true,
           ...(connectionStatus === null
             ? {}

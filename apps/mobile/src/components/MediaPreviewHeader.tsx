@@ -1,3 +1,5 @@
+import { annotateRender } from "@t3tools/client-runtime/html-render-citation";
+import { useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import type { useMediaActions } from "../state/mediaActions";
@@ -12,13 +14,25 @@ export function MediaPreviewHeader(props: {
   readonly media: ReturnType<typeof useMediaActions>;
   readonly closeAccessibilityLabel: string;
   readonly onClose: () => void;
+  readonly onAnnotate?: (() => void) | undefined;
 }) {
+  const m = useMessages();
   return (
     <>
       <View className="min-h-14 flex-row items-center gap-3 pl-4 pr-2">
         <AppText className="flex-1 font-t3-medium text-base text-white" numberOfLines={2}>
           {props.title}
         </AppText>
+        {props.onAnnotate ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={m(annotateRender)}
+            onPress={props.onAnnotate}
+            className="size-12 items-center justify-center"
+          >
+            <SymbolView name="pencil" size={20} tintColor="#ffffff" type="monochrome" />
+          </Pressable>
+        ) : null}
         <MediaActionsMenu media={props.media} inModal />
         <Pressable
           accessibilityRole="button"

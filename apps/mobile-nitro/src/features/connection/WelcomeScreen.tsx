@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, useRootContext, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { WelcomeIntro } from "./WelcomeIntro.tsx";
 import { useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
@@ -63,14 +64,14 @@ export function WelcomeScreen(props: {
           width={Math.min(artWidth, (Math.max(140, availableHeight - 322) * 640) / 380)}
         >
           <Text
-            fontSize={32}
+            fontSize={28}
             lineHeight={39}
             fontWeight="bold"
             color={colors.foreground}
             numberOfLines={0}
             textAlign="center"
           >
-            {m(msg`Welcome to ${{ product: "T3 Code" }}`)}
+            {m(msg`Welcome to ${{ product: PRODUCT_NAME }}`)}
           </Text>
           <Text
             fontSize={17}
@@ -80,10 +81,10 @@ export function WelcomeScreen(props: {
             textAlign="center"
             layout={{ marginTop: 12, maxWidth: 246 }}
           >
-            {m(msg("Sign in once to connect to all your computers."))}
+            {m(msg`On desktop, open Sharing & access or run ${{ command: "sn pair" }}.`)}
           </Text>
           <Pressable
-            onPress={props.onSignIn}
+            onPress={props.onPair}
             layout={{
               marginTop: 36,
               ...buttonLayout,
@@ -98,14 +99,14 @@ export function WelcomeScreen(props: {
               textAlign="center"
               layout={{ flexShrink: 1 }}
             >
-              {m(msg`Sign in to ${{ product: "T3 Connect" }}`)}
+              {m(msg("Pair with a QR code or address"))}
             </Text>
             <Icon name="arrow.right" size={17} color={colors.background} />
           </Pressable>
-          <Pressable onPress={props.onPair} layout={{ ...buttonLayout, marginTop: 6 }}>
+          <Pressable onPress={props.onSignIn} layout={{ ...buttonLayout, marginTop: 6 }}>
             <View layout={{ maxWidth: "100%" }}>
               <Text fontSize={15} color={colors.muted} numberOfLines={0} textAlign="center">
-                {m(msg("Connect locally instead"))}
+                {m(msg`Sign in to ${{ product: "T3 Connect" }}`)}
               </Text>
               <View layout={{ height: 1 }} style={{ background: colors.underline }} />
             </View>

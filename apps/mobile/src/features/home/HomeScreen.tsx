@@ -101,7 +101,6 @@ import {
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
-  ThreadListInboxHeader,
   ThreadListWorkingShelfHeader,
 } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
@@ -801,9 +800,6 @@ export function HomeScreen(props: HomeScreenProps) {
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
-    }
-    if (item.type === "list-inbox-header") {
-      return <ThreadListInboxHeader />;
     }
     if (item.type === "list-snoozed-shelf") {
       return (

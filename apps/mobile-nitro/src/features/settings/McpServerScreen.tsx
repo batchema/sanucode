@@ -28,6 +28,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 import { useEffect, useEffectEvent, useState } from "react";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -149,7 +150,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               ? m(msg("Add an MCP server"))
               : mode.kind === "edit"
                 ? m(msg`Edit ${{ server: mode.name }}`)
-                : m(msg`Add ${{ server: mode.name }} to T3 Code`),
+                : m(msg`Add ${{ server: mode.name }} to ${{ product: PRODUCT_NAME }}`),
         }}
         confirm={{
           label: mode.kind === "edit" ? m(msg("Save")) : m(msg("Add server")),
@@ -160,7 +161,11 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
       />
       <SettingsPage lazy scrollTo={scrollTo}>
         {mode.kind === "add" ? (
-          <GroupedSection key="kind" title={m(msg("How T3 Code reaches it"))} separated>
+          <GroupedSection
+            key="kind"
+            title={m(msg`How ${{ product: PRODUCT_NAME }} reaches it`)}
+            separated
+          >
             <ChoiceRow
               title={m(msg("Command"))}
               selected={!http}
@@ -185,7 +190,9 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           }
           footer={[
             mode.kind === "import"
-              ? m(msg("Every agent gets it from T3 Code. The agent's own config stays as it is."))
+              ? m(
+                  msg`Every agent gets it from ${{ product: PRODUCT_NAME }}. The agent's own config stays as it is.`,
+                )
               : several
                 ? m(msg("Every agent on the environments you choose gets it."))
                 : m(
@@ -203,7 +210,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             ...(mode.kind === "import" && mode.server.dropped.length > 0
               ? [
                   m(
-                    msg`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
+                    msg`${{ product: PRODUCT_NAME }} doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
                   ),
                 ]
               : []),
@@ -328,9 +335,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               draft.oauth.manual
                 ? [
                     m(
-                      msg(
-                        "Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.",
-                      ),
+                      msg`Use a client you registered with the server, for servers such as Google's that don't let ${{ product: PRODUCT_NAME }} register one.`,
                     ),
                     m(
                       msg(
@@ -339,9 +344,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     ),
                   ].join("\n")
                 : m(
-                    msg(
-                      "T3 Code registers a client itself when the server signs in with OAuth and allows it.",
-                    ),
+                    msg`${{ product: PRODUCT_NAME }} registers a client itself when the server signs in with OAuth and allows it.`,
                   )
             }
           >

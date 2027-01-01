@@ -6,7 +6,8 @@ import UIKit
 /// own pixels and sharpens when the original arrives, so a slow or failed load never holds it back.
 final class T3NativeImageViewer: NSObject {
   let identifier: String
-  private let completion: (Error?) -> Void
+  /// The page the reader chose to draw on, or nil for a plain close.
+  private let completion: (Int?) -> Void
   private let onFinish: () -> Void
   private weak var sources: T3PresentationSources?
   private let sourceIdentifiers: [String]
@@ -26,7 +27,7 @@ final class T3NativeImageViewer: NSObject {
   private var finished = false
 
   init(identifier: String, sources: T3PresentationSources, sourceIdentifiers: [String],
-       onFinish: @escaping () -> Void, completion: @escaping (Error?) -> Void) {
+       onFinish: @escaping () -> Void, completion: @escaping (Int?) -> Void) {
     self.identifier = identifier
     self.sources = sources
     self.sourceIdentifiers = sourceIdentifiers
@@ -35,12 +36,14 @@ final class T3NativeImageViewer: NSObject {
     super.init()
   }
 
-  func present(urls: [URL?], titles: [String], selectedIndex: Int, from presenter: UIViewController) {
+  func present(urls: [URL?], titles: [String], selectedIndex: Int, annotateLabel: String?,
+               from presenter: UIViewController) {
     self.urls = urls
     self.titles = titles
     files = Array(repeating: nil, count: urls.count)
     currentIndex = selectedIndex
-    let viewer = T3ImageViewerController(titles: titles, selectedIndex: selectedIndex)
+    let viewer = T3ImageViewerController(
+      titles: titles, selectedIndex: selectedIndex, annotateLabel: annotateLabel)
     viewer.sourceView = { [weak self] index in self?.sourceView(index) }
     viewer.fileForPage = { [weak self] index in self?.file(at: index) }
     viewer.onRetry = { [weak self] index in self?.load(index, retry: true) }
@@ -174,8 +177,9 @@ final class T3NativeImageViewer: NSObject {
     decodeQueue = nil
     for file in files.compactMap({ $0 }) { Self.remove(file) }
     files.removeAll()
+    let annotatedPage = controller?.annotatedPage
     controller = nil
-    DispatchQueue.main.async { [completion] in completion(nil) }
+    DispatchQueue.main.async { [completion] in completion(annotatedPage) }
     // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
     onFinish()
   }
@@ -501,10 +505,19 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     primaryAction: UIAction { [weak self] _ in self?.save() })
   private lazy var shareItem = UIBarButtonItem(
     systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
+  /// Closes onto the page to draw on; nil where there is no chat to attach the drawing to.
+  private lazy var annotateItem = annotateLabel.map { label in
+    UIBarButtonItem(
+      title: label, image: UIImage(systemName: "pencil.tip.crop.circle"),
+      primaryAction: UIAction { [weak self] _ in self?.annotate() })
+  }
+  private let annotateLabel: String?
+  private(set) var annotatedPage: Int?
   private static let pageGap: CGFloat = 20
 
-  init(titles: [String], selectedIndex: Int) {
+  init(titles: [String], selectedIndex: Int, annotateLabel: String?) {
     self.titles = titles
+    self.annotateLabel = annotateLabel
     currentIndex = selectedIndex
     super.init(nibName: nil, bundle: nil)
   }
@@ -572,7 +585,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
       titles.alignment = .center
       navigationItem.titleView = titles
     }
-    toolbarItems = [.flexibleSpace(), saveItem, shareItem]
+    toolbarItems = [annotateItem, .flexibleSpace(), saveItem, shareItem].compactMap { $0 }
     setContentScrollView(pager, for: .top)
     setContentScrollView(pager, for: .bottom)
   }
@@ -632,11 +645,12 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     updateActions()
   }
 
-  /// Save and Share act on the original, so they wait until the current page shows it.
+  /// Save, Share and Annotate act on the original, so they wait until the current page shows it.
   private func updateActions() {
     let ready = pages[safe: currentIndex]?.isFull == true
     saveItem.isEnabled = ready
     shareItem.isEnabled = ready
+    annotateItem?.isEnabled = ready
   }
 
   // MARK: Transitions
@@ -905,6 +919,11 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     let alert = UIAlertController(title: "Could not save image", message: message, preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: "OK", style: .default))
     present(alert, animated: true)
+  }
+
+  private func annotate() {
+    annotatedPage = currentIndex
+    close()
   }
 
   private func share() {

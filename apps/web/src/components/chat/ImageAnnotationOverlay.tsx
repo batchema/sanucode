@@ -7,8 +7,21 @@ import {
 } from "~/lib/annotationStroke";
 import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@t3tools/contracts/ipc";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
-import { useGT } from "gt-react";
-import { EraserIcon, MoveUpRightIcon, PencilIcon, TypeIcon, Undo2Icon } from "lucide-react";
+import { annotationComment, attachAnnotation } from "@t3tools/client-runtime/html-render-citation";
+import {
+  annotatedImageName,
+  type ImageAnnotationMarks,
+} from "@t3tools/client-runtime/preview-annotation-context";
+import { COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS } from "@t3tools/contracts/composerContext";
+import { useGT, useMessages } from "gt-react";
+import {
+  EraserIcon,
+  MoveUpRightIcon,
+  PencilIcon,
+  SquareDashedIcon,
+  TypeIcon,
+  Undo2Icon,
+} from "lucide-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
 import { isContextMenuOpen } from "../../contextMenuFallback";
@@ -24,7 +37,7 @@ import { ZoomableImageNaturalSize } from "./ZoomableImage";
 import { isPressMove } from "~/lib/pressPointer";
 import { textDirection } from "~/textDirection";
 
-const TOOL_SHORTCUTS = { d: "draw", e: "erase", a: "arrow", t: "text" } as const;
+const TOOL_SHORTCUTS = { d: "draw", e: "erase", a: "arrow", r: "region", t: "text" } as const;
 type AnnotationTool = (typeof TOOL_SHORTCUTS)[keyof typeof TOOL_SHORTCUTS];
 
 /** The stored result of an edit: the new bytes and a URL that shows them. */
@@ -33,13 +46,30 @@ export interface EditedImage {
   readonly file: File;
 }
 
-export interface ImageAnnotationTarget {
+interface AnnotatedImageFile {
   readonly file: File;
   readonly name: string;
   readonly mimeType: string;
+}
+
+/** A draft image, whose drawing replaces its bytes. */
+export interface ImageEditTarget extends AnnotatedImageFile {
   /** Stores the flattened file; `null` when it could not be stored. */
   readonly save: (file: File) => Promise<EditedImage | null>;
 }
+
+export interface ImageAnnotation {
+  readonly file: File;
+  readonly comment: string;
+  readonly marks: ImageAnnotationMarks;
+}
+
+/** An image shown anywhere else: a marked-up copy joins the draft and the original stays as it is. */
+export interface ImageAttachTarget extends AnnotatedImageFile {
+  readonly attach: (annotation: ImageAnnotation) => Promise<boolean>;
+}
+
+export type ImageAnnotationTarget = ImageEditTarget | ImageAttachTarget;
 
 export interface ImageAnnotationStatus {
   readonly dirty: boolean;
@@ -52,7 +82,7 @@ type DrawnStroke = {
   readonly width: number;
   readonly path: string;
 } & (
-  | { readonly kind: "draw"; readonly bounds: PreviewAnnotationRect }
+  | { readonly kind: "draw" | "region"; readonly bounds: PreviewAnnotationRect }
   | { readonly kind: "arrow" }
 );
 
@@ -68,6 +98,8 @@ interface TextLabel extends PreviewAnnotationPoint {
 
 type Mark = DrawnStroke | TextLabel;
 
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 interface LabelDraft {
   readonly anchor: PreviewAnnotationPoint;
   readonly size: number;
@@ -78,7 +110,7 @@ interface LabelDraft {
 }
 
 interface ActiveStroke {
-  readonly kind: "draw" | "arrow";
+  readonly kind: "draw" | "arrow" | "region";
   readonly pointerId: number;
   readonly pointerType: string;
   readonly color: string;
@@ -115,10 +147,30 @@ function labelColors(swatch: string) {
   };
 }
 
-function annotatedFileName(name: string, mimeType: string): string {
+function editedFileName(name: string, mimeType: string): string {
   if (mimeType !== "image/png") return name;
   const dot = name.lastIndexOf(".");
   return `${dot > 0 ? name.slice(0, dot) : name}.png`;
+}
+
+function regionBounds(
+  from: PreviewAnnotationPoint,
+  to: PreviewAnnotationPoint,
+  image: { width: number; height: number },
+): PreviewAnnotationRect {
+  const x = Math.max(0, Math.min(to.x, image.width));
+  const y = Math.max(0, Math.min(to.y, image.height));
+  return {
+    x: Math.min(from.x, x),
+    y: Math.min(from.y, y),
+    width: Math.abs(x - from.x),
+    height: Math.abs(y - from.y),
+  };
+}
+
+function regionPath({ x, y, width, height }: PreviewAnnotationRect, lineWidth: number) {
+  if (width < lineWidth || height < lineWidth) return null;
+  return `M ${x} ${y} h ${width} v ${height} h ${-width} Z`;
 }
 
 function arrowPath(
@@ -265,10 +317,16 @@ async function flattenAnnotatedImage(
         : "image/png";
     const blob = await encodeCanvas(surface.canvas, colorSpace, 0.92, mimeType);
     if (!blob) return null;
-    return new File([blob], annotatedFileName(target.name, mimeType), {
-      type: mimeType,
-      lastModified: Date.now(),
-    });
+    return new File(
+      [blob],
+      "attach" in target
+        ? annotatedImageName(target.name, mimeType)
+        : editedFileName(target.name, mimeType),
+      {
+        type: mimeType,
+        lastModified: Date.now(),
+      },
+    );
   } finally {
     bitmap.close();
   }
@@ -286,11 +344,13 @@ export function ImageAnnotationOverlay({
 }: {
   readonly target: ImageAnnotationTarget;
   readonly onStatusChange: (status: ImageAnnotationStatus) => void;
-  readonly onSaved: (edited: EditedImage) => void;
+  /** `edited` is the draft image's new bytes; an attached copy leaves the shown image alone. */
+  readonly onSaved: (edited: EditedImage | null) => void;
   /** Leaves edit mode without changing the image. */
   readonly onExit: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const ownerDocument = useOwnerWindow().document;
   const naturalSize = use(ZoomableImageNaturalSize);
   const [tool, setTool] = useState<AnnotationTool>("draw");
@@ -300,6 +360,8 @@ export function ImageAnnotationOverlay({
   const [labelDraft, setLabelDraft] = useState<LabelDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const attaching = "attach" in target;
+  const [comment, setComment] = useState("");
   const liveLayerRef = useRef<SVGGElement>(null);
   const activeStrokeRef = useRef<ActiveStroke | null>(null);
   const nextMarkIdRef = useRef(0);
@@ -311,12 +373,12 @@ export function ImageAnnotationOverlay({
     input?.focus({ preventScroll: true });
   };
 
+  const reportDrawn = (drawn: boolean, note = comment) =>
+    onStatusChange({ dirty: drawn || note.trim() !== "", saving });
+
   const showMarks = (next: ReadonlyArray<Mark>) => {
     setMarks(next);
-    onStatusChange({
-      dirty: next.length > 0 || activeStrokeRef.current !== null,
-      saving,
-    });
+    reportDrawn(next.length > 0 || activeStrokeRef.current !== null);
   };
 
   const commit = (next: ReadonlyArray<Mark>) => {
@@ -336,7 +398,7 @@ export function ImageAnnotationOverlay({
 
   const cancelLabel = () => {
     setLabelDraft(null);
-    onStatusChange({ dirty: marks.length > 0, saving });
+    reportDrawn(marks.length > 0);
   };
 
   const selectTool = (next: AnnotationTool) => {
@@ -358,18 +420,30 @@ export function ImageAnnotationOverlay({
   const done = async () => {
     if (saving || activeStrokeRef.current) return;
     const next = finishLabel();
-    if (next.length === 0) {
-      onExit();
+    if (next.length === 0 && comment.trim() === "") {
+      if (!attaching) onExit();
       return;
     }
     setSaving(true);
     setFailed(false);
     onStatusChange({ dirty: true, saving: true });
-    const file = await flattenAnnotatedImage(target, next, naturalSize).catch(() => null);
-    const edited = file ? await target.save(file).catch(() => null) : null;
-    if (edited) {
-      onSaved(edited);
-      return;
+    const file =
+      next.length === 0
+        ? target.file
+        : await flattenAnnotatedImage(target, next, naturalSize).catch(() => null);
+    if (file && "attach" in target) {
+      const regions = next.filter((mark) => mark.kind === "region").length;
+      const marks = { regions, strokes: next.length - regions };
+      if (await target.attach({ file, comment, marks }).catch(() => false)) {
+        onSaved(null);
+        return;
+      }
+    } else if (file && "save" in target) {
+      const edited = await target.save(file).catch(() => null);
+      if (edited) {
+        onSaved(edited);
+        return;
+      }
     }
     setSaving(false);
     setFailed(true);
@@ -486,7 +560,7 @@ export function ImageAnnotationOverlay({
       group,
       path,
     };
-    onStatusChange({ dirty: true, saving });
+    reportDrawn(true);
   };
 
   // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
@@ -494,8 +568,12 @@ export function ImageAnnotationOverlay({
     const active = activeStrokeRef.current;
     if (!active || !isPressMove(active, event)) return;
     const { x, y } = toViewPoint(event);
-    if (active.kind === "arrow") {
-      const path = arrowPath(active.geometry.points[0]!, { x, y }, active.width, naturalSize);
+    if (active.kind !== "draw") {
+      const from = active.geometry.points[0]!;
+      const path =
+        active.kind === "arrow"
+          ? arrowPath(from, { x, y }, active.width, naturalSize)
+          : regionPath(regionBounds(from, { x, y }, naturalSize), active.width);
       active.path.setAttribute("d", path ?? "");
       return;
     }
@@ -513,29 +591,35 @@ export function ImageAnnotationOverlay({
     if (!active || active.pointerId !== event.pointerId) return;
     activeStrokeRef.current = null;
     active.group.remove();
-    const path =
-      active.kind === "arrow"
-        ? event.type === "pointerup" &&
-          arrowPath(active.geometry.points[0]!, toViewPoint(event), active.width, naturalSize)
-        : active.geometry.points.length >= 2 &&
-          [...active.closedPaths, openStrokePath(active.geometry)].join(" ");
-    if (!path) {
-      onStatusChange({ dirty: marks.length > 0, saving });
+    const from = active.geometry.points[0]!;
+    const stroke = { color: active.color, width: active.width };
+    let mark: DistributiveOmit<DrawnStroke, "id"> | null = null;
+    if (active.kind === "draw") {
+      if (active.geometry.points.length >= 2) {
+        mark = {
+          ...stroke,
+          kind: "draw",
+          path: [...active.closedPaths, openStrokePath(active.geometry)].join(" "),
+          bounds: strokeBounds(active.geometry, active.width),
+        };
+      }
+    } else if (event.type === "pointerup") {
+      const to = toViewPoint(event);
+      if (active.kind === "arrow") {
+        const path = arrowPath(from, to, active.width, naturalSize);
+        if (path) mark = { ...stroke, kind: "arrow", path };
+      } else {
+        const bounds = regionBounds(from, to, naturalSize);
+        const path = regionPath(bounds, active.width);
+        if (path) mark = { ...stroke, kind: "region", path, bounds };
+      }
+    }
+    if (!mark) {
+      reportDrawn(marks.length > 0);
       return;
     }
     nextMarkIdRef.current += 1;
-    commit([
-      ...marks,
-      {
-        ...(active.kind === "arrow"
-          ? { kind: "arrow" }
-          : { kind: "draw", bounds: strokeBounds(active.geometry, active.width) }),
-        id: nextMarkIdRef.current,
-        color: active.color,
-        width: active.width,
-        path,
-      },
-    ]);
+    commit([...marks, { ...mark, id: nextMarkIdRef.current }]);
   };
 
   const colorLabels: Record<string, string> = {
@@ -559,7 +643,7 @@ export function ImageAnnotationOverlay({
         role="img"
         className={cn(
           "absolute inset-0 size-full touch-none rounded-lg",
-          tool === "draw" || tool === "arrow"
+          tool === "draw" || tool === "arrow" || tool === "region"
             ? "cursor-crosshair"
             : tool === "text"
               ? "cursor-text"
@@ -612,7 +696,7 @@ export function ImageAnnotationOverlay({
               const mark = positionLabel(labelDraft, input, naturalSize, nextMarkIdRef.current + 1);
               setLabelDraft({ ...labelDraft, input, mark });
               if (Boolean(mark) !== Boolean(labelDraft.mark))
-                onStatusChange({ dirty: mark !== null || marks.length > 0, saving });
+                reportDrawn(mark !== null || marks.length > 0);
             }}
             onKeyDown={(event) => {
               event.stopPropagation();
@@ -647,6 +731,12 @@ export function ImageAnnotationOverlay({
             <ToggleGroupItem value="arrow" aria-label={gt`Draw an arrow (A)`}>
               <MoveUpRightIcon />
               <span className="max-lg:sr-only">{gt`Arrow`}</span>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="region" aria-label={gt`Mark a region (R)`}>
+              <SquareDashedIcon />
+              <span className="max-lg:sr-only">
+                {gt({ context: "drawing tool, marks a rectangle" })`Region`}
+              </span>
             </ToggleGroupItem>
             <ToggleGroupItem value="text" aria-label={gt`Add a text label (T)`}>
               <TypeIcon />
@@ -703,13 +793,47 @@ export function ImageAnnotationOverlay({
             <Undo2Icon />
             <span className="max-sm:sr-only">{gt`Undo`}</span>
           </Button>
-          <Button ref={doneButtonRef} size="sm" onClick={() => void done()} disabled={saving}>
-            {gt`Done`}
-          </Button>
+          {attaching ? null : (
+            <Button ref={doneButtonRef} size="sm" onClick={() => void done()} disabled={saving}>
+              {gt`Done`}
+            </Button>
+          )}
         </div>
+        {attaching ? (
+          <div className="flex w-full items-center gap-1">
+            <div className="min-w-0 flex-1">
+              <Input
+                size="compact"
+                value={comment}
+                onValueChange={(value) => {
+                  setComment(value);
+                  reportDrawn(marks.length > 0, value);
+                }}
+                aria-label={m(annotationComment)}
+                placeholder={m(annotationComment)}
+                maxLength={COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  void done();
+                }}
+              />
+            </div>
+            <Button
+              ref={doneButtonRef}
+              size="sm"
+              onClick={() => void done()}
+              disabled={saving || (marks.length === 0 && !labelDraft?.mark && !comment.trim())}
+            >
+              {m(attachAnnotation)}
+            </Button>
+          </div>
+        ) : null}
         {failed ? (
           <p role="alert" className="px-2 pb-1 text-xs text-destructive">
-            {gt`The drawing could not be saved. Try again or cancel.`}
+            {attaching
+              ? gt`The image could not be added to the chat. Try again or cancel.`
+              : gt`The drawing could not be saved. Try again or cancel.`}
           </p>
         ) : null}
       </div>

@@ -1,4 +1,5 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import { HtmlRenderAnnotation } from "../chat/HtmlRenderAnnotation";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
 import {
   intersectSelectionRects,
@@ -29,6 +30,9 @@ import {
   readHtmlRenderContentSize,
   readHtmlRenderImageRequest,
   readHtmlRenderSelection,
+  readHtmlRenderAnnotation,
+  htmlRenderAnnotationMessage,
+  type HtmlRenderTool,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
@@ -375,7 +379,7 @@ function FileDocument(props: {
 export function HtmlRenderDocument(props: {
   readonly onSelectionHandled?: () => void;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string, comment?: string) => boolean) | undefined;
   readonly src: string;
   readonly title: string;
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
@@ -418,6 +422,20 @@ export function HtmlRenderDocument(props: {
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
+  const [tool, setTool] = useState<HtmlRenderTool | null>(null);
+  const [targets, setTargets] = useState<string>();
+  const annotate = (action: HtmlRenderTool | "cancel" | "undo") => {
+    const frame = frameRef.current;
+    if (!frame?.contentWindow) return;
+    if (action !== "undo") setTool(action === "cancel" ? null : action);
+    if (!tool || action === "cancel") setTargets("");
+    setSelection(null);
+    postMessageFrom(
+      frame.ownerDocument.defaultView ?? window,
+      frame.contentWindow,
+      htmlRenderAnnotationMessage(action),
+    );
+  };
   const reveal = useHtmlRenderReveal(frameRef, props.awaitingHeight !== true || loaded);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
   const report = (step: "hasHeight" | "hasLoaded") => {
@@ -529,7 +547,16 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
       return;
     }
+    const annotation = readHtmlRenderAnnotation(event.data);
+    if (annotation !== undefined) {
+      if (tool || annotation === "") setTargets(annotation);
+      return;
+    }
     const active = frame.ownerDocument.activeElement;
+    if (tool) {
+      if (readHtmlRenderKeyDown(event.data)?.key === "Escape") annotate("cancel");
+      return;
+    }
     if (props.onCite || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
       if (selected !== undefined) {
@@ -617,6 +644,21 @@ export function HtmlRenderDocument(props: {
         className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
+      {(props.onCite || tool) && !selection && targets !== undefined ? (
+        <HtmlRenderAnnotation
+          title={props.title}
+          inline={!!props.containScroll}
+          tool={tool}
+          targets={targets}
+          locked={!props.onCite}
+          onAction={annotate}
+          onAttach={(text, comment) => {
+            if (!props.onCite?.(text, comment)) return false;
+            props.onSelectionHandled?.();
+            return true;
+          }}
+        />
+      ) : null}
       {(props.onCite || props.onAskInSideChat) && selection ? (
         <AssistantSelectionMenu
           ref={(menu) => {

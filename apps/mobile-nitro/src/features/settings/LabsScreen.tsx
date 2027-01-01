@@ -10,6 +10,7 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { PRODUCT_NAME } from "../../brand.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import {
@@ -127,9 +128,7 @@ export function LabsScreen() {
           key="checkout"
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
-            msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-            ),
+            msg`On a Mac, clone new worktrees from a checkout cached in the ${{ product: PRODUCT_NAME }} home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`,
           )}
         >
           {fastCheckout.map((entry) => (

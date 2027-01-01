@@ -84,30 +84,6 @@ export function ShelfHeader(props: {
   );
 }
 
-export function InboxHeader(props: { readonly sidebarPane: boolean }) {
-  const theme = useTheme();
-  const m = useMessages();
-  return (
-    <View
-      layout={{
-        minHeight: SHELF_MIN_HEIGHT,
-        justifyContent: "center",
-        paddingHorizontal: props.sidebarPane ? SIDEBAR_EDGE_INSET : 20,
-      }}
-    >
-      <Text
-        fontSize={13}
-        fontWeight="medium"
-        color={props.sidebarPane ? theme.drawerForegroundMuted : theme.muted}
-        numberOfLines={1}
-        iosRenderer="core-text"
-      >
-        {m(msg({ context: "thread list section, threads not running" })`Inbox`)}
-      </Text>
-    </View>
-  );
-}
-
 const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   attention: (theme) => theme.warningForeground,
   failed: (theme) => theme.danger,

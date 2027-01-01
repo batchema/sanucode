@@ -16,7 +16,11 @@ import {
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
+import {
+  type PreviewStreamElement,
+  type PreviewStreamHostSetup,
+  type PreviewViewportSetting,
+} from "@t3tools/contracts/preview";
 import {
   type ClipboardEvent,
   type FormEvent,
@@ -42,11 +46,18 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 
+export interface AnnotationFrame {
+  readonly canvas: HTMLCanvasElement;
+  readonly viewport: PreviewStreamViewport;
+  readonly pick: ((x: number, y: number) => Promise<PreviewStreamElement | null>) | null;
+}
+
 export interface ServerBrowserHandle {
+  readonly annotationFrame: () => AnnotationFrame | null;
   readonly navigate: (url: string) => void;
   readonly history: (delta: -1 | 1) => void;
   readonly reload: (options?: { readonly ignoreCache?: boolean }) => void;
@@ -91,6 +102,30 @@ interface PagePoint {
   readonly x: number;
   readonly y: number;
   readonly scale: number;
+}
+
+export function streamPagePoint(
+  canvas: HTMLCanvasElement,
+  viewport: PreviewStreamViewport,
+  clientX: number,
+  clientY: number,
+  clamp: boolean,
+): PagePoint | null {
+  const rect = canvas.getBoundingClientRect();
+  const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+  const width = canvas.width * fit;
+  const height = canvas.height * fit;
+  if (!(width > 0 && height > 0)) return null;
+  const scale = viewport.width / width;
+  const x = (clientX - rect.left - (rect.width - width) / 2) * scale;
+  const y = (clientY - rect.top - (rect.height - height) / 2) * (viewport.height / height);
+  const inside = x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
+  if (!inside && !clamp) return null;
+  return {
+    x: Math.min(Math.max(x, 0), viewport.width),
+    y: Math.min(Math.max(y, 0), viewport.height),
+    scale,
+  };
 }
 
 interface TouchGesture {
@@ -198,6 +233,8 @@ export function ServerBrowserSurface(props: {
   readonly visible: boolean;
   readonly followSize?: boolean;
   readonly controlPosition?: "top" | "bottom";
+  readonly annotating?: boolean;
+  readonly onPaint?: (() => void) | undefined;
   readonly onFirstFrame?: () => void;
   readonly onNoFrames?: () => void;
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
@@ -215,6 +252,8 @@ export function ServerBrowserSurface(props: {
     visible,
     followSize = true,
     controlPosition = "top",
+    annotating = false,
+    onPaint,
     onFirstFrame,
     onNoFrames,
     onViewport,
@@ -234,6 +273,10 @@ export function ServerBrowserSurface(props: {
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
+  const pendingPick = useRef<{
+    id: string;
+    finish: (element: PreviewStreamElement | null) => void;
+  } | null>(null);
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
   // Persists across reconnects so an open dialog keeps its draft only for the same instance.
@@ -296,6 +339,7 @@ export function ServerBrowserSurface(props: {
   const downloadReady = useEffectEvent((download: PreviewStreamDownload) =>
     offerDownload(download, resolve),
   );
+  const painted = useEffectEvent(() => onPaint?.());
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
   const [framesStalled, setFramesStalled] = useState(false);
   const syncNoFrameTimer = useEffectEvent((paused: boolean) => {
@@ -325,6 +369,7 @@ export function ServerBrowserSurface(props: {
   };
 
   const clearInput = () => {
+    pendingPick.current?.finish(null);
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
@@ -409,21 +454,7 @@ export function ServerBrowserSurface(props: {
     const viewport = viewportRef.current;
     if (!canvas || !viewport || !hasFrameRef.current || controlRef.current?.controller !== "you")
       return null;
-    const rect = canvas.getBoundingClientRect();
-    const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
-    const width = canvas.width * fit;
-    const height = canvas.height * fit;
-    if (!(width > 0 && height > 0)) return null;
-    const scale = viewport.width / width;
-    const x = (clientX - rect.left - (rect.width - width) / 2) * scale;
-    const y = (clientY - rect.top - (rect.height - height) / 2) * (viewport.height / height);
-    const inside = x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
-    if (!inside && !clamp) return null;
-    return {
-      x: Math.min(Math.max(x, 0), viewport.width),
-      y: Math.min(Math.max(y, 0), viewport.height),
-      scale,
-    };
+    return streamPagePoint(canvas, viewport, clientX, clientY, clamp);
   };
 
   const countClick = (button: PreviewStreamMouseButton, x: number, y: number, time: number) => {
@@ -446,9 +477,38 @@ export function ServerBrowserSurface(props: {
     }
   });
 
+  const annotationFrame = (): AnnotationFrame | null => {
+    const source = canvasRef.current;
+    const viewport = viewportRef.current;
+    const control = controlRef.current;
+    if (!source || !viewport || !hasFrameRef.current || pdfUrl || control?.controller !== "you")
+      return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(source, 0, 0);
+    const pick = (x: number, y: number) =>
+      new Promise<PreviewStreamElement | null>((resolve) => {
+        pendingPick.current?.finish(null);
+        const id = randomUUID();
+        const finish = (element: PreviewStreamElement | null) => {
+          window.clearTimeout(timer);
+          pendingPick.current = null;
+          resolve(element);
+        };
+        const timer = window.setTimeout(() => finish(null), 5000);
+        pendingPick.current = { id, finish };
+        if (!clientRef.current?.send({ type: "pick", id, x, y, ...viewport })) finish(null);
+      });
+    return { canvas, viewport, pick: control.canPickElement ? pick : null };
+  };
+
   useImperativeHandle(
     ref,
     () => ({
+      annotationFrame,
       navigate: (url) => send({ type: "navigate", url }),
       history: (delta) => send({ type: "history", delta }),
       reload: (options) =>
@@ -457,11 +517,13 @@ export function ServerBrowserSurface(props: {
       viewport: (setting) => send({ type: "viewport", setting }),
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
     }),
-    [pdfUrl, send],
+    [annotationFrame, pdfUrl, send],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
   useEffect(() => {
+    // Keep the page layout under the frozen annotation frame until the editor closes.
+    if (annotating) return;
     const element = canvasRef.current?.parentElement;
     if (!element) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -512,7 +574,7 @@ export function ServerBrowserSurface(props: {
       if (timer !== null) clearTimeout(timer);
       if (capTimer !== null) clearTimeout(capTimer);
     };
-  }, [followSize]);
+  }, [annotating, followSize]);
 
   // The bar has no button until the stream reports control, so its height before that is not final.
   const measuresControlBar = onControlBarHeight !== undefined && control !== null;
@@ -540,6 +602,7 @@ export function ServerBrowserSurface(props: {
       return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const painter = createPreviewFramePainter(canvas, () => {
+      painted();
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
       syncNoFrameTimer(true);
@@ -559,6 +622,10 @@ export function ServerBrowserSurface(props: {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
           painter.paint(jpeg);
+        },
+        onPick: (id, element) => {
+          const pending = pendingPick.current;
+          if (pending?.id === id) pending.finish(element);
         },
         onProbe: (result) => {
           if (controlRef.current?.controller !== "you") return;
@@ -627,6 +694,7 @@ export function ServerBrowserSurface(props: {
           }
           syncNoFrameTimer(true);
           setFileChooser(null);
+          hasFrameRef.current = false;
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -651,6 +719,7 @@ export function ServerBrowserSurface(props: {
     clientRef.current = client;
     return () => {
       painter.stop();
+      hasFrameRef.current = false;
       connectedRef.current = false;
       syncNoFrameTimer(true);
       if (refreshTimer !== null) clearTimeout(refreshTimer);
@@ -972,6 +1041,7 @@ export function ServerBrowserSurface(props: {
   return (
     <div
       className={cn("relative flex flex-col overflow-hidden", className)}
+      inert={annotating}
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >

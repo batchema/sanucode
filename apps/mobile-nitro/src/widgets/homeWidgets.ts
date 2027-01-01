@@ -2,6 +2,7 @@ import { EnvironmentId, HomeWidgetId, ThreadId } from "@t3tools/contracts/baseSc
 import { HomeWidgetElement, type HomeWidget } from "@t3tools/contracts/homeWidget";
 import * as Schema from "effect/Schema";
 
+import { PRODUCT_NAME } from "../brand.ts";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../i18n/messages.ts";
@@ -76,7 +77,7 @@ export function mergeHomeWidgetCache(
 
 export function homeWidgetText(resolve: MessageResolver) {
   return {
-    empty: resolve(msg("Ask an agent in T3 Code to make a widget")),
+    empty: resolve(msg`Ask an agent in ${{ product: PRODUCT_NAME }} to make a widget`),
     deleted: resolve(msg("This widget was deleted")),
     updated: resolve(msg("Updated {time}")),
     chooseWidget: resolve(msg("Choose a widget")),
