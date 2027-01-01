@@ -10153,7 +10153,7 @@
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter always"],
   "0c806b0d379af99e": "Show formatted Markdown as you type.",
   "38eb041dfa98da64": "Reset rich text composer to default",
-  "21b960880b6ee2ff": "Edit prompts with Vim keys. Escape switches to normal mode.",
+  "08def37e48c970e7": "Edit prompts and notebook cells with Vim keys. Escape switches to normal mode.",
   "79dacb61fe768044": "Reset vim mode to default",
   "eeaf7e17a6924e98": "Choose when Enter sends a prompt or inserts a new line",
   "9258c0e31a62c306": "Reset send shortcut to default",

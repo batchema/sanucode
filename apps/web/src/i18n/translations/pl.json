@@ -11355,7 +11355,7 @@
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter zawsze"],
   "0c806b0d379af99e": "Pokazuj sformatowany Markdown w trakcie pisania.",
   "38eb041dfa98da64": "Zresetuj composer tekstu sformatowanego do domyślnego",
-  "21b960880b6ee2ff": "Edytuj prompty klawiszami Vim. Escape przełącza do trybu normalnego.",
+  "08def37e48c970e7": "Edytuj prompty i komórki notatnika klawiszami Vim. Escape przełącza do trybu normalnego.",
   "79dacb61fe768044": "Przywróć domyślny tryb Vim",
   "eeaf7e17a6924e98": "Wybierz, kiedy Enter wysyła prompt lub wstawia nowy wiersz",
   "9258c0e31a62c306": "Zresetuj skrót wysyłania do domyślnego",

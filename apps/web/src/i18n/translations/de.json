@@ -10931,7 +10931,7 @@
   "1c1ab7ec5097e10c": ["Immer ", ["modifierLabel"], " + Enter"],
   "0c806b0d379af99e": "Formatiertes Markdown beim Tippen anzeigen.",
   "38eb041dfa98da64": "Rich-Text-Eingabefeld auf Standard zurücksetzen",
-  "21b960880b6ee2ff": "Prompts mit Vim-Tasten bearbeiten. Escape wechselt in den Normalmodus.",
+  "08def37e48c970e7": "Prompts und Notebook-Zellen mit Vim-Tasten bearbeiten. Escape wechselt in den Normalmodus.",
   "79dacb61fe768044": "Vim-Modus auf Standard zurücksetzen",
   "eeaf7e17a6924e98": "Lege fest, wann Enter einen Prompt sendet oder eine neue Zeile einfügt",
   "9258c0e31a62c306": "Tastenkürzel zum Senden auf Standard zurücksetzen",

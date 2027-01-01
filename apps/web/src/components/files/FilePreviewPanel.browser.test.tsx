@@ -336,7 +336,9 @@ it("runs a practice edit without replacing the notebook source or saved output",
   const button = (name: string) => screen.getByRole("button", { name });
   await button("Practice").click();
   await button("Edit cell 1").click();
-  await screen.getByRole("textbox", { name: "Cell 1" }).fill("print(2)");
+  await vi.waitFor(() => expect(deepActiveElement()?.ariaLabel).toBe("Cell 1.py"));
+  const selectAll = isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}";
+  await userEvent.keyboard(`${selectAll}print(2)`);
   await button("Run cell 1").click();
   await expect.element(screen.getByText("variation")).toBeVisible();
   await button("Practice").click();

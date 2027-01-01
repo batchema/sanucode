@@ -1,9 +1,11 @@
 import type { CodeViewItem, File as FileInstance, FileDiff, PostRenderPhase } from "@pierre/diffs";
+import type { Editor, EditorCaret, EditorOptions, EditorType } from "@pierre/diffs/edit";
 import type { FileOptions } from "@pierre/diffs/react";
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
@@ -33,6 +35,21 @@ export interface ReadOnlySourceQuoteSelection {
 
 const READ_ONLY_SOURCE_UNSAFE_CSS = FILE_LINK_REVEAL_UNSAFE_CSS + "\n" + readOnlySourceCss;
 
+export type SourceEditor = Editor<EditorType, unknown, undefined>;
+
+/** Edits the preview in place. Needs an `EditProvider` above it. */
+export interface SourceEdit {
+  /** Receives the text after each change. A `text` prop that differs from it replaces the draft. */
+  readonly onChange: (text: string) => void;
+  readonly onAttach: (editor: SourceEditor) => void;
+  readonly onComplete?: () => void;
+  readonly onFocus?: () => void;
+  readonly onBlur?: () => void;
+  readonly onRender?: () => void;
+  /** Draws the carets the owner sets with `setCarets`. */
+  readonly renderCaret?: (caret: EditorCaret<undefined>) => HTMLElement;
+}
+
 export default function ReadOnlySourcePreview(props: {
   readonly name: string;
   readonly text: string;
@@ -43,12 +60,14 @@ export default function ReadOnlySourcePreview(props: {
   /** Files with more lines than this render without highlighting; omitted keeps Pierre's limit. */
   readonly tokenizeMaxLength?: number;
   readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
+  readonly edit?: SourceEdit | undefined;
 }) {
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
-  const { text, onPostRender, onQuoteSelection } = props;
+  const { text, onPostRender, onQuoteSelection, edit } = props;
+  const editing = edit !== undefined;
   const wrapper = useRef<HTMLDivElement>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const [selection] = useState(() => new SourceSelection());
@@ -58,17 +77,28 @@ export default function ReadOnlySourcePreview(props: {
   const [sourceRevision, setSourceRevision] = useState({
     text: props.text,
     cacheKey: props.cacheKey,
+    editing,
     version: 0,
   });
-  if (sourceRevision.text !== props.text || sourceRevision.cacheKey !== props.cacheKey) {
+  // The editor already shows the text it reported, so only other text replaces its draft.
+  const [echoed, setEchoed] = useState<string | null>(null);
+  if (
+    (echoed ?? sourceRevision.text) !== props.text ||
+    sourceRevision.cacheKey !== props.cacheKey ||
+    sourceRevision.editing !== editing
+  ) {
     setSourceRevision({
       text: props.text,
       cacheKey: props.cacheKey,
-      version: sourceRevision.version + 1,
+      editing,
+      // Odd versions belong to CodeView, which bumps an item by one when it installs an edit.
+      version: sourceRevision.version + 2,
     });
+    setEchoed(null);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the document's selection, which only it reports
   useEffect(() => {
+    if (editing) return;
     const root = () => wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const sync = () => {
       const shadowRoot = root();
@@ -94,7 +124,7 @@ export default function ReadOnlySourcePreview(props: {
       view.removeEventListener("pointerup", release, true);
       view.removeEventListener("pointercancel", release, true);
     };
-  }, [selection, rows]);
+  }, [editing, selection, rows]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =
@@ -114,12 +144,22 @@ export default function ReadOnlySourcePreview(props: {
     if (!root || !pre || pre.childNodes.length === 0) return;
     selection.selectAll(root, pre, rows);
   };
+  // The editor keeps the options it was created with, so they reach the latest `edit` through this.
+  const latestEdit = useStableCallback(() => edit);
+  const editorOptions: Omit<EditorOptions<EditorType, unknown, undefined>, "onChange"> = {
+    onAttach: (editor) => latestEdit()?.onAttach(editor),
+    onComplete: () => latestEdit()?.onComplete?.(),
+    onFocus: () => latestEdit()?.onFocus?.(),
+    onBlur: () => latestEdit()?.onBlur?.(),
+    onRender: () => latestEdit()?.onRender?.(),
+    renderCaret: (caret) => latestEdit()?.renderCaret?.(caret) ?? document.createElement("span"),
+  };
   const drawSelection = (
     node: HTMLElement,
     instance: FileInstance<unknown, undefined> | FileDiff<unknown, undefined>,
     phase: PostRenderPhase,
   ) => {
-    if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, rows);
+    if (!editing && phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, rows);
     if (onPostRender && "file" in instance) return onPostRender(node, instance, phase);
   };
   const items: CodeViewItem<unknown>[] = [
@@ -127,6 +167,7 @@ export default function ReadOnlySourcePreview(props: {
       id: "source",
       type: "file",
       version: sourceRevision.version,
+      edit: editing,
       file: {
         name: props.name,
         contents: props.text,
@@ -175,7 +216,10 @@ export default function ReadOnlySourcePreview(props: {
       onCopy={copySelection}
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {
-        if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) {
+        if (
+          editing ||
+          (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]"))
+        ) {
           return;
         }
         const root = event.currentTarget.querySelector("diffs-container")?.shadowRoot;
@@ -183,6 +227,7 @@ export default function ReadOnlySourcePreview(props: {
       }}
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
       onScrollCapture={(event) => {
+        if (editing) return;
         const root = event.currentTarget.querySelector("diffs-container")?.shadowRoot;
         if (root) selection.sync(root, rows);
       }}
@@ -197,6 +242,13 @@ export default function ReadOnlySourcePreview(props: {
           containerRef={setScrollContainer}
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           items={items}
+          editorOptions={editorOptions}
+          onItemEditChange={(event) => {
+            setEchoed(event.file.contents);
+            // Replacing the draft with the text prop reports that text back; it is not an edit.
+            if (event.file.contents !== text) edit?.onChange(event.file.contents);
+          }}
+          onItemEditComplete={() => "accept"}
           unsafeCSSExtra={READ_ONLY_SOURCE_UNSAFE_CSS}
           options={{
             disableFileHeader: true,

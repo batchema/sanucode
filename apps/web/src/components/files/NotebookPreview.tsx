@@ -22,11 +22,29 @@ import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
+import { INITIAL_VIM_STATE, type VimMode } from "~/composer-vim";
+import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import ReadOnlySourcePreview, { type SourceEditor } from "./ReadOnlySourcePreview";
+import {
+  handleSourceVimKeyDown,
+  renderSourceVimBlock,
+  showSourceVimBlock,
+  type SourceVim,
+} from "./sourceVim";
 import DocumentPages from "./DocumentPages";
 import {
   FileSurfaceAction,
@@ -54,29 +72,136 @@ for (const [extension, format] of Object.entries(EXTENSION_TO_FILE_FORMAT)) {
   if (format && !FORMAT_TO_EXTENSION.has(format)) FORMAT_TO_EXTENSION.set(format, extension);
 }
 
-function notebookCellFileName(kind: "code" | "raw", language: string) {
-  if (kind !== "code") return "cell.txt";
+function notebookCellExtension(kind: "code" | "markdown" | "raw", language: string) {
+  if (kind === "markdown") return "md";
+  if (kind !== "code") return "txt";
   const normalized = language.toLowerCase();
-  if (/^c\+\+\d*$/.test(normalized)) return "cell.cpp";
-  if (normalized === "c#") return "cell.cs";
-  if (normalized === "f#") return "cell.fs";
-  return `cell.${FORMAT_TO_EXTENSION.get(normalized) ?? normalized}`;
+  if (/^c\+\+\d*$/.test(normalized)) return "cpp";
+  if (normalized === "c#") return "cs";
+  if (normalized === "f#") return "fs";
+  return FORMAT_TO_EXTENSION.get(normalized) ?? normalized;
 }
 
-function focusCell(node: HTMLTextAreaElement | null) {
-  node?.focus();
+interface NotebookCellEdit {
+  /** Vim keys, or null when the Vim setting is off. */
+  readonly vim: SourceVim | null;
+  readonly vimMode: VimMode;
+  readonly change: (source: string) => void;
+  /** Shift+Enter: runs the cell and moves on. */
+  readonly run: () => void;
+  readonly leave: () => void;
 }
 
-function NotebookSource(props: { readonly name: string; readonly text: string }) {
+function NotebookSource(props: {
+  readonly name: string;
+  readonly text: string;
+  readonly edit?: NotebookCellEdit | undefined;
+}) {
+  const { edit } = props;
   const [height, setHeight] = useState(() =>
     Math.min(360, props.text.split("\n", 18).length * 20 + 16),
   );
+  const wrapper = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<SourceEditor | null>(null);
+  const focused = useRef(false);
   const measure = (node: HTMLElement) => {
     setHeight(Math.min(360, Math.ceil(node.getBoundingClientRect().height)));
   };
+  const showBlock = useStableCallback(() => {
+    const editor = editorRef.current;
+    if (editor && focused.current)
+      showSourceVimBlock(editor, edit?.vim?.state.current.mode ?? null);
+  });
+  // Normal mode takes text only through keys, not from dictation or an emoji picker.
+  const keepText = useStableCallback((event: Event) => {
+    if (edit?.vim?.state.current.mode !== "normal" || !event.cancelable) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  const vimOn = Boolean(edit?.vim);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows caret moves and text input the editor handles by itself, which only the DOM reports
+  useEffect(() => {
+    const node = wrapper.current;
+    const view = node?.ownerDocument.defaultView;
+    if (!vimOn || !node || !view) return;
+    let frame = 0;
+    // The editor reads the new selection in its own listener, which can run after this one.
+    const follow = () => {
+      view.cancelAnimationFrame(frame);
+      frame = view.requestAnimationFrame(showBlock);
+    };
+    view.document.addEventListener("selectionchange", follow);
+    node.addEventListener("beforeinput", keepText, true);
+    return () => {
+      view.cancelAnimationFrame(frame);
+      view.document.removeEventListener("selectionchange", follow);
+      node.removeEventListener("beforeinput", keepText, true);
+    };
+  }, [vimOn, showBlock, keepText]);
+  const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const editor = editorRef.current;
+    const key = event.nativeEvent;
+    const target = key.composedPath()[0] ?? null;
+    if (!edit || !editor || key.isComposing) return;
+    if (!isElementOfAnyWindow(target) || !(target as HTMLElement).isContentEditable) return;
+    const modified = key.altKey || key.metaKey || key.ctrlKey;
+    if (key.key === "Enter" && key.shiftKey && !modified) {
+      event.preventDefault();
+      event.stopPropagation();
+      edit.run();
+      return;
+    }
+    if (edit.vim && handleSourceVimKeyDown(editor, key, edit.vim)) return;
+    if (key.key === "Escape" && !key.shiftKey && !modified) {
+      event.preventDefault();
+      event.stopPropagation();
+      edit.leave();
+    }
+  };
+  const normal = edit?.vim !== null && edit?.vimMode === "normal";
   return (
-    <div className="flex min-h-0 flex-col" style={{ height }}>
-      <ReadOnlySourcePreview {...props} onPostRender={measure} />
+    <div
+      ref={wrapper}
+      // Normal mode draws a block in place of the caret.
+      className={
+        normal
+          ? "flex min-h-0 flex-col caret-transparent [--diffs-bg-caret-override:transparent]"
+          : "flex min-h-0 flex-col"
+      }
+      style={{ height }}
+      onKeyDownCapture={keyDown}
+    >
+      <ReadOnlySourcePreview
+        name={props.name}
+        text={props.text}
+        onPostRender={measure}
+        edit={
+          edit && {
+            onChange: edit.change,
+            onAttach: (editor) => {
+              editorRef.current = editor;
+              editor.focus({ lineNumber: 1 });
+            },
+            onComplete: () => {
+              editorRef.current = null;
+              focused.current = false;
+            },
+            onFocus: () => {
+              focused.current = true;
+              showBlock();
+            },
+            onBlur: () => {
+              focused.current = false;
+              editorRef.current?.setCarets([]);
+            },
+            onRender: () => {
+              const node = wrapper.current?.querySelector<HTMLElement>("diffs-container");
+              if (node) measure(node);
+            },
+            renderCaret: renderSourceVimBlock,
+          }
+        }
+      />
     </div>
   );
 }
@@ -127,6 +252,24 @@ export default function NotebookPreview(props: {
   const locale = useFormattingLocale();
   const editor = props.editor;
   const [editing, setEditing] = useState<number | null>(null);
+  const vimEnabled = useClientSettings((settings) => settings.composerVimMode);
+  const [vimMode, setVimMode] = useState<VimMode>("insert");
+  // One engine for the notebook, so a yank in one cell can be put in another.
+  const vimState = useRef(INITIAL_VIM_STATE);
+  const vim: SourceVim | null = vimEnabled ? { state: vimState, onModeChange: setVimMode } : null;
+  const editCell = (index: number | null) => {
+    if (index !== null) {
+      vimState.current = {
+        ...vimState.current,
+        mode: "insert",
+        pending: [],
+        insert: null,
+        column: null,
+      };
+      setVimMode("insert");
+    }
+    setEditing(index);
+  };
   const positionKey = useContext(PreviewPositionKey);
   const cells = props.notebook.cells;
   const keys = editor?.keys ?? notebookCellKeys(cells);
@@ -149,7 +292,7 @@ export default function NotebookPreview(props: {
   const first = anchor.first < cells.length ? anchor.first : 0;
   const [visible, setVisible] = useState(anchor.visible);
   const jump = (index: number) => {
-    setEditing(null);
+    editCell(null);
     setAnchor({ first: index, cell: index, visible: index + 20, offset: 0 });
     setVisible(index + 20);
     if (positionKey)
@@ -358,6 +501,22 @@ export default function NotebookPreview(props: {
               const marked = bookmarks.has(index);
               const id = prompts[index];
               const prediction = id ? predictions.get(id) : undefined;
+              // Practice cells wait for a run to finish before they take edits.
+              const cellEdit: NotebookCellEdit | undefined =
+                editor && editing === index && !(editor.reset && editor.running !== null)
+                  ? {
+                      vim,
+                      vimMode,
+                      change: (source) => editor.change(index, source),
+                      run: () => {
+                        if (cell.kind === "code" && !editor.run(index)) return;
+                        const next = index + 1;
+                        if (next === visible) setVisible(visible + 20);
+                        editCell(next < props.notebook.cells.length ? next : null);
+                      },
+                      leave: () => editCell(null),
+                    }
+                  : undefined;
               return (
                 <section
                   key={index}
@@ -378,6 +537,11 @@ export default function NotebookPreview(props: {
                       {editor && cell.kind === "code" ? `[${cell.executionCount ?? " "}] ` : null}
                       {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
                     </span>
+                    {cellEdit && vim ? (
+                      <Badge variant="secondary" size="sm" role="status">
+                        {vimMode === "normal" ? "NORMAL" : "INSERT"}
+                      </Badge>
+                    ) : null}
                     {editor?.reset && editor.changed.has(index) ? (
                       <FileSurfaceAction
                         label={gt`Restore original cell`}
@@ -441,36 +605,13 @@ export default function NotebookPreview(props: {
                             ? gt`Done editing`
                             : gt`Edit cell ${{ number: String(index + 1) }}`
                         }
-                        onPress={() => setEditing(editing === index ? null : index)}
+                        onPress={() => editCell(editing === index ? null : index)}
                       >
                         {editing === index ? <CheckIcon /> : <PencilIcon />}
                       </FileSurfaceAction>
                     ) : null}
                   </div>
-                  {editor && editing === index ? (
-                    <textarea
-                      ref={focusCell}
-                      className="block max-h-96 min-h-20 w-full resize-y bg-background px-3 py-2 font-mono text-sm leading-5 field-sizing-content outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
-                      aria-label={gt`Cell ${{ number: String(index + 1) }}`}
-                      spellCheck={false}
-                      maxLength={256_000}
-                      readOnly={Boolean(editor.reset && editor.running !== null)}
-                      value={cell.source}
-                      onChange={(event) => editor.change(index, event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.nativeEvent.isComposing) return;
-                        if (event.key === "Escape") setEditing(null);
-                        if (event.key === "Enter" && event.shiftKey) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          if (cell.kind === "code" && !editor.run(index)) return;
-                          const next = index + 1;
-                          if (next === visible) setVisible(visible + 20);
-                          setEditing(next < props.notebook.cells.length ? next : null);
-                        }
-                      }}
-                    />
-                  ) : cell.kind === "markdown" ? (
+                  {cell.kind === "markdown" && editing !== index ? (
                     <ChatMarkdown
                       text={cell.source}
                       cwd={undefined}
@@ -478,10 +619,12 @@ export default function NotebookPreview(props: {
                       extensions={NOTEBOOK_MARKDOWN}
                       className="px-4 py-3"
                     />
-                  ) : cell.source.trim() ? (
+                  ) : editing === index || cell.source.trim() ? (
                     <NotebookSource
-                      name={notebookCellFileName(cell.kind, props.notebook.language)}
+                      // The editor names its textbox after the file.
+                      name={`${gt`Cell ${{ number: String(index + 1) }}`}.${notebookCellExtension(cell.kind, props.notebook.language)}`}
                       text={cell.source}
+                      edit={cellEdit}
                     />
                   ) : null}
                   {study && id ? (

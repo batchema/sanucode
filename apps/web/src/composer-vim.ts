@@ -1,6 +1,6 @@
 /**
- * Vim keys for the composer over plain text: lines end with "\n" and a chip is
- * one character. Pure; the editor applies the returned steps to its document.
+ * Vim keys over plain text, for the composer and source editors: lines end with "\n" and a
+ * composer chip is one character. Pure; each editor applies the returned steps to its document.
  */
 
 export type VimMode = "insert" | "normal";
@@ -860,6 +860,15 @@ function run(
     steps: [],
     cursor: clampNormalCursor(text, motion.position),
   };
+}
+
+/** The engine's name for a pressed key, or null for a key it does not take. */
+export function vimKey(event: KeyboardEvent): string | null {
+  if (event.metaKey) return null;
+  if (event.ctrlKey) return !event.altKey && event.key.toLowerCase() === "r" ? "<C-r>" : null;
+  if (event.key === "Backspace") return "<BS>";
+  if (event.key === "Delete") return "<Del>";
+  return event.key.length === 1 ? event.key : null;
 }
 
 /**
