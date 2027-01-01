@@ -12,6 +12,7 @@ import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-rou
 import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
@@ -141,12 +142,13 @@ export function ThreadRouteView({
     ? { environmentId: draftSession.environmentId, threadId: draftSession.threadId }
     : (draftRedirect ?? serverThreadRef);
   // A workspace's chats share one view, so switching between them, drafts too, keeps its layout.
-  const workspaceViewKey = useRightPanelStore((state) => {
+  const mobile = useMediaQuery("max-sm");
+  const workspace = useRightPanelStore((state) => {
     const entry =
       routeChatRef === null
         ? null
         : selectWorkspaceOfThread(state.workspacesByCheckout, scopedThreadKey(routeChatRef));
-    return entry === null ? undefined : scopedThreadKey(workspaceLayoutRef(entry.workspace));
+    return entry?.workspace;
   });
   // Until the shell lists the thread, its own load (HTTP, then the socket)
   // decides whether it exists. Read only then: once listed, ChatView keeps
@@ -211,6 +213,16 @@ export function ThreadRouteView({
     }
   }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
 
+  if (!mobile && !background && workspace && routeChatRef)
+    return (
+      <Navigate
+        replace
+        to="/work/$environmentId/$workspaceId"
+        params={{ environmentId: workspace.environmentId, workspaceId: workspace.id }}
+        search={{ chat: routeChatRef.threadId }}
+      />
+    );
+  const workspaceViewKey = workspace ? scopedThreadKey(workspaceLayoutRef(workspace)) : undefined;
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
   if (target.kind === "draft") {

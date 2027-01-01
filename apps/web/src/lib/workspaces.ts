@@ -1,4 +1,9 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   workspaceChats as chatsOf,
   threadWorkspaceAction,
@@ -80,7 +85,9 @@ export async function closeWorkspace({ environmentId, id, name }: PanelWorkspace
   );
   if (result._tag === "Success") {
     // A missing entry during sync can be temporary. Only a confirmed close retires the layout.
-    useRightPanelStore.getState().removeThread(workspaceLayoutRef({ environmentId, id }));
+    const layout = workspaceLayoutRef({ environmentId, id });
+    useRightPanelStore.getState().removeThread(layout);
+    removeLocalStorageItem(workLayoutKey(layout));
   } else {
     await reportFailure(result);
   }
@@ -200,7 +207,9 @@ export function startWorkspaceChat(
   });
 }
 
-/** Opens the workspace on its latest chat, or on a new one when it has none. */
+export const workLayoutKey = (ref: ScopedThreadRef) => "sanucode:work:v1:" + scopedThreadKey(ref);
+
+/** Small screens use the single chat and panel layout. */
 export function openWorkspace(input: {
   readonly router: AnyRouter;
   readonly handleNewThread: NewThreadHandler;
@@ -209,6 +218,13 @@ export function openWorkspace(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly replace?: boolean;
 }) {
+  if (!window.matchMedia("(max-width: 639px)").matches) {
+    return input.router.navigate({
+      to: "/work/$environmentId/$workspaceId",
+      params: { environmentId: input.workspace.environmentId, workspaceId: input.workspace.id },
+      replace: input.replace ?? false,
+    });
+  }
   const latest = workspaceChats(input.threads, input.workspace)[0];
   if (!latest) {
     return startWorkspaceChat(input.handleNewThread, input.workspace, input.project, input.replace);

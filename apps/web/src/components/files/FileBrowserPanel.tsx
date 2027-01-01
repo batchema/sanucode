@@ -26,7 +26,13 @@ import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon, FilePlusIcon, FolderPlusIcon } from "lucide-react";
+import {
+  PanelLeftCloseIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  FilePlusIcon,
+  FolderPlusIcon,
+} from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
@@ -92,6 +98,7 @@ interface FileBrowserPanelProps {
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
+  onHideExplorer?: () => void;
   /** Runs after the explorer creates, renames or deletes an entry. */
   onEntryChange?: (change: ProjectEntryChange) => void;
 }
@@ -125,6 +132,7 @@ function FileSearchField({
   ...props
 }: {
   ariaLabel: string;
+  compact?: boolean;
   name: string;
   onClose: () => void;
   onValueChange: (value: string) => void;
@@ -144,7 +152,7 @@ function FileSearchField({
         size="sm"
         value={props.value}
         aria-label={props.ariaLabel}
-        placeholder={gt`Search files`}
+        placeholder={props.compact ? gt`Search` : gt`Search files`}
         data-workspace-focus-default
         spellCheck={false}
         onChange={(event) => props.onValueChange(event.target.value)}
@@ -210,6 +218,7 @@ export default function FileBrowserPanel({
   workspaceMutationId,
   hostFolder = false,
   answersPanelFind = false,
+  onHideExplorer,
   onEntryChange,
 }: FileBrowserPanelProps) {
   const selectedPath =
@@ -907,6 +916,7 @@ export default function FileBrowserPanel({
         <FileSearchField
           ref={searchInputRef}
           name="project-files-search"
+          compact={!!onHideExplorer}
           ariaLabel={gt`Search ${{ projectName }} files`}
           value={query}
           onValueChange={handleSearchValueChange}
@@ -932,6 +942,17 @@ export default function FileBrowserPanel({
             )}
           </SharedTooltipTrigger>
         ) : null}
+        {onHideExplorer && (
+          <Button
+            variant="ghost-muted"
+            size="icon-xs"
+            title={gt`Hide file explorer`}
+            aria-label={gt`Hide file explorer`}
+            onClick={onHideExplorer}
+          >
+            <PanelLeftCloseIcon />
+          </Button>
+        )}
       </div>
       {error || pathSearch.error ? (
         <button

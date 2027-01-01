@@ -1,3 +1,4 @@
+import type { WorkComposer } from "./work/toolContext";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -554,7 +555,9 @@ const EMPTY_DEADLINES: ReadonlyArray<number> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 
-type ChatViewProps =
+type ChatViewProps = {
+  workspaceTab?: (threadId: ThreadId, composer: WorkComposer | null) => void;
+} & (
   | {
       environmentId: EnvironmentId;
       threadId: ThreadId;
@@ -575,7 +578,8 @@ type ChatViewProps =
       embedded?: never;
       routeKind: "draft";
       draftId: DraftId;
-    };
+    }
+);
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
@@ -659,7 +663,7 @@ export default function ChatView(props: ChatViewProps) {
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
   } = props;
-  const embedded = parentPanel !== undefined;
+  const embedded = parentPanel !== undefined || props.workspaceTab !== undefined;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -2144,7 +2148,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey !== null && dockedDraftHeroThreadKey === activeThreadKey;
   // Beside a workspace's documents the chat is a narrow column, so its composer stays docked.
   const isDraftHeroState = resolveDraftHeroState({
-    isLocalDraftThread: isLocalDraftThread && !workspaceColumns,
+    isLocalDraftThread: isLocalDraftThread && !workspaceColumns && !props.workspaceTab,
     hasTimelineEntries: draftTimelineEntries.length > 0,
     isWorking,
     draftHeroDockRequested,
@@ -3716,7 +3720,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   // An embedded thread's commands run in its host's terminal, which is the host's checkout.
   const runsOutsideHostCheckout =
-    embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
+    parentPanel !== undefined && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
   // A maximized panel covers the terminal drawer the command runs in.
   const runSideChatShellCommandStable = useStableCallback((command: string) => {
     if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
@@ -3948,6 +3952,22 @@ export default function ChatView(props: ChatViewProps) {
     void onSend(undefined, "auto", "foreground", { annotation, image });
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
+  const registerWorkComposer = props.workspaceTab;
+  const workThreadId = props.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the mounted composer available to the workspace's terminal and browser
+  useEffect(() => {
+    if (!registerWorkComposer) return;
+    registerWorkComposer(workThreadId, {
+      sendAnnotation: sendPreviewAnnotationStable,
+      addTerminalContext: addTerminalContextToDraftStable,
+    });
+    return () => registerWorkComposer(workThreadId, null);
+  }, [
+    registerWorkComposer,
+    workThreadId,
+    sendPreviewAnnotationStable,
+    addTerminalContextToDraftStable,
+  ]);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Rebuilt on every item update but only read from key handlers, so the composer can skip those.

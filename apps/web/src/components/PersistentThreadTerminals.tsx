@@ -1,3 +1,4 @@
+import { useWorkspaceToolLocation } from "./work/toolContext";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -74,7 +75,8 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const terminalActions = useThreadTerminalActions(threadRef);
-  const serverWorkspace = useThreadWorkspace(threadRef);
+  const toolWorkspace = useWorkspaceToolLocation(threadRef);
+  const serverWorkspace = useThreadWorkspace(threadRef) ?? toolWorkspace;
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   const projectRef = serverWorkspace
     ? scopeProjectRef(threadRef.environmentId, serverWorkspace.projectId)
@@ -290,7 +292,8 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   closeShortcutLabel,
 }: PersistentThreadTerminalPanelProps) {
   const messages = useMessages();
-  const serverWorkspace = useThreadWorkspace(threadRef);
+  const toolWorkspace = useWorkspaceToolLocation(threadRef);
+  const serverWorkspace = useThreadWorkspace(threadRef) ?? toolWorkspace;
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   const projectRef = serverWorkspace
     ? scopeProjectRef(threadRef.environmentId, serverWorkspace.projectId)

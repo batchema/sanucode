@@ -1,3 +1,4 @@
+import { useWorkspaceToolLocation } from "./work/toolContext";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -317,7 +318,8 @@ export default function DiffPanel({
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
   const activeThreadId = threadRef?.threadId ?? null;
-  const serverThreadWorkspace = useThreadWorkspace(threadRef);
+  const toolWorkspace = useWorkspaceToolLocation(threadRef);
+  const serverThreadWorkspace = useThreadWorkspace(threadRef) ?? toolWorkspace;
   // A new thread has no server thread yet; its draft names the checkout to diff.
   const draftThread = useComposerDraftStore((store) =>
     threadRef === null && typeof composerDraftTarget === "string"

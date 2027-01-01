@@ -1,3 +1,4 @@
+import { useWorkspaceToolLocation } from "../work/toolContext";
 import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -28,7 +29,8 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
-  const serverWorkspace = useThreadWorkspace(threadRef);
+  const toolWorkspace = useWorkspaceToolLocation(threadRef);
+  const serverWorkspace = useThreadWorkspace(threadRef) ?? toolWorkspace;
   const draftThread = useComposerDraftStore((store) =>
     threadRef ? store.getDraftThreadByRef(threadRef) : null,
   );

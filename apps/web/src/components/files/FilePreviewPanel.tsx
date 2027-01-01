@@ -231,6 +231,7 @@ const FILE_TAB_SCOPE = "workspace";
 type MarkdownView = MarkdownEditor | WriterView;
 
 interface FilePreviewPanelProps {
+  separateExplorer?: boolean;
   explorerSide?: "left" | "right" | undefined;
   environmentId: EnvironmentId;
   cwd: string;
@@ -1869,6 +1870,7 @@ function FilePreviewPanelContent({
   onOpenSource,
   side,
   chooseReference,
+  separateExplorer,
   explorerSide = "right",
   environmentId,
   cwd,
@@ -2008,6 +2010,7 @@ function FilePreviewPanelContent({
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const [writerToolbarSlot, setWriterToolbarSlot] = useState<HTMLElement | null>(null);
   const showExplorer =
+    (!separateExplorer || !previewPath) &&
     !referenceActions &&
     shouldShowFileExplorer({
       relativePath: previewPath,
@@ -2560,7 +2563,7 @@ function FilePreviewPanelContent({
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {!isHostFile && previewPath !== null ? (
+          {!separateExplorer && !isHostFile && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}

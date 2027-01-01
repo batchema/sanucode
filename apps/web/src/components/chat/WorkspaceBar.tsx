@@ -14,7 +14,7 @@ import {
   SquarePenIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { closeWorkspace, startWorkspaceChat, workspaceChats } from "../../lib/workspaces";
@@ -31,6 +31,7 @@ import { WorkspaceBranchMenu } from "./WorkspaceBranchMenu";
 
 /** The workspace's name and branch, leading its panel's tab bar. */
 export function WorkspaceBar(props: {
+  readonly children?: ReactNode;
   readonly checkout: string;
   readonly workspace: PanelWorkspace;
   /** A chat here is mid-turn. */
@@ -54,6 +55,7 @@ export function WorkspaceBar(props: {
             <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
           </MenuTrigger>
           <MenuPopup align="start">
+            {props.children}
             <MenuItem onClick={() => requestRenameWorkspace(checkout)}>
               <PencilIcon />
               <T>Rename</T>

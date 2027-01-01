@@ -208,6 +208,7 @@
     "./state/subagentRuntime": "./src/state/subagentRuntime.ts",
     "./state/thread-sort": "./src/state/threadSort.ts",
     "./state/chat-workspaces": "./src/state/chatWorkspaces.ts",
+    "./state/workspace-layout": "./src/state/workspaceLayout.ts",
     "./state/thread-inbox": "./src/state/threadInbox.ts",
     "./state/workspace": "./src/state/workspace.ts",
     "./icon-search": "./src/iconSearch.ts",
