@@ -1,9 +1,9 @@
+import { annotateRender } from "@t3tools/client-runtime/html-render-citation";
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
-import { msg, useGT } from "gt-react-native";
+import { useMessages, msg, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import type {
   FilePreviewImage,
   FilePreviewModalProps,
@@ -23,6 +23,7 @@ const NativeControls = requireNativeModule<{
     name: string,
     sourceIdentifier: string,
     identifier: string,
+    webLink: boolean,
   ): Promise<void>;
   presentFiles(
     uris: readonly (string | null)[],
@@ -30,7 +31,8 @@ const NativeControls = requireNativeModule<{
     selectedIndex: number,
     sourceIdentifiers: readonly string[],
     identifier: string,
-  ): Promise<void>;
+    annotateLabel: string | null,
+  ): Promise<number | null>;
   updateFile(identifier: string, index: number, uri: string | null): Promise<void>;
   dismissFile(identifier: string): Promise<void>;
   isFilePreviewFinished(identifier: string): boolean;
@@ -40,6 +42,8 @@ const NativeControls = requireNativeModule<{
 const nativeUri = (image: FilePreviewImage) => (image.failed ? null : image.uri);
 
 function NativeFilePreview(props: FilePreviewViewerProps) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const identifier = useId();
   // Later URLs reach the native presentation through updateFile instead of presenting again.
@@ -47,19 +51,18 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const delivered = useRef<(string | null | undefined)[]>([]);
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onPresent = useEffectEvent((isFinished: () => boolean) => props.onPresent?.(isFinished));
+  const readAnnotateLabel = useEffectEvent(() => (props.onAnnotate ? m(annotateRender) : null));
+  const onAnnotate = useEffectEvent((index: number) => props.onAnnotate?.(index));
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
     else
-      Dialog.alert(
-        gt("Could not open preview"),
-        gt("The file could not be loaded. Please try again."),
-      );
+      Dialog.alert(gt`Could not open preview`, gt`The file could not be loaded. Please try again.`);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the native file preview and dismisses it on cleanup
   useEffect(() => {
     let canceled = false;
-    let presentation: Promise<void>;
+    let presentation: Promise<number | null | void>;
     // Images hand over before every URL resolves; other files must download first so Quick Look can refuse them.
     if (presented.kind === "image") {
       const { images, selectedIndex } = presented;
@@ -67,19 +70,22 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       presentation = NativeControls.presentFiles(
         images.map((image) => image.uri ?? null),
         images.map(
-          (image) => image.name ?? m(msg("Preview", { $context: "noun, preview window title" })),
+          (image) =>
+            image.name ?? readMessages()(msg({ context: "noun, preview window title" })`Preview`),
         ),
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
         identifier,
+        readAnnotateLabel(),
       );
     } else {
-      const { uri, name, sourceIdentifier } = presented;
+      const { uri, name, sourceIdentifier, webLink } = presented;
       presentation = NativeControls.presentFile(
         uri,
-        name ?? m(msg("Preview", { $context: "noun, preview window title" })),
+        name ?? readMessages()(msg({ context: "noun, preview window title" })`Preview`),
         sourceIdentifier ?? "",
         identifier,
+        webLink ?? false,
       );
     }
     onPresent(() => NativeControls.isFilePreviewFinished(identifier));
@@ -87,8 +93,10 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       .catch((error: unknown) => {
         if (!canceled) onOpenError(error);
       })
-      .finally(() => {
-        if (!canceled) onRequestClose();
+      .then((annotatedPage) => {
+        if (canceled) return;
+        if (typeof annotatedPage === "number") onAnnotate(annotatedPage);
+        else onRequestClose();
       });
     return () => {
       canceled = true;

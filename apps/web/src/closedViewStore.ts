@@ -1,16 +1,15 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  ChatFileAttachment,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
-import { resolveStorage } from "./lib/storage";
+import { isLocalFile } from "./lib/localFiles";
+import { createMemoryStorage, resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
 
@@ -29,6 +28,12 @@ interface ClosedViewStoreState {
   remember: (view: ClosedView) => string;
   defer: (id: string) => void;
   remove: (id: string) => void;
+  forget: (view: ClosedView) => void;
+  /**
+   * Forgets a closed tab whichever thread closed it, for a surface whose id names one resource
+   * everywhere, such as a deleted canvas that any chat of a workspace may have closed.
+   */
+  forgetPanelTab: (surfaceId: string) => void;
 }
 
 const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
@@ -47,7 +52,13 @@ const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
 };
 
 const isPersistentView = (entry: ClosedViewEntry) =>
-  entry.kind !== "browser" || entry.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID;
+  entry.kind === "browser"
+    ? entry.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID
+    : !(
+        entry.surface.kind === "file" &&
+        entry.surface.attachment !== undefined &&
+        isLocalFile(entry.surface.attachment.id)
+      );
 
 const isThreadRef = Schema.is(ScopedThreadRef);
 const isSnapshot = Schema.is(PreviewSessionSnapshot);
@@ -60,10 +71,12 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   if (view.kind !== "panel-tab") return false;
   const surface = view.surface;
   if (!surface || typeof surface.id !== "string") return false;
+  if ("owner" in surface && typeof surface.owner !== "string") return false;
   switch (surface.kind) {
     case "diff":
     case "files":
     case "pull-requests":
+    case "subagents":
       return surface.id === surface.kind;
     case "preview":
       return surface.resourceId === null || typeof surface.resourceId === "string";
@@ -111,6 +124,14 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         (surface.host === undefined || typeof surface.host === "string") &&
         (surface.url === undefined || typeof surface.url === "string")
       );
+    case "canvas":
+      return typeof surface.canvasId === "string" && typeof surface.title === "string";
+    case "workflow-run":
+      return (
+        typeof surface.environmentId === "string" &&
+        typeof surface.runId === "string" &&
+        typeof surface.title === "string"
+      );
     default:
       return false;
   }
@@ -146,12 +167,28 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         }),
       remove: (id) =>
         set((state) => ({ entries: state.entries.filter((entry) => entry.id !== id) })),
+      forget: (view) =>
+        set((state) => {
+          const entries = state.entries.filter((entry) => !sameTarget(entry, view));
+          return entries.length === state.entries.length ? state : { entries };
+        }),
+      forgetPanelTab: (surfaceId) =>
+        set((state) => {
+          const entries = state.entries.filter(
+            (entry) => entry.kind !== "panel-tab" || entry.surface.id !== surfaceId,
+          );
+          return entries.length === state.entries.length ? state : { entries };
+        }),
     }),
     {
       name: "t3code:closed-views:v2",
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: createJSONStorage(() => {
+        try {
+          return resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
+        } catch {
+          return createMemoryStorage();
+        }
+      }),
       version: 3,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)

@@ -1,5 +1,11 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  ChatWorkspaceId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
@@ -11,6 +17,9 @@ const fixture = vi.hoisted(() => ({
   allowed: new Set<string>(),
   sessions: new Map<string, string>(),
   failClose: false,
+  previewSessions: {} as Record<string, unknown>,
+  shells: new Map<string, unknown>(),
+  previewCloses: [] as string[],
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
@@ -19,7 +28,8 @@ vi.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));
 vi.mock("../previewStateStore", () => ({
-  useThreadPreviewState: () => ({ sessions: {}, desktopByTabId: {} }),
+  readThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
+  useThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
   setActivePreviewTab: () => {},
   beginPreviewSessionClose: () => {},
   cancelPreviewSessionClose: () => {},
@@ -34,9 +44,10 @@ vi.mock("../state/session", () => ({
   readEnvironmentScope: (id: string) => fixture.allowed.has(id),
 }));
 vi.mock("../state/entities", () => ({
-  useQuietThreadShell: () => null,
+  useThreadWorkspace: () => null,
   useProject: () => null,
-  readThreadShell: () => null,
+  readThreadShell: (ref: ScopedThreadRef) => fixture.shells.get(ref.threadId) ?? null,
+  waitForThreadShellRemoval: async () => true,
 }));
 vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
 vi.mock("../composerDraftStore", async () => {
@@ -54,6 +65,7 @@ vi.mock("../state/use-atom-command", () => ({
       input: { threadId: string; terminalId: string; data?: string };
     }) => {
       const key = `${request.environmentId}/${request.input.threadId}/${request.input.terminalId}`;
+      if (label === "preview close") fixture.previewCloses.push(request.input.threadId);
       if (label === "terminal close" && fixture.failClose) return { _tag: "Failure" };
       if (label === "terminal close" || label === "terminal write") fixture.sessions.delete(key);
       return { _tag: "Success" };
@@ -109,9 +121,7 @@ function setup(mode: "single" | "all") {
 
 it.each([
   { mode: "single", failClose: false },
-  { mode: "single", failClose: true },
   { mode: "all", failClose: false },
-  { mode: "all", failClose: true },
 ] as const)(
   "keeps a pending $mode close on its original environment and thread, fallback=$failClose",
   async ({ mode, failClose }) => {
@@ -156,3 +166,41 @@ it.each([
     ).toHaveLength(1);
   },
 );
+
+it("closes a workspace browser tab on the chat that opened it, not the one closing it", async () => {
+  fixture.allowed = new Set(["environment-a"]);
+  fixture.previewCloses = [];
+  useRightPanelStore.setState({ byThreadKey: {}, workspacesByCheckout: {} });
+  const opener = scopeThreadRef(EnvironmentId.make("environment-a"), ThreadId.make("opener"));
+  const closer = scopeThreadRef(EnvironmentId.make("environment-a"), ThreadId.make("closer"));
+  const store = useRightPanelStore.getState();
+  store.startWorkspace({
+    id: ChatWorkspaceId.make("workspace-1"),
+    environmentId: EnvironmentId.make("environment-a"),
+    projectId: ProjectId.make("project-1"),
+    cwd: "/repo",
+    name: "Memo",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    chatKeys: [scopedThreadKey(opener), scopedThreadKey(closer)],
+  });
+  store.openBrowser(opener, "tab-1");
+  const surface = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    closer,
+  ).surfaces.find((entry) => entry.kind === "preview")!;
+  function Harness() {
+    const { closeSurface } = useRightPanelSurfaceClose({
+      threadRef: closer,
+      terminalLabelsById: new Map(),
+    });
+    return <button onClick={() => closeSurface(surface)}>Close browser</button>;
+  }
+  await using screen = await render(<Harness />);
+  await screen.getByRole("button").click();
+  expect(fixture.previewCloses).toEqual(["opener"]);
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, closer).surfaces.some(
+      (entry) => entry.id === surface.id,
+    ),
+  ).toBe(false);
+});

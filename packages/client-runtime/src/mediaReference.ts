@@ -1,3 +1,4 @@
+import type { AssetResource } from "@t3tools/contracts/assets";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
@@ -57,6 +58,12 @@ export function mediaFileReference(
   };
 }
 
+/** The file or address an asset stands for; an uploaded attachment has neither. */
+export function assetMediaReference(resource: AssetResource): MediaReference | undefined {
+  if ("url" in resource) return mediaUrlReference(resource.url);
+  return "path" in resource && resource.path ? { kind: "file", path: resource.path } : undefined;
+}
+
 /** Pass the authored source, not a generated URL used by the media player. */
 export function mediaUrlReference(
   url: string,
@@ -86,5 +93,5 @@ export function mediaReferenceFileName(reference: MediaReference): string | unde
   } catch {
     return undefined;
   }
-  return basename ? safeDecodeURIComponent(basename) : undefined;
+  return basename ? safeDecodeURIComponent(basename).split("/").at(-1) || undefined : undefined;
 }

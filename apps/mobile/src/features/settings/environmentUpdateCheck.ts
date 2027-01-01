@@ -1,12 +1,19 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { findSanuCodeUpdate } from "@t3tools/client-runtime/sanu-code-update";
+import { isSanuCodeVersion } from "@t3tools/shared/cliRelease";
+import {
+  errorDisplayMessage,
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+} from "@t3tools/client-runtime/errors";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { type M, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import { findEnvironmentUpdate } from "./environment-maintenance";
 
 export interface EnvironmentReleaseCheck {
@@ -18,16 +25,16 @@ export class EnvironmentUpdateCheckError extends Schema.TaggedError<EnvironmentU
   "EnvironmentUpdateCheckError",
   {
     message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
 
 const asError = (cause: unknown) =>
   new EnvironmentUpdateCheckError({
-    message:
-      cause instanceof Error
-        ? (errorDisplayMessage(cause, m) ?? cause.message)
-        : m(msg("Could not check for updates.")),
+    ...(cause instanceof Error
+      ? messageFromError(cause)
+      : translatableMessage(msg("Could not check for updates."))),
     cause,
   });
 
@@ -41,20 +48,22 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
   Atom.fn((readServerVersion: () => Promise<string>) =>
     Effect.gen(function* () {
       const fromVersion = yield* Effect.tryPromise({ try: readServerVersion, catch: asError });
-      const targetVersion = yield* Effect.tryPromise({
-        try: (signal) => findEnvironmentUpdate(fromVersion, signal),
-        catch: asError,
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: "20 seconds",
-          orElse: () =>
-            Effect.fail(
-              new EnvironmentUpdateCheckError({
-                message: m(msg("Checking for updates timed out. Try again.")),
-              }),
-            ),
-        }),
-      );
+      const targetVersion = yield* isSanuCodeVersion(fromVersion)
+        ? findSanuCodeUpdate(fromVersion).pipe(Effect.mapError(asError))
+        : Effect.tryPromise({
+            try: (signal) => findEnvironmentUpdate(fromVersion, signal),
+            catch: asError,
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: "20 seconds",
+              orElse: () =>
+                Effect.fail(
+                  new EnvironmentUpdateCheckError({
+                    ...translatableMessage(msg("Checking for updates timed out. Try again.")),
+                  }),
+                ),
+            }),
+          );
       return { fromVersion, targetVersion } satisfies EnvironmentReleaseCheck;
     }),
   ).pipe(Atom.withLabel(`mobile:environment-release-check:${environmentId}`)),
@@ -68,7 +77,8 @@ export function releaseCheckValue(
 
 export function releaseCheckError(
   result: AsyncResult.AsyncResult<EnvironmentReleaseCheck, Error>,
+  m: M,
 ): string | null {
   if (!AsyncResult.isFailure(result) || result.waiting) return null;
-  return Option.getOrNull(AsyncResult.error(result))?.message ?? null;
+  return errorDisplayMessage(Option.getOrNull(AsyncResult.error(result)), m);
 }

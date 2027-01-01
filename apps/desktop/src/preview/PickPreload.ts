@@ -1,7 +1,6 @@
-// @effect-diagnostics globalDate:off globalTimers:off - This isolated Electron preload does not run inside an Effect runtime.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { getElementContext } from "react-grab/primitives";
-import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
+import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -14,9 +13,8 @@ import type {
   PreviewAnnotationRect,
   PreviewAnnotationRegionTarget,
   PreviewAnnotationStrokeTarget,
-  PreviewAnnotationStyleChange,
   PreviewAnnotationSubmission,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
@@ -28,7 +26,17 @@ import {
   type StrokeGeometry,
 } from "./AnnotationStroke.ts";
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
+import { pageWorld } from "./PageWorldBridge.ts";
+import {
+  createStylePreview,
+  enableScrub,
+  tuningStyles,
+  type StyleProperty,
+} from "./PickPreloadStyles.ts";
+import { pickElementAtPoint } from "./PickTarget.ts";
+import { withoutPreviewAssetToken } from "@t3tools/shared/previewAssetUrl";
 import { installRecordingCursor } from "./RecordingCursor.ts";
+import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
@@ -150,7 +158,7 @@ interface SelectedElement {
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
-  baselineStyles: Map<string, string>;
+  styles: ReturnType<typeof createStylePreview>;
   // Last rect measured while connected; a detached node reports 0x0.
   rect: PreviewAnnotationRect;
 }
@@ -320,13 +328,16 @@ function isAnnotationNode(element: Element): boolean {
 }
 
 function pickFromPoint(clientX: number, clientY: number): Element | null {
-  for (const candidate of document.elementsFromPoint(clientX, clientY)) {
-    if (!(candidate instanceof Element)) continue;
-    if (isAnnotationNode(candidate) || candidate.hasAttribute(INPUT_LAYER_ATTRIBUTE)) continue;
-    if (candidate === document.documentElement || candidate === document.body) continue;
-    return candidate;
-  }
-  return null;
+  return pickElementAtPoint(
+    document,
+    clientX,
+    clientY,
+    (element) =>
+      isAnnotationNode(element) ||
+      element.hasAttribute(INPUT_LAYER_ATTRIBUTE) ||
+      element === document.documentElement ||
+      element === document.body,
+  );
 }
 
 function describeRawElement(element: Element): string {
@@ -372,27 +383,36 @@ function positionBox(node: HTMLElement, rect: PreviewAnnotationRect): void {
   node.style.height = `${rect.height}px`;
 }
 
+// Top-layer boxes are laid out against the viewport, so their ancestors never clip them. A merely
+// fixed ancestor is not enough: a transformed container above it still clips it.
+const isTopLayer = (element: Element): boolean =>
+  element.matches(":popover-open, :modal, :fullscreen");
+
 function visibleElementRect(element: Element): PreviewAnnotationRect {
   const rect = element.getBoundingClientRect();
   let left = Math.max(0, rect.left);
   let top = Math.max(0, rect.top);
   let right = Math.min(document.documentElement.clientWidth, rect.right);
   let bottom = Math.min(document.documentElement.clientHeight, rect.bottom);
-  if (getComputedStyle(element).position !== "fixed") {
+  if (getComputedStyle(element).position !== "fixed" && !isTopLayer(element)) {
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
-      const bounds = ancestor.getBoundingClientRect();
-      const clipLeft = bounds.left + ancestor.clientLeft;
-      const clipTop = bounds.top + ancestor.clientTop;
-      if (style.overflowX !== "visible") {
-        left = Math.max(left, clipLeft);
-        right = Math.min(right, clipLeft + ancestor.clientWidth);
+      // A display:contents ancestor has no box, so it clips nothing, though its overflow still reads.
+      if (style.display !== "contents") {
+        const bounds = ancestor.getBoundingClientRect();
+        const clipLeft = bounds.left + ancestor.clientLeft;
+        const clipTop = bounds.top + ancestor.clientTop;
+        if (style.overflowX !== "visible") {
+          left = Math.max(left, clipLeft);
+          right = Math.min(right, clipLeft + ancestor.clientWidth);
+        }
+        if (style.overflowY !== "visible") {
+          top = Math.max(top, clipTop);
+          bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
+        }
       }
-      if (style.overflowY !== "visible") {
-        top = Math.max(top, clipTop);
-        bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
-      }
+      if (isTopLayer(ancestor)) break;
     }
   }
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
@@ -431,19 +451,29 @@ function updateSelectedVisual(target: SelectedElement): void {
   target.label.style.transform = `translate(${Math.max(4, rect.x)}px, ${Math.max(4, rect.y - 22)}px)`;
 }
 
-function toStackFrame(frame: {
-  functionName?: string;
-  fileName?: string;
-  lineNumber?: number;
-  columnNumber?: number;
-}): PickedElementStackFrame {
-  return {
-    functionName: frame.functionName ?? null,
-    fileName: frame.fileName ?? null,
-    lineNumber: frame.lineNumber ?? null,
-    columnNumber: frame.columnNumber ?? null,
-  };
-}
+// Everything the page's world returns is page-controlled, so each field is checked, not trusted.
+const pageField = (source: unknown, key: string): unknown =>
+  typeof source === "object" && source !== null ? Reflect.get(source, key) : undefined;
+const pageString = (source: unknown, key: string): string | null => {
+  const value = pageField(source, key);
+  return typeof value === "string" ? value : null;
+};
+// Script URLs, computed `url(...)` values and markup can hold an opened file's asset address.
+const pageText = (source: unknown, key: string): string | null => {
+  const value = pageString(source, key);
+  return value === null ? null : withoutPreviewAssetToken(value, location.origin);
+};
+const pageNumber = (source: unknown, key: string): number | null => {
+  const value = pageField(source, key);
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+};
+
+const toStackFrame = (frame: unknown): PickedElementStackFrame => ({
+  functionName: pageString(frame, "functionName"),
+  fileName: pageText(frame, "fileName"),
+  lineNumber: pageNumber(frame, "lineNumber"),
+  columnNumber: pageNumber(frame, "columnNumber"),
+});
 
 /** React-internals lookups can remain pending forever; bound them so submit cannot stall the overlay. */
 function withCaptureTimeout<A>(promise: Promise<A>, millis: number): Promise<A | null> {
@@ -461,33 +491,38 @@ const HTML_PREVIEW_MAX_CHARS = 500;
 /** Preserve the tag, HTML, and crop rect when React context lookup fails or stalls. */
 async function captureElement(element: Element): Promise<PickedElementPayload> {
   const base = {
-    pageUrl: location.href,
+    pageUrl: withoutPreviewAssetToken(location.href, location.origin),
     pageTitle: document.title?.trim() || null,
     tagName: element.tagName.toLowerCase(),
     pickedAt: new Date().toISOString(),
   };
   try {
-    const context = await withCaptureTimeout(
-      Promise.resolve(getElementContext(element)),
+    const context: unknown = await withCaptureTimeout(
+      Promise.resolve(pageWorld.elementContext(element)),
       ELEMENT_CONTEXT_TIMEOUT_MS,
     );
-    if (context) {
-      const stack = (context.stack ?? []).map(toStackFrame);
+    if (typeof context === "object" && context !== null) {
+      const frames = pageField(context, "stack");
+      const stack = Array.isArray(frames) ? frames.map(toStackFrame) : [];
       return {
         ...base,
-        selector: context.selector,
-        htmlPreview: context.htmlPreview ?? "",
-        componentName: context.componentName,
+        selector: pageText(context, "selector"),
+        htmlPreview: pageText(context, "htmlPreview") ?? "",
+        componentName: pageString(context, "componentName"),
         source: stack[0] ?? null,
         stack,
-        styles: context.styles ?? "",
+        styles: pageText(context, "styles") ?? "",
       };
     }
   } catch {}
+  const html = withoutPreviewAssetToken(element.outerHTML, location.origin);
+  const before = html.charCodeAt(HTML_PREVIEW_MAX_CHARS - 1);
+  const after = html.charCodeAt(HTML_PREVIEW_MAX_CHARS);
+  const splitPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
   return {
     ...base,
     selector: null,
-    htmlPreview: element.outerHTML.slice(0, HTML_PREVIEW_MAX_CHARS),
+    htmlPreview: html.slice(0, splitPair ? HTML_PREVIEW_MAX_CHARS - 1 : HTML_PREVIEW_MAX_CHARS),
     componentName: null,
     source: null,
     stack: [],
@@ -548,6 +583,7 @@ function createStyleSection(): HTMLElement {
 function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
   const input = document.createElement("input");
   input.type = "number";
+  input.step = "any";
   input.placeholder = placeholder;
   input.style.paddingRight = "30px";
   input.dataset.unit = unit;
@@ -568,30 +604,36 @@ function startAnnotation(
   host.style.cssText = `position:fixed;inset:0;width:auto;height:auto;margin:0;border:0;padding:0;overflow:visible;background:transparent;color:inherit;z-index:${Z_INDEX_OVERLAY};pointer-events:none`;
   applyAnnotationTheme(host, annotationTheme);
   const shadowRoot = host.attachShadow({ mode: "closed" });
-  const themeStyle = document.createElement("style");
-  themeStyle.textContent = previewAnnotationStyles;
-  shadowRoot.appendChild(themeStyle);
+  // Constructed sheets are exempt from the page's CSP style-src; <style> elements are not.
+  const themeSheet = new CSSStyleSheet();
+  themeSheet.replaceSync(previewAnnotationStyles + tuningStyles);
+  shadowRoot.adoptedStyleSheets = [themeSheet];
 
   const root = document.createElement("div");
   root.setAttribute(OVERLAY_ATTRIBUTE, "");
   root.setAttribute("dir", "ltr");
   root.className = "fixed inset-0 font-sans text-foreground";
   root.style.cssText = "pointer-events:none";
-  const cursorStyle = document.createElement("style");
-  cursorStyle.setAttribute(OVERLAY_ATTRIBUTE, "");
-  cursorStyle.textContent = `[${OVERLAY_ATTRIBUTE}]::backdrop { display:none !important; } html[data-t3code-annotation-tool] body, html[data-t3code-annotation-tool] body * { cursor: crosshair !important; } [${OVERLAY_ATTRIBUTE}], [${OVERLAY_ATTRIBUTE}] * { cursor: default !important; } [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-inner-spin-button, [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; }`;
-  document.documentElement.appendChild(cursorStyle);
+  const cursorSheet = new CSSStyleSheet();
+  cursorSheet.replaceSync(
+    `[${OVERLAY_ATTRIBUTE}]::backdrop { display:none !important; } html[data-t3code-annotation-tool] body, html[data-t3code-annotation-tool] body * { cursor: crosshair !important; } [${OVERLAY_ATTRIBUTE}], [${OVERLAY_ATTRIBUTE}] * { cursor: default !important; } [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-inner-spin-button, [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; }`,
+  );
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, cursorSheet];
   shadowRoot.appendChild(root);
 
   const hoverOutline = createBox(PRIMARY, PRIMARY_FILL);
   const marqueeBox = createBox(PRIMARY, PRIMARY_FILL);
   root.append(hoverOutline, marqueeBox);
+  let hoverPoint: PreviewAnnotationPoint | null = null;
+  const clearHoverOutline = (): void => {
+    hoverPoint = null;
+    hoverOutline.style.display = "none";
+  };
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute(OVERLAY_ATTRIBUTE, "");
   svg.setAttribute("width", "100%");
   svg.setAttribute("height", "100%");
-  svg.setAttribute("viewBox", `0 0 ${window.innerWidth} ${window.innerHeight}`);
   svg.style.cssText = "position:fixed;inset:0;overflow:visible;pointer-events:none";
   svg.style.zIndex = String(CONTENT_LAYER_Z_INDEX);
   root.appendChild(svg);
@@ -618,8 +660,24 @@ function startAnnotation(
   adjust.setAttribute("aria-expanded", "false");
   adjust.className +=
     " h-8 w-8 shrink-0 bg-muted p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
-  adjust.innerHTML =
-    '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  adjust.replaceChildren(
+    createSvg(document, [
+      "svg",
+      { viewBox: "0 0 20 20", width: "15", height: "15", "aria-hidden": "true" },
+      [
+        [
+          "path",
+          {
+            d: "M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+          },
+        ],
+      ],
+    ]),
+  );
   composerRow.appendChild(adjust);
 
   const comment = document.createElement("textarea");
@@ -628,72 +686,128 @@ function startAnnotation(
   comment.rows = 1;
   comment.className =
     "min-h-8 max-h-24 min-w-0 flex-1 resize-none overflow-y-hidden border-0 border-b border-b-transparent bg-transparent px-0 py-1.5 font-sans text-sm leading-5 text-foreground outline-none ring-0 placeholder:text-muted-foreground focus:border-b-primary focus:outline-none focus:ring-0";
-  composerRow.appendChild(comment);
+  // The textarea keeps its place and height under the level bars; only its text hides.
+  const commentField = document.createElement("div");
+  commentField.className = "min-w-0 flex-1";
+  commentField.style.position = "relative";
+  comment.classList.add("w-full");
+  const levelCanvas = document.createElement("canvas");
+  levelCanvas.className =
+    "pointer-events-none absolute inset-x-0 top-0 h-8 w-full text-muted-foreground";
+  levelCanvas.setAttribute("aria-hidden", "true");
+  levelCanvas.hidden = true;
+  commentField.append(comment, levelCanvas);
+  composerRow.appendChild(commentField);
 
   // Recording happens in the application renderer, which owns the microphone consent.
   // This guest only draws the controls, forwards trusted gestures, and mirrors state.
   let voicePhase: DesktopPreviewAnnotationVoiceState["phase"] = "idle";
+  // Decided once when a dictation starts: a comment that already had text stays readable.
+  let voiceDraftHadText = false;
   let voiceSettings = false;
   let voiceBusy = false;
   let voiceAvailable = false;
   let voiceKeyCode: string | null = null;
   let pendingVoiceSubmission: PreviewAnnotationSubmission | null = null;
   let voiceSubmissionReady = false;
+  const micIcon: Parameters<typeof createSvg>[1] = [
+    "svg",
+    {
+      viewBox: "0 0 24 24",
+      width: "16",
+      height: "16",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    },
+    [
+      ["path", { d: "M12 19v3" }],
+      ["path", { d: "M19 10v2a7 7 0 0 1-14 0v-2" }],
+      ["rect", { x: "9", y: "2", width: "6", height: "13", rx: "3" }],
+    ],
+  ];
   const voiceButton = createButton("", "Start voice input");
-  voiceButton.innerHTML =
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>';
+  voiceButton.replaceChildren(createSvg(document, micIcon));
   voiceButton.className += " h-8 w-8 shrink-0 p-0 text-muted-foreground";
   voiceButton.hidden = true;
   voiceButton.setAttribute("aria-label", "Start voice input");
   composerRow.appendChild(voiceButton);
+  const voiceSkip = createButton("Skip", "Skip transcript cleanup");
+  voiceSkip.className += " h-8 shrink-0 px-2.5";
+  voiceSkip.hidden = true;
+  composerRow.insertBefore(voiceSkip, voiceButton);
+  // Only an error has a row of its own: what went wrong and a way to dismiss it.
   const voiceRow = document.createElement("div");
   voiceRow.className = "flex min-w-0 items-center justify-end gap-1 px-2 pb-2";
   voiceRow.hidden = true;
-  const voicePill = document.createElement("div");
-  const voiceCancel = createButton("", "Cancel voice input");
-  voiceCancel.innerHTML =
-    '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-  voiceCancel.className += " h-7 w-7 shrink-0 rounded-full p-0";
-  const voiceFinish = createButton("", "Finish voice input");
-  voiceFinish.className +=
-    " h-7 w-7 shrink-0 rounded-full border-primary bg-primary p-0 text-primary-foreground hover:bg-primary/90";
-  const voiceSkip = createButton("Skip", "Skip transcript cleanup");
-  voiceSkip.className += " h-7 shrink-0 rounded-full px-2.5";
-  // createButton's rounded-md sorts after rounded-full in the generated CSS, so it would win.
-  for (const button of [voiceCancel, voiceFinish, voiceSkip]) button.classList.remove("rounded-md");
-  const voiceStatus = document.createElement("div");
-  voiceStatus.className = "flex h-7 min-w-0 flex-1 items-center gap-2";
-  voiceStatus.setAttribute("role", "status");
   const voiceStatusText = document.createElement("span");
-  voiceStatusText.className = "min-w-0 flex-1 truncate text-right text-sm text-muted-foreground";
-  const waveform = document.createElement("div");
-  waveform.className =
-    "flex h-5 min-w-0 flex-1 items-center justify-between gap-px overflow-hidden";
-  waveform.setAttribute("aria-hidden", "true");
-  const waveformLevels = Array<number>(24).fill(0);
-  const waveformBars = waveformLevels.map(() => {
-    const bar = document.createElement("span");
-    bar.className = "h-full w-0.5 shrink-0 origin-center rounded-full bg-primary";
-    bar.style.transform = "scaleY(0.08)";
-    bar.style.opacity = "0.25";
-    waveform.appendChild(bar);
-    return bar;
-  });
-  const voiceElapsed = document.createElement("span");
-  voiceElapsed.className = "shrink-0 text-xs tabular-nums text-muted-foreground";
-  let recordingStartedAt = 0;
-  let elapsedTimer: ReturnType<typeof setInterval> | null = null;
-  const updateElapsed = () => {
-    const seconds = Math.floor((Date.now() - recordingStartedAt) / 1_000);
-    voiceElapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  voiceStatusText.className = "min-w-0 flex-1 truncate text-right text-sm";
+  voiceStatusText.style.color = "var(--t3-destructive)";
+  voiceStatusText.setAttribute("role", "status");
+  const voiceCancel = createButton("", "Dismiss voice input error");
+  voiceCancel.setAttribute("aria-label", "Dismiss voice input error");
+  voiceCancel.replaceChildren(
+    createSvg(document, [
+      "svg",
+      { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
+      [
+        [
+          "path",
+          {
+            d: "m18 6-12 12M6 6l12 12",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "2",
+            "stroke-linecap": "round",
+          },
+        ],
+      ],
+    ]),
+  );
+  voiceCancel.className += " h-7 w-7 shrink-0 p-0";
+  voiceRow.append(voiceStatusText, voiceCancel);
+  // Stop disables the microphone button, so its label change is not announced; this is.
+  const voiceProgress = document.createElement("span");
+  voiceProgress.setAttribute("role", "status");
+  voiceProgress.style.cssText =
+    "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
+  // Mirrors the app's VoiceLevelLine: one row of bars that scrolls the level, drawn only when a
+  // level arrives.
+  const levelHistory = Array<number>(512).fill(0);
+  const reducedMotionQuery =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : null;
+  const drawLevel = (level: number | null) => {
+    const context = levelCanvas.getContext("2d");
+    if (!context) return;
+    if (level !== null) {
+      levelHistory.copyWithin(0, 1);
+      levelHistory[levelHistory.length - 1] = Math.min(1, Math.max(0, level) * 2.5) ** 0.75;
+    }
+    const width = levelCanvas.clientWidth;
+    const height = levelCanvas.clientHeight;
+    const scale = window.devicePixelRatio || 1;
+    if (levelCanvas.width !== Math.round(width * scale))
+      levelCanvas.width = Math.round(width * scale);
+    if (levelCanvas.height !== Math.round(height * scale))
+      levelCanvas.height = Math.round(height * scale);
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = getComputedStyle(levelCanvas).color;
+    const reducedMotion = reducedMotionQuery?.matches ?? false;
+    const bars = Math.max(1, Math.floor((width + 3) / 5));
+    const current = levelHistory[levelHistory.length - 1] ?? 0;
+    for (let bar = 0; bar < bars; bar++) {
+      const value = reducedMotion ? 0.4 : (levelHistory[levelHistory.length - bars + bar] ?? 0);
+      const barHeight = Math.max(2, value * height);
+      context.globalAlpha = reducedMotion ? 0.3 + current * 0.6 : 0.35 + value * 0.6;
+      context.fillRect(bar * 5, (height - barHeight) / 2, 2, barHeight);
+    }
   };
-  voiceStatus.append(voiceStatusText, waveform, voiceElapsed);
-  voicePill.append(voiceCancel, voiceStatus, voiceSkip, voiceFinish);
-  voiceRow.appendChild(voicePill);
-  const voicePreview = document.createElement("p");
-  voicePreview.className = "px-2 pb-2 text-sm text-muted-foreground";
-  voicePreview.setAttribute("role", "status");
-  voicePreview.hidden = true;
   const sendVoice = (
     action: DesktopPreviewAnnotationVoiceEvent["action"],
     keyboard?: KeyboardEvent,
@@ -727,7 +841,7 @@ function startAnnotation(
     voice.shortcuts.some((shortcut) =>
       matchesKeybindingShortcut(event, shortcut, navigator.platform),
     );
-  for (const button of [voiceButton, voiceFinish, voiceCancel, voiceSkip]) {
+  for (const button of [voiceButton, voiceCancel, voiceSkip]) {
     button.addEventListener("pointerdown", (event) => event.preventDefault());
   }
   // Page scripts cannot reach the closed shadow root, and a synthetic click never counts.
@@ -739,9 +853,6 @@ function startAnnotation(
     }
     if (!voiceAvailable || (voiceBusy && voicePhase !== "recording")) return;
     sendVoice(voicePhase === "recording" ? "stop" : "start");
-  });
-  voiceFinish.addEventListener("click", (event) => {
-    if (event.isTrusted) sendVoice("stop");
   });
   voiceCancel.addEventListener("click", (event) => {
     if (!event.isTrusted) return;
@@ -758,7 +869,7 @@ function startAnnotation(
     if (finished || state.sessionId !== voice?.sessionId) return;
     const phaseChanged = voicePhase !== state.phase;
     const submissionChanged = voiceBusy !== state.blocksSubmission;
-    const previewChanged = voicePreview.textContent !== (state.preview ?? "");
+    const wasActive = voicePhase !== "idle" && voicePhase !== "error";
     voicePhase = state.phase;
     voiceSettings = state.errorAction === "settings";
     voiceBusy = state.blocksSubmission;
@@ -772,71 +883,87 @@ function startAnnotation(
     }
     const recording = state.phase === "recording";
     const active = state.phase !== "idle" && state.phase !== "error";
-    const wasActive = voicePill.parentElement === composerRow;
-    voiceButton.hidden = !state.available || active;
-    voiceButton.disabled = voiceBusy;
-    const label = voiceSettings ? "Open voice settings" : "Start voice input";
+    if (active && !wasActive) {
+      voiceDraftHadText = comment.value.trim().length > 0;
+      // Enter and Cmd/Ctrl+Enter submit only from the comment, whichever control started dictation.
+      comment.focus({ preventScroll: true });
+    }
+    // The bars cover an empty draft from the start of recording until the transcript lands.
+    const covers =
+      !voiceDraftHadText &&
+      (recording || state.phase === "transcribing" || state.phase === "post-processing");
+    voiceButton.hidden = !state.available && !active;
+    voiceButton.disabled = active && !recording;
+    voiceButton.setAttribute("aria-busy", String(active && !recording));
+    const label = voiceSettings
+      ? "Open voice settings"
+      : recording
+        ? "Stop voice input"
+        : active
+          ? (state.status ?? "Voice input is busy")
+          : "Start voice input";
     voiceButton.title =
-      !voiceSettings && state.shortcutLabel ? `${label} (${state.shortcutLabel})` : label;
+      (!active || recording) && !voiceSettings && state.shortcutLabel
+        ? `${label} (${state.shortcutLabel})`
+        : label;
     voiceButton.setAttribute("aria-label", label);
-    // An active dictation takes the textarea's place; it takes focus once (sr-only) so Enter still attaches.
-    voiceRow.hidden = state.phase === "idle" || active;
-    comment.classList.toggle("sr-only", active);
-    if (active && !wasActive) comment.focus({ preventScroll: true });
-    submit.hidden = active;
-    // Re-inserting on every level update would blur a focused Finish or Cancel.
-    if (active && voicePill.parentElement !== composerRow) comment.after(voicePill);
-    else if (!active && voicePill.parentElement !== voiceRow) voiceRow.appendChild(voicePill);
-    voicePill.className = active
-      ? "flex h-8 min-w-0 flex-1 items-center gap-2"
-      : "flex min-w-0 items-center gap-1";
-    // A draft that arrived while the textarea was sr-only was measured at 1px wide.
-    if (wasActive && !active) resizeComment();
-    else if (phaseChanged) queueEditorLayout();
-    voiceCancel.title =
-      state.phase === "error" ? "Dismiss voice input error" : "Cancel voice input";
-    voiceCancel.setAttribute("aria-label", voiceCancel.title);
-    voiceStatus.setAttribute("aria-label", state.status ?? "Voice input");
-    voiceStatus.setAttribute("aria-live", recording ? "off" : "polite");
-    voiceStatusText.textContent = state.status;
-    voiceStatusText.style.color = state.phase === "error" ? "var(--t3-destructive)" : "";
-    voiceStatusText.hidden = recording;
-    waveform.hidden = !recording;
-    voiceElapsed.hidden = !recording;
-    if (recording && elapsedTimer === null) {
-      recordingStartedAt = Date.now();
-      waveformLevels.fill(0);
-      updateElapsed();
-      elapsedTimer = setInterval(updateElapsed, 250);
-    } else if (!recording && elapsedTimer !== null) {
-      clearInterval(elapsedTimer);
-      elapsedTimer = null;
-    }
-    if (recording) {
-      waveformLevels.copyWithin(0, 1);
-      waveformLevels[waveformLevels.length - 1] = state.level;
-      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      waveformBars.forEach((bar, index) => {
-        const level = waveformLevels[index] ?? 0;
-        bar.style.opacity = String(0.25 + level * 0.75);
-        bar.style.transform = `scaleY(${reducedMotion ? 0.35 : Math.max(0.08, level)})`;
-      });
-    }
-    voiceSkip.hidden = state.phase !== "post-processing";
-    voiceFinish.hidden = !active || state.phase === "post-processing";
-    voiceFinish.disabled = !recording;
-    voiceFinish.title = recording ? "Finish voice input" : (state.status ?? "Voice input is busy");
-    if (recording && state.shortcutLabel) voiceFinish.title += ` (${state.shortcutLabel})`;
-    voiceFinish.setAttribute("aria-label", voiceFinish.title);
     if (phaseChanged)
-      voiceFinish.innerHTML = recording
-        ? '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-        : '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-    if (!active) voicePill.append(voiceStatus, voiceCancel);
-    else if (phaseChanged) voicePill.append(voiceCancel, voiceStatus, voiceSkip, voiceFinish);
-    voicePreview.textContent = state.preview;
-    voicePreview.hidden = !state.preview;
-    if (phaseChanged || submissionChanged || previewChanged || state.draft) updateStatus();
+      voiceButton.replaceChildren(
+        createSvg(
+          document,
+          recording
+            ? [
+                "svg",
+                { viewBox: "0 0 12 12", width: "12", height: "12", "aria-hidden": "true" },
+                [
+                  [
+                    "rect",
+                    {
+                      x: "2",
+                      y: "2",
+                      width: "8",
+                      height: "8",
+                      rx: "1.5",
+                      fill: "var(--t3-destructive)",
+                    },
+                  ],
+                ],
+              ]
+            : active
+              ? [
+                  "svg",
+                  { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
+                  [
+                    [
+                      "path",
+                      {
+                        d: "M12 2a10 10 0 1 0 10 10",
+                        fill: "none",
+                        stroke: "currentColor",
+                        "stroke-width": "2",
+                        "stroke-linecap": "round",
+                      },
+                    ],
+                  ],
+                ]
+              : micIcon,
+        ),
+      );
+    voiceSkip.hidden = state.phase !== "post-processing";
+    voiceRow.hidden = state.phase !== "error";
+    voiceStatusText.textContent = state.phase === "error" ? state.status : "";
+    voiceProgress.textContent = active && !recording ? (state.status ?? "") : "";
+    const wasCovered = !levelCanvas.hidden;
+    levelCanvas.hidden = !covers;
+    comment.style.color = covers ? "transparent" : "";
+    comment.style.caretColor = covers ? "transparent" : "";
+    comment.placeholder = covers ? "" : "Describe the change…";
+    if (covers && !wasCovered) levelHistory.fill(0);
+    // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
+    levelCanvas.style.opacity = recording ? "1" : "0.5";
+    if (covers && (recording || !wasCovered)) drawLevel(recording ? state.level : null);
+    if (phaseChanged) queueEditorLayout();
+    if (phaseChanged || submissionChanged || state.draft) updateStatus();
     if (pendingVoiceSubmission !== null) {
       if (state.phase === "recording") sendVoice("stop");
       if (state.phase === "error") pendingVoiceSubmission = null;
@@ -867,17 +994,18 @@ function startAnnotation(
   submit.className +=
     " h-8 shrink-0 border-primary bg-primary px-3 text-primary-foreground shadow-sm hover:bg-primary/90";
   composerRow.appendChild(submit);
-  editor.append(composerRow, voicePreview, voiceRow);
+  editor.append(composerRow, voiceRow, voiceProgress);
 
   const stylePanel = document.createElement("div");
   stylePanel.className =
     "hidden max-h-[min(176px,calc(100vh-180px))] overflow-auto border-t border-border bg-muted/40 px-3";
+  stylePanel.classList.add("tuning");
   editor.appendChild(stylePanel);
 
   const selected = new Map<Element, SelectedElement>();
   const regions: PreviewAnnotationRegionTarget[] = [];
   const strokes: PreviewAnnotationStrokeTarget[] = [];
-  const styleChanges = new Map<string, PreviewAnnotationStyleChange>();
+  let comparingOriginal = false;
   const toolButtons = new Map<AnnotationTool, HTMLButtonElement>();
   // Chromium draws a PDF in its own viewer frame, so pointer and key input over it
   // never reaches this document. A transparent layer above the viewer catches the
@@ -890,7 +1018,7 @@ function startAnnotation(
     inputLayer.tabIndex = -1;
     inputLayer.style.cssText = `position:fixed;inset:0;z-index:${Z_INDEX_OVERLAY - 1};cursor:crosshair;outline:none`;
   }
-  let tool: AnnotationTool = isPdf ? "marquee" : "select";
+  let tool: AnnotationTool = "draw";
   let dragStart: PreviewAnnotationPoint | null = null;
   let activeStroke: {
     target: PreviewAnnotationStrokeTarget;
@@ -927,7 +1055,14 @@ function startAnnotation(
     editor.style.display = hasTargets ? "flex" : "none";
     submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
-    adjust.disabled = !hasTargets;
+    adjust.disabled = selected.size === 0;
+    if (!editorExpanded)
+      adjust.classList.toggle(
+        "text-primary",
+        Array.from(selected.values()).some((target) => target.styles.changes.size),
+      );
+    if (selected.size === 0 && editorExpanded) setExpanded(false);
+    if (editorExpanded && !pendingCapture) syncStyleControls();
     stylePanel.style.display = editorExpanded && selected.size > 0 ? "grid" : "none";
     queueEditorLayout();
     if (hasTargets && !editorWasShown) {
@@ -943,43 +1078,32 @@ function startAnnotation(
       button.classList.toggle("text-primary", active);
       button.classList.toggle("text-foreground", !active);
     }
-    if (tool !== "select") hoverOutline.style.display = "none";
+    if (tool !== "select") clearHoverOutline();
     if (tool !== "marquee") marqueeBox.style.display = "none";
     document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
   };
 
   const removeSelected = (target: SelectedElement): void => {
-    if (target.element instanceof HTMLElement || target.element instanceof SVGElement) {
-      for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
-        else target.element.style.removeProperty(property);
-      }
-    }
+    target.styles.restore();
     selected.delete(target.element);
     target.outline.remove();
     target.label.remove();
-    for (const [key, change] of styleChanges) {
-      if (change.targetId === target.id) styleChanges.delete(key);
-    }
   };
 
   const addSelected = (element: Element): void => {
     if (selected.has(element)) return;
+    const id = nextId("element");
     const target: SelectedElement = {
-      id: nextId("element"),
+      id,
       element,
       outline: createBox(PRIMARY, PRIMARY_FILL),
       label: createLabel(),
-      baselineStyles: new Map(),
+      styles: createStylePreview(element, id),
       rect: rectFromDomRect(element.getBoundingClientRect()),
     };
     selected.set(element, target);
     root.append(target.outline, target.label);
     updateSelectedVisual(target);
-    if (editorExpanded) {
-      stylePanel.style.display = "grid";
-      syncStyleControls();
-    }
   };
 
   const toggleSelected = (element: Element, additive: boolean): void => {
@@ -995,34 +1119,169 @@ function startAnnotation(
     updateStatus();
   };
 
-  const setStyleForSelected = (property: string, value: string): void => {
-    for (const target of selected.values()) {
-      if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
-        continue;
-      if (!target.baselineStyles.has(property)) {
-        target.baselineStyles.set(property, target.element.style.getPropertyValue(property));
-      }
-      const key = `${target.id}:${property}`;
-      const previousValue =
-        styleChanges.get(key)?.previousValue ??
-        getComputedStyle(target.element).getPropertyValue(property).trim();
-      target.element.style.setProperty(property, value, "important");
-      styleChanges.set(key, {
-        targetId: target.id,
-        selector: null,
-        property,
-        previousValue,
-        value,
-      });
-      updateSelectedVisual(target);
-    }
-  };
+  const styleHeader = document.createElement("header");
+  const summary = document.createElement("span");
+  summary.addEventListener("pointerenter", () => {
+    summary.title =
+      Array.from(selected.values())
+        .flatMap((target) =>
+          Array.from(
+            target.styles.changes.values(),
+            ({ property, previousValue, value }) =>
+              `${property}: ${previousValue || "(unset)"} → ${value}`,
+          ),
+        )
+        .join("\n") || summary.textContent;
+  });
+  const original = createButton("Original", "Show the original styles");
+  const edited = createButton("Edited", "Show your changes");
+  const reset = createButton("Reset", "Reset all style changes");
+  styleHeader.append(summary, original, edited, reset);
 
+  const tabs = document.createElement("nav");
+  const layout = createStyleSection();
   const textSection = createStyleSection();
   const colorsSection = createStyleSection();
-  const bordersSection = createStyleSection();
-  const sizingSection = createStyleSection();
-  stylePanel.append(textSection, colorsSection, bordersSection, sizingSection);
+  stylePanel.append(styleHeader, tabs, layout, textSection, colorsSection);
+  const sections = new Map([
+    [createButton("Layout", "Size and spacing"), layout],
+    [createButton("Type", "Typography"), textSection],
+    [createButton("Paint", "Colors and borders"), colorsSection],
+  ]);
+  const showSection = (active: HTMLElement) => {
+    for (const [tab, section] of sections) {
+      tab.setAttribute("aria-pressed", String(section === active));
+      section.hidden = section !== active;
+    }
+    queueEditorLayout();
+  };
+  for (const [tab, section] of sections) {
+    tab.addEventListener("click", () => {
+      showSection(section);
+      syncStyleControls();
+    });
+    tabs.appendChild(tab);
+  }
+  showSection(layout);
+
+  const resetButtons = new Map<StyleProperty, HTMLButtonElement>();
+  const refreshPreview = () => {
+    const changed = new Set<StyleProperty>();
+    let count = 0;
+    for (const target of selected.values()) {
+      for (const property of target.styles.changes.keys()) changed.add(property);
+      count += target.styles.changes.size;
+      target.outline.style.background =
+        editorExpanded || target.styles.changes.size ? "transparent" : PRIMARY_FILL;
+      updateSelectedVisual(target);
+    }
+    if (!count) comparingOriginal = false;
+    original.disabled = edited.disabled = reset.disabled = count === 0;
+    original.setAttribute("aria-pressed", String(comparingOriginal));
+    edited.setAttribute("aria-pressed", String(!comparingOriginal));
+    for (const section of sections.values()) section.inert = comparingOriginal;
+    for (const [property, button] of resetButtons) button.hidden = !changed.has(property);
+    const first = selected.keys().next().value;
+    summary.textContent = count
+      ? `${count} change${count === 1 ? "" : "s"}`
+      : first && selected.size === 1
+        ? describeRawElement(first)
+        : `${selected.size} selected`;
+    adjust.classList.toggle("text-primary", count > 0);
+  };
+
+  const compare = (showOriginal: boolean) => {
+    if (comparingOriginal === showOriginal) return;
+    comparingOriginal = showOriginal;
+    for (const target of selected.values()) {
+      if (showOriginal) target.styles.restore();
+      else target.styles.preview();
+    }
+    syncStyleControls();
+  };
+  original.addEventListener("click", () => compare(true));
+  edited.addEventListener("click", () => compare(false));
+  reset.addEventListener("click", () => {
+    for (const target of selected.values()) target.styles.reset();
+    syncStyleControls();
+  });
+
+  const setStyleForSelected = (property: StyleProperty, value: string | null) => {
+    if (pendingCapture || comparingOriginal) return;
+    for (const target of selected.values()) target.styles.snapshot();
+    for (const target of selected.values()) target.styles.set(property, value);
+    refreshPreview();
+  };
+
+  const addReset = (row: HTMLLabelElement, property: StyleProperty) => {
+    const button = createButton("", `Reset ${property}`);
+    button.replaceChildren(
+      createSvg(document, [
+        "svg",
+        {
+          viewBox: "0 0 16 16",
+          width: "14",
+          height: "14",
+          "aria-hidden": "true",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": "1.5",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        },
+        [["path", { d: "M2.5 2.5V7H7M2.5 7a5.5 5.5 0 1 1 1.2 4.5" }]],
+      ]),
+    );
+    button.setAttribute("aria-label", button.title);
+    button.hidden = true;
+    button.addEventListener("click", () => {
+      setStyleForSelected(property, null);
+      syncStyleControls();
+    });
+    resetButtons.set(property, button);
+    row.appendChild(button);
+    return row;
+  };
+
+  const addField = (
+    section: HTMLElement,
+    label: string,
+    property: StyleProperty,
+    input: HTMLInputElement | HTMLSelectElement,
+  ) => {
+    input.setAttribute("aria-label", label);
+    const row = addReset(createField(label, input), property);
+    const commit = () => {
+      const raw = input.value.trim();
+      const value = raw && input.dataset.unit ? raw + input.dataset.unit : raw;
+      const valid = input.validity.valid && (!value || CSS.supports(property, value));
+      input.setAttribute("aria-invalid", String(!valid));
+      if (!valid) return;
+      setStyleForSelected(property, value || null);
+      if (
+        aspectLocked &&
+        aspectRatio > 0 &&
+        Number(raw) > 0 &&
+        (property === "width" || property === "height")
+      ) {
+        const fromWidth = property === "width";
+        const other = fromWidth ? heightInput : widthInput;
+        other.value = String(
+          Number((fromWidth ? Number(raw) / aspectRatio : Number(raw) * aspectRatio).toFixed(3)),
+        );
+        setStyleForSelected(fromWidth ? "height" : "width", other.value + "px");
+      }
+    };
+    if (input instanceof HTMLInputElement && input.type !== "range") {
+      enableScrub(row.querySelector("span")!, input, property, commit);
+    }
+    input.addEventListener("input", commit);
+    input.addEventListener("change", () => {
+      if (!input.value || input.getAttribute("aria-invalid") === "true") syncStyleControls();
+    });
+    section.appendChild(row);
+    return row;
+  };
 
   const fontFamily = document.createElement("select");
   for (const value of ["inherit", "system-ui", "sans-serif", "serif", "monospace"]) {
@@ -1031,38 +1290,32 @@ function startAnnotation(
     option.textContent = value;
     fontFamily.appendChild(option);
   }
-  fontFamily.addEventListener("change", () => setStyleForSelected("font-family", fontFamily.value));
-  textSection.appendChild(createField("Font", fontFamily));
+  addField(textSection, "Font", "font-family", fontFamily);
 
   const fontSize = createUnitInput("px", "16");
   fontSize.min = "1";
   fontSize.max = "300";
-  fontSize.addEventListener("input", () => {
-    if (fontSize.value) setStyleForSelected("font-size", `${fontSize.value}px`);
-  });
-  textSection.appendChild(createField("Font size", fontSize));
+  addField(textSection, "Font size", "font-size", fontSize);
 
   const fontWeight = document.createElement("select");
-  for (const value of ["300", "400", "500", "600", "700", "800", "900"]) {
+  for (const value of ["100", "200", "300", "400", "500", "600", "700", "800", "900"]) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = value;
     fontWeight.appendChild(option);
   }
-  fontWeight.addEventListener("change", () => setStyleForSelected("font-weight", fontWeight.value));
-  textSection.appendChild(createField("Font weight", fontWeight));
+  addField(textSection, "Font weight", "font-weight", fontWeight);
 
   const lineHeight = document.createElement("input");
   lineHeight.type = "text";
   lineHeight.placeholder = "normal / 1.4";
-  lineHeight.addEventListener("change", () => {
-    if (lineHeight.value.trim()) setStyleForSelected("line-height", lineHeight.value.trim());
-  });
-  textSection.appendChild(createField("Line height", lineHeight));
+  addField(textSection, "Line height", "line-height", lineHeight);
+  const tracking = document.createElement("input");
+  addField(textSection, "Tracking", "letter-spacing", tracking);
 
   const createColorRow = (
     labelText: string,
-    property: string,
+    property: StyleProperty,
     section: HTMLElement,
   ): { row: HTMLLabelElement; color: HTMLInputElement; text: HTMLInputElement } => {
     const row = document.createElement("label");
@@ -1085,20 +1338,37 @@ function startAnnotation(
       "min-w-0 w-full border-0 bg-transparent font-mono text-xs text-foreground outline-none";
     color.addEventListener("input", () => {
       text.value = color.value;
+      text.removeAttribute("aria-invalid");
       setStyleForSelected(property, color.value);
     });
-    text.addEventListener("change", () => {
+    text.addEventListener("input", () => {
       const value = text.value.trim();
-      if (!value) return;
-      setStyleForSelected(property, value);
-      if (/^#[0-9a-f]{6}$/i.test(value)) color.value = value;
+      const valid = !value || CSS.supports(property, value);
+      text.setAttribute("aria-invalid", String(!valid));
+      if (!valid) return;
+      setStyleForSelected(property, value || null);
+      syncSwatch(color, value);
     });
+    text.addEventListener("change", () => syncStyleControls());
+    addReset(row, property);
     control.append(color, text);
-    row.append(label, control);
+    row.prepend(label, control);
     section.appendChild(row);
     return { row, color, text };
   };
 
+  const swatchContext =
+    typeof OffscreenCanvas === "undefined"
+      ? null
+      : new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+  const syncSwatch = (input: HTMLInputElement, color: string) => {
+    if (!swatchContext) return;
+    swatchContext.fillStyle = color;
+    swatchContext.clearRect(0, 0, 1, 1);
+    swatchContext.fillRect(0, 0, 1, 1);
+    const [r, g, b] = swatchContext.getImageData(0, 0, 1, 1).data;
+    input.value = "#" + [r, g, b].map((channel) => channel!.toString(16).padStart(2, "0")).join("");
+  };
   const textColor = createColorRow("Text color", "color", colorsSection);
   const backgroundColor = createColorRow("Background", "background-color", colorsSection);
 
@@ -1106,64 +1376,65 @@ function startAnnotation(
   opacity.type = "range";
   opacity.min = "0";
   opacity.max = "1";
-  opacity.step = "0.05";
+  opacity.step = "0.01";
   opacity.value = "1";
   opacity.style.accentColor = PRIMARY;
-  opacity.addEventListener("input", () => setStyleForSelected("opacity", opacity.value));
-  colorsSection.appendChild(createField("Opacity", opacity));
+  const opacityRow = addField(colorsSection, "Opacity", "opacity", opacity);
+  const opacityLabel = opacityRow.querySelector("span")!;
+  const updateOpacity = () => {
+    opacityLabel.textContent = `Opacity · ${Math.round(Number(opacity.value) * 100)}%`;
+  };
+  opacity.addEventListener("input", updateOpacity);
 
   const radius = createUnitInput("px", "0");
   radius.min = "0";
-  radius.max = "300";
-  radius.addEventListener("input", () => {
-    if (radius.value) setStyleForSelected("border-radius", `${radius.value}px`);
-  });
-  bordersSection.appendChild(createField("Radius", radius));
-
-  const borderColor = createColorRow("Border color", "border-color", bordersSection);
-
+  addField(colorsSection, "Radius", "border-radius", radius);
+  const borderColor = createColorRow("Border color", "border-color", colorsSection);
   const borderWidth = createUnitInput("px", "0");
   borderWidth.min = "0";
-  borderWidth.max = "100";
-  borderWidth.addEventListener("input", () => {
-    if (borderWidth.value) {
-      setStyleForSelected("border-style", "solid");
-      setStyleForSelected("border-width", `${borderWidth.value}px`);
-    }
-  });
-  bordersSection.appendChild(createField("Border width", borderWidth));
+  addField(colorsSection, "Border width", "border-width", borderWidth);
 
-  const dimensions = document.createElement("div");
-  dimensions.style.cssText =
-    "display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px;align-items:center";
-  const dimensionLabel = document.createElement("div");
-  dimensionLabel.className = "grid gap-2 font-sans text-xs font-medium text-muted-foreground";
-  dimensionLabel.innerHTML = "<span>Width</span><span>Height</span>";
-  const dimensionControls = document.createElement("div");
-  dimensionControls.style.cssText = "position:relative;display:grid;gap:3px;padding-left:22px";
   const widthInput = createUnitInput("px", "auto");
   const heightInput = createUnitInput("px", "auto");
-  styleControl(widthInput);
-  styleControl(heightInput);
+  widthInput.min = heightInput.min = "0";
+  const widthRow = addField(layout, "Width", "width", widthInput);
+  const heightRow = addField(layout, "Height", "height", heightInput);
+  const dimensions = document.createElement("div");
+  dimensions.style.cssText = "position:relative;display:grid;gap:4px";
+  dimensions.append(widthRow, heightRow);
+  layout.appendChild(dimensions);
   const aspectLock = createButton("", "Lock aspect ratio");
   aspectLock.setAttribute("aria-pressed", "true");
-  aspectLock.style.cssText +=
-    ";position:absolute;left:0;top:50%;transform:translateY(-50%);width:18px;height:38px;padding:0";
+  aspectLock.style.cssText =
+    "position:absolute;left:84px;top:50%;transform:translateY(-50%);width:22px;height:38px;padding:0";
   aspectLock.className += " bg-primary/10 text-primary";
-  dimensionControls.append(
-    createUnitControl(widthInput),
-    createUnitControl(heightInput),
-    aspectLock,
-  );
-  dimensions.append(dimensionLabel, dimensionControls);
-  sizingSection.appendChild(dimensions);
+  dimensions.appendChild(aspectLock);
 
   let aspectLocked = true;
   let aspectRatio = 1;
   const refreshAspectButton = (): void => {
-    aspectLock.innerHTML = aspectLocked
-      ? '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>'
-      : '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="m6 6 8 8M8 6.5 9.5 5A3.5 3.5 0 0 1 14 9M12 13.5 10.5 15A3.5 3.5 0 0 1 6 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+    aspectLock.replaceChildren(
+      createSvg(document, [
+        "svg",
+        { viewBox: "0 0 20 20", width: "14", height: "14", "aria-hidden": "true" },
+        [
+          [
+            "path",
+            {
+              d: aspectLocked
+                ? "M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5"
+                : "m6 6 8 8M8 6.5 9.5 5A3.5 3.5 0 0 1 14 9M12 13.5 10.5 15A3.5 3.5 0 0 1 6 11",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+              "stroke-linecap": "round",
+            },
+          ],
+        ],
+      ]),
+    );
+    aspectLock.title = aspectLocked ? "Unlock aspect ratio" : "Lock aspect ratio";
+    aspectLock.setAttribute("aria-label", aspectLock.title);
     aspectLock.setAttribute("aria-pressed", String(aspectLocked));
     aspectLock.classList.toggle("bg-primary/10", aspectLocked);
     aspectLock.classList.toggle("text-primary", aspectLocked);
@@ -1172,73 +1443,70 @@ function startAnnotation(
   };
   aspectLock.addEventListener("click", () => {
     aspectLocked = !aspectLocked;
+    if (aspectLocked) syncStyleControls();
     refreshAspectButton();
-  });
-  widthInput.addEventListener("input", () => {
-    const width = Number(widthInput.value);
-    if (!Number.isFinite(width) || width <= 0) return;
-    setStyleForSelected("width", `${width}px`);
-    if (aspectLocked && aspectRatio > 0) {
-      const height = Math.max(1, Math.round(width / aspectRatio));
-      heightInput.value = String(height);
-      setStyleForSelected("height", `${height}px`);
-    }
-  });
-  heightInput.addEventListener("input", () => {
-    const height = Number(heightInput.value);
-    if (!Number.isFinite(height) || height <= 0) return;
-    setStyleForSelected("height", `${height}px`);
-    if (aspectLocked && aspectRatio > 0) {
-      const width = Math.max(1, Math.round(height * aspectRatio));
-      widthInput.value = String(width);
-      setStyleForSelected("width", `${width}px`);
-    }
   });
   refreshAspectButton();
 
-  const addSpacingField = (
-    label: string,
-    property: string,
-    placeholder: string,
-  ): HTMLInputElement => {
+  const addSpacingField = (label: string, property: StyleProperty) => {
     const input = document.createElement("input");
     input.type = "text";
-    input.placeholder = placeholder;
-    input.addEventListener("change", () => {
-      if (input.value.trim()) setStyleForSelected(property, input.value.trim());
-    });
-    sizingSection.appendChild(createField(label, input));
+    addField(layout, label, property, input);
     return input;
   };
-  const padding = addSpacingField("Padding", "padding", "0 0 0 0");
-  const margin = addSpacingField("Margin", "margin", "0 0 0 0");
-  const gap = addSpacingField("Gap", "gap", "0px");
+  const padding = addSpacingField("Padding", "padding");
+  const margin = addSpacingField("Margin", "margin");
+  const gap = addSpacingField("Gap", "gap");
 
   const syncStyleControls = (): void => {
-    const first = selected.values().next().value as SelectedElement | undefined;
+    refreshPreview();
+    const first = selected.values().next().value;
     if (!first) return;
+    for (const field of stylePanel.querySelectorAll("[aria-invalid]"))
+      field.removeAttribute("aria-invalid");
     const computed = getComputedStyle(first.element);
+    const read = (property: StyleProperty) =>
+      (!comparingOriginal && first.styles.changes.get(property)?.value) ||
+      computed.getPropertyValue(property);
     const rect = first.element.getBoundingClientRect();
-    aspectRatio = rect.height > 0 ? rect.width / rect.height : 1;
-    widthInput.value = String(Math.round(rect.width));
-    heightInput.value = String(Math.round(rect.height));
-    fontSize.value = String(Math.round(Number.parseFloat(computed.fontSize) || 16));
-    fontWeight.value = computed.fontWeight.match(/^[0-9]+$/) ? computed.fontWeight : "400";
-    lineHeight.value = computed.lineHeight;
-    fontFamily.value = Array.from(fontFamily.options).some(
-      (option) => option.value === computed.fontFamily,
-    )
-      ? computed.fontFamily
-      : "inherit";
-    textColor.text.value = computed.color;
-    backgroundColor.text.value = computed.backgroundColor;
-    borderColor.text.value = computed.borderColor;
-    opacity.value = computed.opacity;
-    radius.value = String(Math.round(Number.parseFloat(computed.borderRadius) || 0));
-    borderWidth.value = String(Math.round(Number.parseFloat(computed.borderWidth) || 0));
-    padding.value = computed.padding;
-    margin.value = computed.margin;
-    gap.value = computed.gap === "normal" ? "0px" : computed.gap;
+    const width = Number.parseFloat(read("width")) || rect.width;
+    const height = Number.parseFloat(read("height")) || rect.height;
+    aspectRatio = height > 0 ? width / height : 1;
+    widthInput.value = String(width);
+    heightInput.value = String(height);
+    fontSize.value = String(Number.parseFloat(read("font-size")) || 16);
+    for (const [select, property] of [
+      [fontFamily, "font-family"],
+      [fontWeight, "font-weight"],
+    ] as const) {
+      const value = read(property);
+      select.querySelector("option[disabled]")?.remove();
+      if (!Array.from(select.options).some((option) => option.value === value)) {
+        const current = document.createElement("option");
+        current.textContent = value;
+        current.value = value;
+        current.disabled = true;
+        select.prepend(current);
+      }
+      select.value = value;
+    }
+    lineHeight.value = read("line-height");
+    tracking.value = read("letter-spacing");
+    for (const [row, property] of [
+      [textColor, "color"],
+      [backgroundColor, "background-color"],
+      [borderColor, "border-color"],
+    ] as const) {
+      row.text.value = read(property);
+      syncSwatch(row.color, computed.getPropertyValue(property));
+    }
+    opacity.value = read("opacity");
+    updateOpacity();
+    radius.value = String(Number.parseFloat(read("border-radius")) || 0);
+    borderWidth.value = String(Number.parseFloat(read("border-width")) || 0);
+    padding.value = read("padding");
+    margin.value = read("margin");
+    gap.value = read("gap");
   };
 
   const tools: ReadonlyArray<[AnnotationTool, string, string]> = [
@@ -1332,29 +1600,20 @@ function startAnnotation(
     });
   }
 
-  adjust.addEventListener("click", () => {
-    if (selected.size === 0) return;
-    if (!editorExpanded) {
-      const rect = editor.getBoundingClientRect();
-      editorExpanded = true;
-      editorPosition = { left: rect.left, top: rect.top };
-      stylePanel.style.display = selected.size > 0 ? "grid" : "none";
-      dragHandle.style.display = "block";
-      adjust.setAttribute("aria-expanded", "true");
-      adjust.title = "Collapse annotation editor";
-      adjust.setAttribute("aria-label", "Collapse annotation editor");
-      if (selected.size > 0) syncStyleControls();
-    } else {
-      editorExpanded = false;
-      editorPosition = null;
-      stylePanel.style.display = "none";
-      dragHandle.style.display = "none";
-      adjust.setAttribute("aria-expanded", "false");
-      adjust.title = "Expand annotation editor";
-      adjust.setAttribute("aria-label", "Expand annotation editor");
-    }
+  function setExpanded(expanded: boolean) {
+    if (!expanded) compare(false);
+    editorExpanded = expanded;
+    editorPosition = null;
+    stylePanel.style.display = expanded ? "grid" : "none";
+    dragHandle.style.display = expanded ? "block" : "none";
+    adjust.setAttribute("aria-expanded", String(expanded));
+    adjust.title = expanded ? "Collapse annotation editor" : "Expand annotation editor";
+    adjust.setAttribute("aria-label", adjust.title);
+    if (expanded) syncStyleControls();
+    else refreshPreview();
     queueEditorLayout();
-  });
+  }
+  adjust.addEventListener("click", () => setExpanded(!editorExpanded));
 
   const onEditorPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0 || !editorExpanded) return;
@@ -1394,8 +1653,16 @@ function startAnnotation(
   dragHandle.addEventListener("pointerup", onEditorPointerUp);
   dragHandle.addEventListener("pointercancel", onEditorPointerUp);
 
+  // A scroll moves the page under a still pointer without a pointermove.
+  const paintHoverOutline = (): void => {
+    if (hoverPoint === null) return;
+    const target = pickFromPoint(hoverPoint.x, hoverPoint.y);
+    if (target) positionBox(hoverOutline, visibleElementRect(target));
+    else hoverOutline.style.display = "none";
+  };
   const repaint = (): void => {
     for (const target of selected.values()) updateSelectedVisual(target);
+    paintHoverOutline();
     queueEditorLayout();
   };
   const onScroll = (): void => {
@@ -1481,19 +1748,14 @@ function startAnnotation(
     return candidates.length;
   };
 
-  const clearHoverOutline = (): void => {
-    hoverOutline.style.display = "none";
-  };
-
   const onPointerMove = (event: PointerEvent): void => {
-    if (isAnnotationNode(event.target as Element)) {
+    if (pendingCapture || isAnnotationNode(event.target as Element)) {
       clearHoverOutline();
       return;
     }
     if (tool === "select" && dragStart === null) {
-      const target = pickFromPoint(event.clientX, event.clientY);
-      if (target) positionBox(hoverOutline, visibleElementRect(target));
-      else clearHoverOutline();
+      hoverPoint = { x: event.clientX, y: event.clientY };
+      paintHoverOutline();
       return;
     }
     clearHoverOutline();
@@ -1524,6 +1786,7 @@ function startAnnotation(
     if (event.button !== 0 || isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (pendingCapture) return;
     if (tool === "select") {
       const target = pickFromPoint(event.clientX, event.clientY);
       if (target) toggleSelected(target, event.shiftKey);
@@ -1648,12 +1911,7 @@ function startAnnotation(
 
   const restoreStyles = (): void => {
     for (const target of selected.values()) {
-      if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
-        continue;
-      for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
-        else target.element.style.removeProperty(property);
-      }
+      target.styles.restore();
     }
   };
 
@@ -1685,9 +1943,10 @@ function startAnnotation(
     ipcRenderer.off(CANCEL_PICK_CHANNEL, onCancel);
     ipcRenderer.off(ANNOTATION_CAPTURED_CHANNEL, onCaptured);
     ipcRenderer.off(ANNOTATION_VOICE_STATE_CHANNEL, onVoiceState);
-    if (elapsedTimer !== null) clearInterval(elapsedTimer);
     document.documentElement.removeAttribute("data-t3code-annotation-tool");
-    cursorStyle.remove();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+      (sheet) => sheet !== cursorSheet,
+    );
     inputLayer?.remove();
     host.remove();
     activeSession = null;
@@ -1703,7 +1962,16 @@ function startAnnotation(
     event.stopImmediatePropagation();
     sendVoice("key", event);
   };
+  let composingIn: EventTarget | null = null;
+  shadowRoot.addEventListener("compositionstart", (event) => {
+    composingIn = event.target;
+  });
+  shadowRoot.addEventListener("compositionend", () => {
+    composingIn = null;
+  });
   const onKeyDown = (event: KeyboardEvent): void => {
+    // Some browsers drop isComposing on an Escape the input method still owns.
+    if (event.key === "Escape" && composingIn && composingIn === shadowRoot.activeElement) return;
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
     if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
       if (event.key === "Escape" && voiceBusy) {
@@ -1729,10 +1997,12 @@ function startAnnotation(
       return;
     }
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
-    if (event.key === "v") tool = "select";
-    else if (event.key === "r") tool = "marquee";
-    else if (event.key === "d") tool = "draw";
-    else if (event.key === "e") tool = "erase";
+    // Only a letter falls back to its physical key; Dvorak's "." on KeyE is not E.
+    const keys = /^\p{L}$/u.test(event.key) ? resolveEventKeys(event) : new Set<string>();
+    if (keys.has("v")) tool = "select";
+    else if (keys.has("r")) tool = "marquee";
+    else if (keys.has("d")) tool = "draw";
+    else if (keys.has("e")) tool = "erase";
     else return;
     refreshToolButtons();
   };
@@ -1751,14 +2021,17 @@ function startAnnotation(
     }
     if (pendingCapture || (selected.size === 0 && regions.length === 0 && strokes.length === 0))
       return;
+    compare(false);
     pendingCapture = true;
+    editor.inert = toolbar.inert = true;
     submit.disabled = true;
     submit.textContent = "Capturing…";
-    // Snapshot the submitted comment before context lookup lets the user edit it.
     const submittedComment = comment.value.trim();
     const submittedRegions = [...regions];
     const submittedStrokes = [...strokes];
-    const submittedStyleChanges = Array.from(styleChanges.values(), (change) => ({ ...change }));
+    const submittedStyleChanges = Array.from(selected.values()).flatMap((target) =>
+      Array.from(target.styles.changes.values(), (change) => ({ ...change })),
+    );
     void Promise.all(
       Array.from(selected.values()).map(async (target) => {
         const element = await captureElement(target.element);
@@ -1781,7 +2054,7 @@ function startAnnotation(
         if (finished) return;
         const annotation: PreviewAnnotationPayload = {
           id: nextId("annotation"),
-          pageUrl: location.href,
+          pageUrl: withoutPreviewAssetToken(location.href, location.origin),
           pageTitle: document.title?.trim() || null,
           comment: submittedComment,
           elements,
@@ -1793,7 +2066,7 @@ function startAnnotation(
         };
         editor.style.display = "none";
         toolbar.style.display = "none";
-        hoverOutline.style.display = "none";
+        clearHoverOutline();
         const screenshotRect = unionRects([
           ...elements.map((target) => target.rect),
           ...submittedRegions.map((region) => region.rect),

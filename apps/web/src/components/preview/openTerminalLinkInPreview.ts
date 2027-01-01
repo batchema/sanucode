@@ -1,14 +1,18 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
-import { isWebUrl, resolveBrowserLinkTargetPreference } from "~/browser/browserLinkTarget";
+import {
+  isWebUrl,
+  prefersAppFor,
+  resolveBrowserLinkTargetPreference,
+} from "~/browser/browserLinkTarget";
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { applyPreviewServerSnapshot } from "~/previewStateStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { sideChatHostRef, startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 
 const terminalLinkErrorContext = {
   environmentId: Schema.String,
@@ -37,12 +41,15 @@ interface OpenTerminalLinkInPreviewInput<E> {
 export async function openTerminalLinkInPreview<E>(
   input: OpenTerminalLinkInPreviewInput<E>,
 ): Promise<void> {
+  // A side chat pane's browsers open in, and belong to, the chat that shows it.
+  const threadRef = sideChatHostRef(input.threadRef);
+  const openPanel = startPanelOpen();
   const supportsPreview =
     !input.forceBrowser &&
     isWebUrl(input.url) &&
-    isPreviewAvailableFor(input.threadRef.environmentId) &&
-    input.threadRef.threadId.length > 0 &&
-    (await resolveBrowserLinkTargetPreference()) === "app";
+    isPreviewAvailableFor(threadRef.environmentId) &&
+    threadRef.threadId.length > 0 &&
+    prefersAppFor(await resolveBrowserLinkTargetPreference(), input.url);
 
   if (!supportsPreview) {
     input.fallbackToBrowser();
@@ -50,17 +57,17 @@ export async function openTerminalLinkInPreview<E>(
   }
 
   const errorContext = {
-    environmentId: input.threadRef.environmentId,
-    threadId: input.threadRef.threadId,
+    environmentId: threadRef.environmentId,
+    threadId: threadRef.threadId,
     targetOrigin: new URL(input.url).origin,
   };
 
   const defaults = await resolveBrowserDefaults();
-  const runtime = previewRuntimeFor(input.threadRef.environmentId);
+  const runtime = previewRuntimeFor(threadRef.environmentId);
   const result = await input.openPreview({
-    environmentId: input.threadRef.environmentId,
+    environmentId: threadRef.environmentId,
     input: {
-      threadId: input.threadRef.threadId,
+      threadId: threadRef.threadId,
       url: input.url,
       viewport: defaults.viewport,
       profileId: defaults.profileId,
@@ -82,7 +89,7 @@ export async function openTerminalLinkInPreview<E>(
     input.fallbackToBrowser();
     return;
   }
-  recordVisitForThread(input.threadRef, input.url);
-  applyPreviewServerSnapshot(input.threadRef, result.value);
-  useRightPanelStore.getState().openBrowser(input.threadRef, result.value.tabId);
+  recordVisitForThread(threadRef, input.url);
+  applyPreviewServerSnapshot(threadRef, result.value);
+  openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId));
 }

@@ -1,6 +1,6 @@
 import { T, useGT, Var } from "gt-react-native";
 import { Pressable } from "react-native";
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -13,6 +13,8 @@ export function DraftEnvironmentControl(props: {
   readonly connectionState: EnvironmentConnectionPhase;
   readonly machineKind: EnvironmentMachineKind;
   readonly disabled: boolean;
+  /** The machine is part of where the draft belongs, so there is nothing to choose. */
+  readonly fixed: boolean;
   readonly onChooseEnvironment: () => void;
 }) {
   const gt = useGT();
@@ -22,8 +24,8 @@ export function DraftEnvironmentControl(props: {
       accessibilityRole="button"
       accessibilityLabel={
         disconnected
-          ? gt("Choose environment, {label}, Offline", { label: props.label })
-          : gt("Choose environment, {label}, Connected", { label: props.label })
+          ? gt`Choose environment, ${{ label: props.label }}, Offline`
+          : gt`Choose environment, ${{ label: props.label }}, Connected`
       }
       disabled={props.disabled}
       onPress={props.onChooseEnvironment}
@@ -39,7 +41,9 @@ export function DraftEnvironmentControl(props: {
           on <Var>{props.label}</Var>
         </T>
       </Text>
-      <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+      {props.fixed ? null : (
+        <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+      )}
       {disconnected ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
     </Pressable>
   );

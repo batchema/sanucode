@@ -19,30 +19,60 @@ function elementInlineMarginWidth(element: HTMLElement): number {
   );
 }
 
+function providerModelPickerLabelNaturalWidth(label: HTMLElement): number {
+  // A label with its own max width, such as a long model name, never grows past it. Chrome reports
+  // a calc-size() max width verbatim, ending in its resolved cap.
+  const maxWidth = Number.parseFloat(
+    /([\d.]+)px\)*$/.exec(getComputedStyle(label).maxWidth)?.[1] ?? "",
+  );
+  return Math.min(
+    label.scrollWidth,
+    Number.isFinite(maxWidth) ? maxWidth : Number.POSITIVE_INFINITY,
+  );
+}
+
+/** A wrapping part, such as the multi-model icon stack, may have clipped some of its children. */
+function providerModelPickerPartNaturalWidth(part: HTMLElement): number {
+  if (getComputedStyle(part).flexWrap !== "wrap") return elementOuterWidth(part);
+  return Array.from(part.children).reduce(
+    (sum, child) => sum + (child instanceof HTMLElement ? elementOuterWidth(child) : 0),
+    0,
+  );
+}
+
 function providerModelPickerNaturalWidth(picker: HTMLElement): number {
   const renderedWidth = picker.getBoundingClientRect().width;
   if (renderedWidth === 0) return 0;
   const style = getComputedStyle(picker);
+  let naturalWidth = renderedWidth;
   const label = picker.querySelector<HTMLElement>('[data-chat-provider-model-picker-label="true"]');
-  const labelIsCollapsed = label?.clientWidth === 0 && getComputedStyle(label).flexGrow === "0";
-  // A label with its own max width, such as a long model name, never grows past it.
-  const labelMaxWidth = label ? Number.parseFloat(getComputedStyle(label).maxWidth) : Number.NaN;
-  const hiddenLabelWidth =
-    label && !labelIsCollapsed
-      ? Math.max(
-          0,
-          Math.min(
-            label.scrollWidth,
-            Number.isFinite(labelMaxWidth) ? labelMaxWidth : Number.POSITIVE_INFINITY,
-          ) - label.clientWidth,
-        )
-      : 0;
+  const content = label?.parentElement;
+  // Sum the parts, since those that do not fit have wrapped onto the content's clipped line.
+  if (label && content) {
+    const parts = Array.from(content.children).flatMap((child) =>
+      getComputedStyle(child).display === "contents" ? Array.from(child.children) : [child],
+    );
+    const gap = Number.parseFloat(getComputedStyle(content).columnGap) || 0;
+    const partsWidth = parts.reduce(
+      (sum, part) =>
+        sum +
+        (part === label
+          ? providerModelPickerLabelNaturalWidth(label)
+          : part instanceof HTMLElement
+            ? providerModelPickerPartNaturalWidth(part)
+            : part.getBoundingClientRect().width),
+      gap * Math.max(0, parts.length - 1),
+    );
+    naturalWidth += partsWidth - content.getBoundingClientRect().width;
+  }
+  const minWidth = Number.parseFloat(style.minWidth) || 0;
   const maxWidth = Number.parseFloat(style.maxWidth);
-  const naturalWidth = Math.min(
-    renderedWidth + hiddenLabelWidth,
-    Number.isFinite(maxWidth) ? maxWidth : Number.POSITIVE_INFINITY,
+  return (
+    Math.min(
+      Math.max(naturalWidth, minWidth),
+      Number.isFinite(maxWidth) ? maxWidth : Number.POSITIVE_INFINITY,
+    ) + elementInlineMarginWidth(picker)
   );
-  return naturalWidth + elementInlineMarginWidth(picker);
 }
 
 function providerModelPickerMinimumWidth(picker: HTMLElement): number {

@@ -1,14 +1,19 @@
+import { useAtomValue } from "@effect/atom-react";
+import { workspaceOfFolder } from "@t3tools/client-runtime/state/chat-workspaces";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ProjectReadFileResult } from "@t3tools/contracts";
-import { DEFAULT_SERVER_SETTINGS, T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 
-import { m } from "../../i18n/messages";
+import { useMessages } from "gt-react-native";
+
+import { chatWorkspaceEnvironment } from "../../state/chatWorkspaces";
 import { useEnvironmentServerConfig } from "../../state/entities";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { useProjectHasThreads } from "../../state/project-has-threads";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
@@ -21,6 +26,7 @@ import { environmentSession } from "../../state/session";
  * Every read is a shared per-environment or per-project atom.
  */
 export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
+  const m = useMessages();
   const serverConfig = useEnvironmentServerConfig(project?.environmentId ?? null);
   const isScratch =
     project !== null && isScratchProject(project, serverConfig?.scratchWorkspaceRoot);
@@ -28,11 +34,11 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
   const fileAccessSession = useEnvironmentQuery(
     hasWorkspace ? environmentSession.sessionStateAtom(project.environmentId) : null,
   );
-  const fileEnvironment = useEnvironmentPresentation(project?.environmentId ?? null);
+  const fileEnvironment = useEnvironmentConnection(project?.environmentId ?? null);
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.presentation?.connection ?? null,
+      connection: fileEnvironment.connection,
       session: fileAccessSession.data,
       sessionError: fileAccessSession.error,
     },
@@ -63,23 +69,44 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     t3ProjectFile,
   );
   const projectHasThreads = useProjectHasThreads(project);
+  // The project folder belongs to its workspace, so other threads start beside it.
+  const projectRootIsWorkspace =
+    useAtomValue(
+      chatWorkspaceEnvironment.workspacesAtom,
+      (workspaces) =>
+        project !== null &&
+        workspaceOfFolder(workspaces, {
+          environmentId: project.environmentId,
+          projectId: project.id,
+          worktreePath: null,
+        }) !== null,
+    ) && !isScratch;
   const defaultWorkspaceMode = isScratch
     ? "local"
-    : resolveNewThreadEnvMode({
-        projectSettings,
-        workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: serverConfig?.newProjectsRoot,
-        projectHasThreads,
-      });
+    : projectRootIsWorkspace
+      ? "worktree"
+      : resolveNewThreadEnvMode({
+          projectSettings,
+          workspaceRoot: project?.workspaceRoot ?? null,
+          newProjectsRoot: serverConfig?.newProjectsRoot,
+          projectHasThreads,
+        });
   // While t3.json loads, the environment default is provisional; t3.json may replace it.
   const defaultWorkspaceModeSettled =
+    projectRootIsWorkspace ||
     projectSettings.sources.defaultThreadEnvMode !== "environment" ||
     (!t3ProjectFileQuery.isPending && !fileAccessPending);
+  const retryFailedProjectFile = () => {
+    if (t3ProjectFileQuery.error !== null && !t3ProjectFileQuery.isPending) {
+      t3ProjectFileQuery.refresh();
+    }
+  };
   return {
     serverConfig,
     isScratch,
     projectSettings,
     defaultWorkspaceMode,
     defaultWorkspaceModeSettled,
+    retryFailedProjectFile,
   };
 }

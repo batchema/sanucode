@@ -9,7 +9,7 @@ import {
   type RichDocMap,
   serializeEditorDoc,
   serializeSelection,
-} from "~/composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   clampNormalCursor,
   registerText,
@@ -18,6 +18,7 @@ import {
   type VimOutcome,
   type VimState,
   vimEscape,
+  vimKey,
   vimNormalKey,
 } from "~/composer-vim";
 
@@ -116,14 +117,6 @@ export interface ComposerVimContext {
 function consume(event: KeyboardEvent): void {
   event.preventDefault();
   event.stopPropagation();
-}
-
-function engineKey(event: KeyboardEvent): string | null {
-  if (event.metaKey) return null;
-  if (event.ctrlKey) return !event.altKey && event.key.toLowerCase() === "r" ? "<C-r>" : null;
-  if (event.key === "Backspace") return "<BS>";
-  if (event.key === "Delete") return "<Del>";
-  return event.key.length === 1 ? event.key : null;
 }
 
 function selectFlat(view: EditorView, offset: number) {
@@ -229,7 +222,7 @@ export function handleComposerVimKeyDown(
     consume(event);
     return true;
   }
-  const key = engineKey(event);
+  const key = vimKey(event);
   if (key === null) return false;
   consume(event);
   const map = serializeEditorDoc(view.state.doc);

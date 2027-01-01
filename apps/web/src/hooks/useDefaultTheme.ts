@@ -1,7 +1,10 @@
+import { sidebarRowLayoutEditedAt } from "@t3tools/client-runtime/thread-row-layout";
+
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
+import { getClientSettings } from "./useSettings";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "t3code:default-theme-applied:v2:";
@@ -32,7 +35,7 @@ export function defaultThemeToApply(input: {
 }
 
 /** A single-appearance theme sets its own mode unless a mode was set with it or after it. */
-export function themeSetsOwnMode(input: {
+function themeSetsOwnMode(input: {
   readonly defaultThemeSetAt: string;
   readonly defaultAppearance: string;
   readonly defaultAppearanceSetAt: string;
@@ -50,10 +53,13 @@ function readAppliedGeneration(storageKey: string): string | null {
   }
 }
 
-function writeAppliedGeneration(storageKey: string, generation: string): void {
+function writeAppliedGeneration(storageKey: string, generation: string): boolean {
   try {
     window.localStorage.setItem(storageKey, generation);
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function adoptDefaultTheme(): void {
@@ -87,8 +93,8 @@ function adoptDefaultTheme(): void {
 }
 
 /** Like the theme, the environment's mode applies once per set, then local choices win. */
-function adoptDefaultAppearance(): void {
-  if (typeof window === "undefined") return;
+function adoptDefaultAppearance(): boolean {
+  if (typeof window === "undefined") return true;
   const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
@@ -100,13 +106,23 @@ function adoptDefaultAppearance(): void {
     appliedGeneration: readAppliedGeneration(storageKey),
     resolves: true,
   });
-  if (generation === null || defaultAppearance === "") return;
-  if (setAppearanceMode(defaultAppearance)) writeAppliedGeneration(storageKey, generation);
+  if (generation === null || defaultAppearance === "") return true;
+  return setAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation);
+}
+
+/** The time to store with a layout edited or reset in this client's Settings. */
+export function localSidebarRowLayoutSetAt(): string {
+  return sidebarRowLayoutEditedAt(
+    getClientSettings().sidebarRowLayoutSetAt,
+    new Date().toISOString(),
+  );
 }
 
 function adoptDefaults(): void {
+  // Mode first, so a newer single-appearance theme can still set its own mode
+  // and the stock theme keeps the adopted mode rather than the one before it.
+  if (!adoptDefaultAppearance()) return;
   adoptDefaultTheme();
-  adoptDefaultAppearance();
 }
 
 /**

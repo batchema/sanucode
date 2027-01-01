@@ -4,6 +4,8 @@ export type NewTaskDraftRouteParams = {
   readonly projectId?: string | string[];
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  /** Starts a chat of this workspace, in its folder: the project's, or `worktreePath`. */
+  readonly workspaceId?: string;
   readonly title?: string | string[];
   readonly cloning?: string | string[];
   readonly draftId?: string | string[];
@@ -36,6 +38,7 @@ export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
     first(draft.projectId),
     draft.branch ?? null,
     draft.worktreePath ?? null,
+    draft.workspaceId ?? null,
     first(draft.incomingShareId),
   ]);
 }

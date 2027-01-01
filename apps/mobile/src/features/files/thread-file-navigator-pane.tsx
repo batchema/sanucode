@@ -1,6 +1,8 @@
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { environmentSession } from "../../state/session";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectEntryChange } from "@t3tools/contracts/project";
 import { AppBar } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useGT, useMessages } from "gt-react-native";
@@ -8,10 +10,11 @@ import { useState } from "react";
 import { SheetPane } from "../../components/ui/SheetPane";
 
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
+import { useProjectEntryActions } from "./useProjectEntryActions";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 
 export function ThreadFileNavigatorPane(props: {
@@ -20,6 +23,9 @@ export function ThreadFileNavigatorPane(props: {
   readonly projectName: string;
   readonly selectedPath: string | null;
   readonly onSelectFile: (path: string) => void;
+  /** A folder outside the project, where entries cannot change. */
+  readonly hostFolder?: boolean;
+  readonly onEntryChange?: (change: ProjectEntryChange) => void;
 }) {
   const gt = useGT();
   const workspaceKey = JSON.stringify([props.environmentId, props.cwd]);
@@ -32,11 +38,11 @@ export function ThreadFileNavigatorPane(props: {
   const fileAccessSession = useEnvironmentQuery(
     environmentSession.sessionStateAtom(props.environmentId),
   );
-  const fileEnvironment = useEnvironmentPresentation(props.environmentId);
+  const fileEnvironment = useEnvironmentConnection(props.environmentId);
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.presentation?.connection ?? null,
+      connection: fileEnvironment.connection,
       session: fileAccessSession.data,
       sessionError: fileAccessSession.error,
     },
@@ -48,11 +54,25 @@ export function ThreadFileNavigatorPane(props: {
     cwd: canReadFiles ? props.cwd : null,
     searchQuery,
   });
+  const entryActions = useProjectEntryActions({
+    environmentId: props.environmentId,
+    cwd: canReadFiles ? props.cwd : null,
+    projectName: props.projectName,
+    hostFolder: props.hostFolder,
+    onChange: (change) => {
+      entriesQuery.followChange(change);
+      props.onEntryChange?.(change);
+      if (change._tag === "createFile") {
+        entriesQuery.selectPath(change.relativePath);
+        props.onSelectFile(change.relativePath);
+      }
+    },
+  });
   const handlePreviewFile = (relativePath: string) => {
     preloadWorkspaceFileContents({
       cwd: props.cwd,
       environmentId: props.environmentId,
-      relativePath,
+      relativePath: projectPanelPath(relativePath),
       theme: highlightTheme,
     });
   };
@@ -70,7 +90,7 @@ export function ThreadFileNavigatorPane(props: {
           ? entriesQuery.error
           : fileAccess.isPending
             ? null
-            : (fileAccess.error ?? gt("This connection cannot read host files."))
+            : (fileAccess.error ?? gt`This connection cannot read host files.`)
       }
       isPending={fileAccess.isPending || entriesQuery.isPending}
       isRefreshing={entriesQuery.isRefreshing}
@@ -84,22 +104,26 @@ export function ThreadFileNavigatorPane(props: {
         entriesQuery.selectPath(path);
         props.onSelectFile(path);
       }}
+      entryActions={entryActions}
     />
   );
 
   return (
     <SheetPane>
       <AppBar
-        title={gt("Files", { $context: "screen title, workspace files" })}
+        title={gt({ context: "screen title, workspace files" })`Files`}
         subtitle={props.projectName}
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,
-          placeholder: gt("Search files"),
+          placeholder: gt`Search files`,
         }}
-        refresh={{ accessibilityLabel: gt("Refresh files"), onPress: entriesQuery.refresh }}
+        refresh={{ accessibilityLabel: gt`Refresh files`, onPress: entriesQuery.refresh }}
+        menus={entryActions ? [entryActions.newEntryMenu] : undefined}
       />
-      <ScreenContent insetHorizontal>{fileTree}</ScreenContent>
+      <ScreenContent insetHorizontal avoidsKeyboard>
+        {fileTree}
+      </ScreenContent>
     </SheetPane>
   );
 }

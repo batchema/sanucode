@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -6,21 +6,30 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+} from "@t3tools/contracts/filesystem";
+import type {
+  ProjectChangeEntryInput,
+  ProjectChangeEntryResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -30,12 +39,36 @@ import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
+// A file that was opened below the read limit can grow past it while somebody types.
+const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
+// Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
+// libuv pool thread until the OS answers; no timeout or interruption frees it. Two lanes leave half of
+// the default four-thread pool to the rest of the server.
+const FILE_READ_LANES = 2;
+const FILE_READ_TIMEOUT = "10 seconds";
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {
   const name = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
   return name === ".GIT" || name === "GIT~1";
 };
+
+// Windows' native realpath fails with UNKNOWN on some FUSE drives (rclone over WinFsp)
+// whose files open fine; Node's JS realpath walks the path with lstat and resolves them.
+const realpathWithFallback = (target: string) =>
+  NodeFSP.realpath(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw error;
+    return new Promise<string>((resolve, reject) =>
+      NodeFS.realpath(target, (cause, resolved) => (cause ? reject(cause) : resolve(resolved))),
+    );
+  });
+
+export const Realpath = Context.Reference<(target: string) => Promise<string>>(
+  "t3/workspace/WorkspaceFileSystem/Realpath",
+  {
+    defaultValue: () => realpathWithFallback,
+  },
+);
 
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
@@ -53,6 +86,8 @@ export class WorkspaceFileSystemOperationError extends Schema.TaggedError<Worksp
       "close",
       "make-directory",
       "write-file",
+      "rename",
+      "remove",
     ]),
     cause: Schema.Defect(),
   },
@@ -102,6 +137,45 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
+export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
+  "WorkspaceFileChangedError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Workspace file '${this.relativePath}' in '${this.workspaceRoot}' changed on disk and was not written: ${this.resolvedPath}`;
+  }
+}
+
+export class WorkspaceEntryExistsError extends Schema.TaggedError<WorkspaceEntryExistsError>()(
+  "WorkspaceEntryExistsError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `'${this.relativePath}' already exists in '${this.workspaceRoot}'.`;
+  }
+}
+
+export class WorkspaceEntryNotFoundError extends Schema.TaggedError<WorkspaceEntryNotFoundError>()(
+  "WorkspaceEntryNotFoundError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `'${this.relativePath}' no longer exists in '${this.workspaceRoot}'.`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
@@ -129,6 +203,18 @@ export class WorkspaceFileSystem extends Context.Service<
     ) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
+      | WorkspaceFileChangedError
+      | WorkspacePaths.WorkspacePathOutsideRootError
+      | KnownWorkspaces.UnknownWorkspaceError
+    >;
+    /** Creates, renames or deletes an entry inside a known workspace, never the root or Git's folder. */
+    readonly changeEntry: (
+      input: ProjectChangeEntryInput,
+    ) => Effect.Effect<
+      ProjectChangeEntryResult,
+      | WorkspaceFileSystemError
+      | WorkspaceEntryExistsError
+      | WorkspaceEntryNotFoundError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
@@ -171,6 +257,17 @@ export const make = Effect.gen(function* () {
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
+  const readLanes = yield* Semaphore.make(FILE_READ_LANES);
+
+  // The read runs detached, so one the caller stopped waiting for keeps its lane until the OS call returns.
+  const inReadLane = <A, E>(read: Effect.Effect<A, E>) =>
+    Effect.uninterruptibleMask((restore) =>
+      restore(readLanes.take(1)).pipe(
+        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, readLanes.release(1)))),
+        Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
+      ),
+    ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
+
   const metadataForPath = Effect.fnUntraced(function* (requestedPath: string) {
     const expandedPath = expandHomePath(
       yield* toHostPath(requestedPath),
@@ -186,23 +283,25 @@ export const make = Effect.gen(function* () {
     if (stat.value.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
     if (path.extname(expandedPath) === "" && stat.value.size > 0) {
-      mimeType = yield* Effect.tryPromise({
-        try: async () => {
-          const handle = await NodeFSP.open(
-            expandedPath,
-            NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
-          );
-          try {
-            if (!(await handle.stat()).isFile()) return undefined;
-            const buffer = Buffer.alloc(512);
-            const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-            return fileHeaderMimeType(buffer.subarray(0, bytesRead));
-          } finally {
-            await handle.close();
-          }
-        },
-        catch: () => undefined,
-      }).pipe(Effect.orElseSucceed(() => undefined));
+      mimeType = yield* inReadLane(
+        Effect.tryPromise({
+          try: async () => {
+            const handle = await NodeFSP.open(
+              expandedPath,
+              NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
+            );
+            try {
+              if (!(await handle.stat()).isFile()) return undefined;
+              const buffer = Buffer.alloc(512);
+              const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+              return fileHeaderMimeType(buffer.subarray(0, bytesRead));
+            } finally {
+              await handle.close();
+            }
+          },
+          catch: () => undefined,
+        }),
+      ).pipe(Effect.orElseSucceed(() => undefined));
     }
     return {
       kind: "file",
@@ -251,14 +350,15 @@ export const make = Effect.gen(function* () {
   };
 
   /**
-   * Workspace-relative paths must stay inside the root, symlinks included. An
-   * absolute or `~/` path reads a host file in place, such as a report an agent
-   * wrote to a temp directory; it gets no root check. A network path does, since
-   * Windows signs in to its host with the user's NTLM credentials.
+   * `filesystem:read` covers the whole OS account, so a workspace-relative path
+   * may follow a link out of the root, and an absolute or `~/` path reads a host
+   * file in place. A network path must stay inside the root, since Windows signs
+   * in to its host with the user's NTLM credentials.
    */
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
     input: ProjectReadFileInput,
   ) {
+    const resolveRealpath = yield* Realpath;
     const requestedPath = input.relativePath;
     const hostPath =
       requestedPath.startsWith("~/") || requestedPath.startsWith("~\\")
@@ -279,7 +379,7 @@ export const make = Effect.gen(function* () {
       // Others keep POSIX `link/..` semantics, which resolving first would change.
       const absolutePath = isNetworkPath(hostPath) ? path.resolve(hostPath) : hostPath;
       const realTargetPath = yield* Effect.tryPromise({
-        try: () => NodeFSP.realpath(absolutePath),
+        try: () => resolveRealpath(absolutePath),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -296,7 +396,7 @@ export const make = Effect.gen(function* () {
           () => Effect.succeed(null),
         ),
       );
-      return { relativePath: requestedPath, realTargetPath };
+      return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
     }
 
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
@@ -305,7 +405,7 @@ export const make = Effect.gen(function* () {
     });
 
     const realWorkspaceRoot = yield* Effect.tryPromise({
-      try: () => NodeFSP.realpath(path.resolve(input.cwd)),
+      try: () => resolveRealpath(path.resolve(input.cwd)),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -324,7 +424,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (realWorkspaceRoot === null) {
-      return { relativePath: target.relativePath, realTargetPath: null };
+      return { relativePath: target.relativePath, realTargetPath: null, outsideRoot: false };
     }
     const resolved = yield* Effect.tryPromise({
       try: async () => {
@@ -333,7 +433,7 @@ export const make = Effect.gen(function* () {
           try {
             return {
               realTargetPath: path.join(
-                await NodeFSP.realpath(candidate),
+                await resolveRealpath(candidate),
                 path.relative(candidate, target.absolutePath),
               ),
               exists: candidate === target.absolutePath,
@@ -366,7 +466,9 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     });
-    if (!isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath)) {
+    // A link out of the workspace reads like an absolute path would; writes still refuse it.
+    const outsideRoot = !isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath);
+    if (outsideRoot && isNetworkPath(resolved.realTargetPath)) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
@@ -377,13 +479,15 @@ export const make = Effect.gen(function* () {
     return {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
+      outsideRoot,
     };
   });
 
-  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
-    "WorkspaceFileSystem.readFile",
-  )(function* (input) {
-    const target = yield* resolveReadTarget(input);
+  const readTarget = Effect.fn("WorkspaceFileSystem.readTarget")(function* (
+    input: ProjectReadFileInput,
+    target: Effect.Success<ReturnType<typeof resolveReadTarget>>,
+    maxBytes: number,
+  ) {
     const absentResult = {
       relativePath: target.relativePath,
       contents: "",
@@ -400,7 +504,7 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    return yield* Effect.acquireUseRelease(
+    const read = Effect.acquireUseRelease(
       Effect.tryPromise({
         // Non-blocking opens prevent FIFO hangs before stat rejects them; Windows lacks the flag.
         try: () =>
@@ -447,7 +551,7 @@ export const make = Effect.gen(function* () {
             });
           }
 
-          const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
+          const bytesToRead = Math.min(stat.size, maxBytes);
           const buffer = Buffer.alloc(bytesToRead);
           let offset = 0;
           while (offset < bytesToRead) {
@@ -467,7 +571,7 @@ export const make = Effect.gen(function* () {
             offset += bytesRead;
           }
           const fileBytes = buffer.subarray(0, offset);
-          const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
+          const truncated = stat.size > maxBytes;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
@@ -482,7 +586,13 @@ export const make = Effect.gen(function* () {
               new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
-          return { relativePath: target.relativePath, contents, byteLength: stat.size, truncated };
+          return {
+            relativePath: target.relativePath,
+            contents,
+            byteLength: truncated ? stat.size : offset,
+            truncated,
+            ...(target.outsideRoot ? { readOnly: true } : {}),
+          };
         }),
       (handle) =>
         handle === null
@@ -500,12 +610,35 @@ export const make = Effect.gen(function* () {
                 }),
             }),
     );
+    return yield* inReadLane(read).pipe(
+      Effect.catchTags({
+        TimeoutError: (cause) =>
+          Effect.fail(
+            new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: realTargetPath,
+              operation: "read",
+              cause,
+            }),
+          ),
+      }),
+    );
+  });
+
+  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
+    "WorkspaceFileSystem.readFile",
+  )(function* (input) {
+    const target = yield* resolveReadTarget(input);
+    return yield* readTarget(input, target, PROJECT_READ_FILE_MAX_BYTES);
   });
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
-  const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
-    input: ProjectWriteFileInput,
-  ) {
+  const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (input: {
+    readonly cwd: string;
+    readonly relativePath: string;
+  }) {
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -581,24 +714,46 @@ export const make = Effect.gen(function* () {
         resolvedPath: realTargetPath,
       });
     }
-    return { relativePath: target.relativePath, realTargetPath };
+    return { relativePath: target.relativePath, realTargetPath, realWorkspaceRoot };
   });
 
-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
-    yield* knownWorkspaces.assertContains(input.cwd);
-    const target = yield* resolveWriteTarget(input);
+  const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
+    input: ProjectWriteFileInput,
+    target: { readonly relativePath: string; readonly realTargetPath: string },
+    replacesFile: boolean,
+  ) {
     const realTargetPath = target.realTargetPath;
-    const replacesFile = yield* fileSystem
-      .exists(realTargetPath)
-      .pipe(Effect.orElseSucceed(() => false));
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
       replacesFile &&
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
+
+    if (input.ifRevisions !== undefined) {
+      // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+      const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
+      const expected = yield* readTarget(
+        { ...input, allowMissing: true },
+        { ...target, outsideRoot: false },
+        SAVE_COMPARE_MAX_BYTES,
+      ).pipe(
+        Effect.map(
+          (disk: ProjectReadFileResult) =>
+            disk.exists !== false &&
+            !disk.truncated &&
+            accepted.includes(fileContentRevision(disk.contents)),
+        ),
+        Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
+      );
+      if (!expected) {
+        return yield* new WorkspaceFileChangedError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: realTargetPath,
+        });
+      }
+    }
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
       Effect.mapError(
@@ -632,7 +787,8 @@ export const make = Effect.gen(function* () {
           operation: "write-file",
           cause,
         }),
-    });
+      // An interrupted write goes on in the OS, so the lock is kept until it is done.
+    }).pipe(Effect.uninterruptible);
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.
@@ -642,7 +798,224 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  // One at a time per file: two saves made from the same text must not both replace it. Hard links
+  // are one file under several paths, so those saves also take turns on the inode. The path lock
+  // always comes first, so the two cannot deadlock.
+  const writeLocks = yield* KeyedLock.make<string>();
+  const inodeLocks = yield* KeyedLock.make<string>();
+  const saveTarget = Effect.fn("WorkspaceFileSystem.saveTarget")(function* (
+    input: ProjectWriteFileInput,
+    target: { readonly relativePath: string; readonly realTargetPath: string },
+  ) {
+    const info = yield* fileSystem.stat(target.realTargetPath).pipe(Effect.option);
+    const write = writeTarget(input, target, Option.isSome(info));
+    if (Option.isNone(info)) return yield* write;
+    const { dev, ino, nlink } = info.value;
+    if (Option.isNone(ino) || Option.getOrElse(nlink, () => 1n) <= 1n) return yield* write;
+    return yield* inodeLocks.withLock(`${dev}:${ino.value}`, write);
+  });
+  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const target = yield* resolveWriteTarget(input);
+    const save = writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
+    // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
+    // write starts, its interrupt still stops the save.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.forkDetach(save).pipe(
+        Effect.flatMap((fiber) =>
+          restore(Fiber.join(fiber)).pipe(
+            Effect.onInterrupt(() => Effect.forkDetach(Fiber.interrupt(fiber))),
+          ),
+        ),
+      ),
+    );
+  });
+
+  /**
+   * The entry itself rather than what it links to: its parent is resolved like a write target, and
+   * its own name is kept, so a link, even a broken one or one that leaves the project, is renamed
+   * or deleted in place.
+   */
+  const resolveEntry = Effect.fn("WorkspaceFileSystem.resolveEntry")(function* (
+    cwd: string,
+    relativePath: string,
+  ) {
+    const target = yield* workspacePaths.resolveRelativePathWithinRoot({
+      workspaceRoot: cwd,
+      relativePath,
+    });
+    const segments = target.relativePath.split("/");
+    const name = segments.at(-1) ?? "";
+    const parent =
+      segments.length > 1
+        ? yield* resolveWriteTarget({ cwd, relativePath: segments.slice(0, -1).join("/") })
+        : {
+            realTargetPath: yield* Effect.tryPromise({
+              try: () => NodeFSP.realpath(path.resolve(cwd)),
+              catch: (cause) =>
+                new WorkspaceFileSystemOperationError({
+                  workspaceRoot: cwd,
+                  relativePath,
+                  resolvedPath: target.absolutePath,
+                  operationPath: cwd,
+                  operation: "realpath-workspace-root",
+                  cause,
+                }),
+            }),
+          };
+    const entryPath = path.join(parent.realTargetPath, name);
+    const inGitFolder = yield* Effect.tryPromise({
+      try: () => isInGitFolder(entryPath),
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: cwd,
+          relativePath,
+          resolvedPath: entryPath,
+          operationPath: entryPath,
+          operation: "stat",
+          cause,
+        }),
+    });
+    if (isGitMetadataName(name) || inGitFolder) {
+      return yield* new WorkspaceFilePathEscapeError({
+        workspaceRoot: cwd,
+        relativePath,
+        resolvedWorkspaceRoot: path.resolve(cwd),
+        resolvedPath: entryPath,
+      });
+    }
+    return { relativePath: target.relativePath, entryPath };
+  });
+
+  // One change at a time per project, so two renames cannot both claim a free name.
+  const entryLocks = yield* KeyedLock.make<string>();
+  const changeEntry: WorkspaceFileSystem["Service"]["changeEntry"] = Effect.fn(
+    "WorkspaceFileSystem.changeEntry",
+  )(function* ({ cwd, change }) {
+    yield* knownWorkspaces.assertContains(cwd);
+    const source = yield* resolveEntry(cwd, change.relativePath);
+    const destination =
+      change._tag === "rename" ? yield* resolveEntry(cwd, change.newRelativePath) : source;
+    const fail =
+      (
+        operation: WorkspaceFileSystemOperationError["operation"],
+        operationPath: string,
+        relativePath = source.relativePath,
+      ) =>
+      (cause: unknown) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: cwd,
+          relativePath,
+          resolvedPath: operationPath,
+          operationPath,
+          operation,
+          cause,
+        });
+    const exists = (entry: typeof source) =>
+      new WorkspaceEntryExistsError({
+        workspaceRoot: cwd,
+        relativePath: entry.relativePath,
+        resolvedPath: entry.entryPath,
+      });
+    const missing = () =>
+      new WorkspaceEntryNotFoundError({
+        workspaceRoot: cwd,
+        relativePath: source.relativePath,
+        resolvedPath: source.entryPath,
+      });
+    // Another change can win the race between a check and the call, so its codes count too.
+    const failAs =
+      (operation: WorkspaceFileSystemOperationError["operation"], operationPath: string) =>
+      (cause: unknown) => {
+        const code = (cause as NodeJS.ErrnoException).code;
+        if (code === "EEXIST" || code === "ENOTEMPTY") return exists(destination);
+        if (code === "ENOENT" && operation !== "make-directory") return missing();
+        return fail(operation, operationPath)(cause);
+      };
+    const lstat = (entry: typeof source) =>
+      Effect.tryPromise({
+        try: () =>
+          NodeFSP.lstat(entry.entryPath).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+            throw error;
+          }),
+        catch: fail("stat", entry.entryPath, entry.relativePath),
+      });
+    const makeParent = (entry: typeof source) =>
+      Effect.tryPromise({
+        try: () => NodeFSP.mkdir(path.dirname(entry.entryPath), { recursive: true }),
+        catch: fail("make-directory", path.dirname(entry.entryPath), entry.relativePath),
+      });
+
+    const apply = Effect.gen(function* () {
+      switch (change._tag) {
+        case "createFile":
+        case "createFolder": {
+          yield* makeParent(source);
+          yield* change._tag === "createFile"
+            ? Effect.tryPromise({
+                try: () =>
+                  NodeFSP.writeFile(source.entryPath, "", {
+                    flag:
+                      NodeFS.constants.O_WRONLY |
+                      NodeFS.constants.O_CREAT |
+                      NodeFS.constants.O_EXCL |
+                      (NodeFS.constants.O_NOFOLLOW ?? 0),
+                  }),
+                catch: failAs("write-file", source.entryPath),
+              })
+            : Effect.tryPromise({
+                try: () => NodeFSP.mkdir(source.entryPath),
+                catch: failAs("make-directory", source.entryPath),
+              });
+          return;
+        }
+        case "rename": {
+          if (destination.entryPath === source.entryPath) return;
+          if (destination.entryPath.startsWith(source.entryPath + path.sep)) {
+            return yield* fail(
+              "rename",
+              source.entryPath,
+            )(new Error("A folder cannot move into itself."));
+          }
+          const from = yield* lstat(source);
+          if (from === null) return yield* missing();
+          const to = yield* lstat(destination);
+          // Only a case change on a case-insensitive disk finds the entry itself at its new name.
+          const caseOnly =
+            to !== null &&
+            from.ino !== 0 &&
+            to.dev === from.dev &&
+            to.ino === from.ino &&
+            path.dirname(source.entryPath) === path.dirname(destination.entryPath) &&
+            path.basename(source.entryPath).toLowerCase() ===
+              path.basename(destination.entryPath).toLowerCase();
+          if (to !== null && !caseOnly) return yield* exists(destination);
+          yield* makeParent(destination);
+          yield* Effect.tryPromise({
+            try: () => NodeFSP.rename(source.entryPath, destination.entryPath),
+            catch: failAs("rename", source.entryPath),
+          });
+          return;
+        }
+        case "delete": {
+          if ((yield* lstat(source)) === null) return yield* missing();
+          // rm takes a link away without following it.
+          yield* Effect.tryPromise({
+            try: () => NodeFSP.rm(source.entryPath, { recursive: true }),
+            catch: failAs("remove", source.entryPath),
+          });
+        }
+      }
+    });
+    yield* entryLocks.withLock(path.resolve(cwd), apply);
+    yield* workspaceEntries.refresh(cwd);
+    return { relativePath: destination.relativePath };
+  });
+
+  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, changeEntry });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

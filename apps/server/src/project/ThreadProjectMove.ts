@@ -1,22 +1,26 @@
 import {
   CommandId,
   EventId,
+  type ProjectId,
+  type ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isProviderNativeSubagentThread,
-  isRuntimeModeAbove,
-  type ModelSelection,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  type ProviderInstanceId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type ProjectExportThreadResult,
   type ProjectFinishThreadMoveInput,
-  type ProjectId,
   type ProjectImportThreadInput,
   type ProjectImportThreadResult,
-  type ThreadId,
   type ThreadMoveBundle,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { threadMoveLeftBehindList, threadMoveNotice } from "@t3tools/shared/threadMove";
@@ -37,9 +41,10 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { messageEvents } from "./AgentSessionImporter.ts";
+import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as ThreadWorkspaceService from "./ThreadWorkspaceService.ts";
 
 const MOVE_EVENT_PREFIX = "thread-machine-move";
 const TOO_LARGE = "This conversation is too large to move.";
@@ -61,6 +66,10 @@ export function movedModelSelection(input: {
 /** Imports hold bundles to the transcript export's budget, which exports already pass. */
 export function threadMoveBundleFits(bundle: ThreadMoveBundle, maxBytes: number): boolean {
   return Buffer.byteLength(JSON.stringify(bundle), "utf8") <= maxBytes;
+}
+
+function hasMachineHandoff(thread: OrchestrationV2AppThread): boolean {
+  return thread.handoff != null && thread.handoff.state !== "failed";
 }
 
 /** Changes when a run starts or any run, retries included, completes, so finish never archives work export missed. */
@@ -97,8 +106,8 @@ export class ThreadProjectMove extends Context.Service<
   ThreadProjectMove,
   {
     /**
-     * Moves an idle thread, with its scheduled tasks, into another project's root folder.
-     * Running it again finishes a partial move.
+     * Moves an idle thread, with its scheduled tasks, into another project's root folder, through
+     * the same workspace move as the thread menu. Running it again finishes a partial move.
      */
     readonly move: (input: {
       readonly threadId: ThreadId;
@@ -124,6 +133,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const workspaces = yield* ThreadWorkspaceService.ThreadWorkspaceService;
   const git = yield* GitWorkflowService.GitWorkflowService;
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
@@ -161,42 +171,15 @@ const make = Effect.gen(function* () {
           () => new ThreadProjectMoveError({ reason: "Thread not found." }),
         ),
       );
-      if (thread.projectId !== input.projectId) {
-        const branch = yield* git
-          .currentBranch(target.workspaceRoot)
-          .pipe(Effect.orElseSucceed(() => null));
-        yield* threads
-          .dispatch({
-            type: "thread.project.move",
-            commandId: CommandId.make(`thread-project-move:${yield* randomId}`),
-            threadId: input.threadId,
-            projectId: input.projectId,
-            branch,
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ThreadProjectMoveError({
-                  reason: userFacingDispatchErrorMessage(cause) ?? "Could not move the thread.",
-                  cause,
-                }),
-            ),
-          );
-      }
-      // Another move can commit before these writes, so follow the thread until a read matches.
-      const currentProject = threads.getThreadShell(input.threadId).pipe(
-        Effect.map((shell) => shell?.projectId ?? input.projectId),
-        Effect.mapError(fail("Could not read the thread.")),
-      );
-      let projectId = yield* currentProject;
-      while (true) {
-        yield* scheduledTasks
-          .moveThreadTasks({ threadIds: [input.threadId], projectId })
-          .pipe(Effect.mapError(fail("Moved the thread, but not its scheduled tasks. Try again.")));
-        const now = yield* currentProject;
-        if (now === projectId) break;
-        projectId = now;
-      }
+      yield* workspaces
+        .moveWorkspace({
+          threadId: input.threadId,
+          target: { type: "project", projectId: input.projectId },
+          keepWorkspaceIfSameProject: true,
+        })
+        .pipe(
+          Effect.mapError((cause) => new ThreadProjectMoveError({ reason: cause.reason, cause })),
+        );
       return {
         notice: threadMoveNotice({
           projectTitle: target.title,
@@ -216,6 +199,11 @@ const make = Effect.gen(function* () {
     if (isProviderNativeSubagentThread(records.thread)) {
       return yield* new ThreadProjectMoveError({
         reason: "Subagent threads stay with the thread that started them.",
+      });
+    }
+    if (hasMachineHandoff(records.thread)) {
+      return yield* new ThreadProjectMoveError({
+        reason: "This thread already has a machine handoff.",
       });
     }
     if (threadHasUnfinishedWork(records)) {
@@ -352,7 +340,7 @@ const make = Effect.gen(function* () {
         payload: thread,
       },
       ...input.bundle.messages.flatMap((message, index) =>
-        messageEvents({ prefix: MOVE_EVENT_PREFIX, threadId, index, message }),
+        importedMessageEvents({ prefix: MOVE_EVENT_PREFIX, threadId, index, message }),
       ),
       {
         id: EventId.make(noticeId),
@@ -382,7 +370,11 @@ const make = Effect.gen(function* () {
     const { thread, runs } = records;
     // A run can start between this check and the archive below; that window is a few
     // milliseconds, while the one this closes spans the whole confirmation and import.
-    if (threadRevision(runs) !== input.revision || threadHasUnfinishedWork(records)) {
+    if (
+      hasMachineHandoff(thread) ||
+      threadRevision(runs) !== input.revision ||
+      threadHasUnfinishedWork(records)
+    ) {
       return yield* new ThreadProjectMoveError({ reason: CHANGED });
     }
     const lastRun = runs.reduce<(typeof runs)[number] | undefined>(

@@ -2,17 +2,21 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { use } from "react";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { uuidv4 } from "../../../lib/uuid";
+import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
+import { selectedChatWorkspaceKey } from "../../chat-workspaces/chatWorkspaceParams";
 import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { openSettings } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
+import { readNewThreadProject } from "../../../state/new-thread-project";
 
 type Route = { readonly name: string; readonly params?: object };
 
@@ -48,18 +52,25 @@ export function WorkspaceThreadSidebar() {
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
+  const selectedWorkspace = useNavigationState((state) =>
+    selectedChatWorkspaceKey(state.routes.slice(0, state.index + 1)),
+  );
   const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
     selectDetail({ name: "Thread", params });
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
+  // A retained Android tab pane keeps this list mounted while another tab is shown.
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   return (
     <ThreadNavigationSidebar
       width={layout.listPaneWidth ?? 0}
-      visible={panes.primarySidebarVisible}
+      visible={panes.primarySidebarVisible && tabActive}
       onRequestVisibility={revealPrimarySidebar}
       selectedThreadKey={selectedThread}
+      selectedChatWorkspaceKey={selectedWorkspace}
       onOpenSettings={() => openWorkspaceTab("settings")}
       onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
-      onNewThreadInProject={(project: EnvironmentProject) =>
+      onNewThreadInProject={(folderProject: EnvironmentProject) => {
+        const project = readNewThreadProject(folderProject);
         selectThreadRoute({
           draft: {
             requestId: uuidv4(),
@@ -67,8 +78,8 @@ export function WorkspaceThreadSidebar() {
             projectId: String(project.id),
             title: project.title,
           },
-        })
-      }
+        });
+      }}
       onNewThreadOnBranch={(thread: EnvironmentThreadShell) =>
         selectThreadRoute({
           draft: {
@@ -87,6 +98,7 @@ export function WorkspaceThreadSidebar() {
           threadId: String(thread.id),
         })
       }
+      onOpenThread={selectThreadRoute}
       onOpenThreadPullRequests={openThreadPullRequests}
       onSearchQueryChange={setPrimarySidebarSearchQuery}
       searchQuery={primarySidebarSearchQuery}

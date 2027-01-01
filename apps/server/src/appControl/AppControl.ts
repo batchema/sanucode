@@ -3,8 +3,12 @@ import type {
   AppControlRequest,
   AppControlResponseInput,
   AppControlResult,
-  AuthSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/appControl";
+import type { AuthSessionId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -12,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
+
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -42,135 +46,145 @@ export class AppControl extends Context.Service<
     /** Registers a window; the commands sent to it arrive until the scope closes. */
     readonly connect: (
       client: AppControlClient,
-      focused: boolean,
     ) => Effect.Effect<Stream.Stream<AppControlRequest>, never, Scope.Scope>;
-    readonly reportFocus: (client: AppControlClient, focused: boolean) => Effect.Effect<void>;
+    readonly sent: (client: AppControlClient, origin: Origin) => Effect.Effect<void>;
+    readonly edited: (client: AppControlClient | undefined, origin: Origin) => Effect.Effect<void>;
     readonly respond: (
-      sessionId: AuthSessionId,
+      client: AppControlClient,
       response: AppControlResponseInput,
     ) => Effect.Effect<void>;
-    /** Runs an action in the window used most recently, returning what the window answered. */
+
     readonly run: (
       action: AppAction,
+      origin: Origin,
     ) => Effect.Effect<AppControlResult, AppControlNoWindowError | AppControlTimeoutError>;
   }
 >()("t3/appControl/AppControl") {}
 
+interface Origin {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+}
+
+export function messageOrigin(
+  command: OrchestrationV2Command,
+  events: readonly OrchestrationV2StoredEvent[],
+): Origin | undefined {
+  if (command.type === "message.dispatch" && !command.guestMessageId) return command;
+  if (command.type !== "runtime-request.respond" && command.type !== "queued-run.edit") return;
+  // Answers and queue edits carry the message ID in the committed events.
+  for (const { event } of events) {
+    if (
+      event.type === "message.updated" &&
+      event.threadId === command.threadId &&
+      event.payload.role === "user" &&
+      event.payload.createdBy === "user" &&
+      (event.payload.creationSource === "web" || event.payload.creationSource === "mobile")
+    )
+      return { threadId: command.threadId, messageId: event.payload.id };
+  }
+}
+
 interface Window {
-  readonly sessionId: AuthSessionId;
   readonly queue: Queue.Queue<AppControlRequest>;
-  readonly focusOrder: number;
+  readonly messages: Set<string>;
 }
 
 interface Pending {
-  readonly sessionId: AuthSessionId;
-  readonly deferred: Deferred.Deferred<AppControlResult>;
+  readonly window: Window;
+  readonly deferred: Deferred.Deferred<AppControlResult, AppControlNoWindowError>;
 }
 
-interface State {
-  readonly windows: ReadonlyMap<string, Window>;
-  readonly pending: ReadonlyMap<string, Pending>;
-  readonly focusSequence: number;
-}
-
-const windowKey = (client: AppControlClient) => `${client.sessionId}:${client.windowId}`;
+const originKey = ({ threadId, messageId }: Origin) => JSON.stringify([threadId, messageId]);
+const windowKey = (client: AppControlClient) => JSON.stringify([client.sessionId, client.windowId]);
 
 export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
-  const state = yield* Ref.make<State>({
-    windows: new Map(),
-    pending: new Map(),
-    focusSequence: 0,
-  });
+  const windows = new Map<string, Window>();
+  const pending = new Map<string, Pending>();
 
-  /** Marks a window as the one used most recently. */
-  const focusWindow = (current: State, key: string, window: Omit<Window, "focusOrder">): State => {
-    const focusSequence = current.focusSequence + 1;
-    const windows = new Map(current.windows).set(key, { ...window, focusOrder: focusSequence });
-    return { ...current, windows, focusSequence };
-  };
-
-  const connect: AppControl["Service"]["connect"] = (client, focused) =>
+  const connect: AppControl["Service"]["connect"] = (client) =>
     Effect.acquireRelease(
       Effect.gen(function* () {
-        const queue = yield* Queue.unbounded<AppControlRequest>();
-        const window = { sessionId: client.sessionId, queue };
-        // A window connecting in the background ranks below every window used before.
-        yield* Ref.update(state, (current) =>
-          focused
-            ? focusWindow(current, windowKey(client), window)
-            : {
-                ...current,
-                windows: new Map(current.windows).set(windowKey(client), {
-                  ...window,
-                  focusOrder: 0,
-                }),
-              },
-        );
-        return queue;
+        const queue = yield* Queue.dropping<AppControlRequest>(8);
+        const window: Window = { queue, messages: new Set() };
+        windows.set(windowKey(client), window);
+        return window;
       }),
-      (queue) =>
-        Ref.update(state, (current) => {
-          if (current.windows.get(windowKey(client))?.queue !== queue) return current;
-          const windows = new Map(current.windows);
-          windows.delete(windowKey(client));
-          return { ...current, windows };
+      (window) =>
+        Effect.gen(function* () {
+          if (windows.get(windowKey(client)) === window) windows.delete(windowKey(client));
+          for (const entry of pending.values()) {
+            if (entry.window === window)
+              yield* Deferred.fail(entry.deferred, new AppControlNoWindowError());
+          }
+          yield* Queue.shutdown(window.queue);
         }),
-    ).pipe(Effect.map((queue) => Stream.fromQueue(queue)));
+    ).pipe(
+      Effect.map((window) =>
+        Stream.fromQueue(window.queue).pipe(
+          Stream.filter((req) => pending.get(req.requestId)?.window === window),
+        ),
+      ),
+    );
 
-  const reportFocus: AppControl["Service"]["reportFocus"] = (client, focused) =>
-    Ref.update(state, (current) => {
-      const window = current.windows.get(windowKey(client));
-      return focused && window !== undefined
-        ? focusWindow(current, windowKey(client), window)
-        : current;
+  const sent: AppControl["Service"]["sent"] = (client, origin) =>
+    Effect.sync(() => {
+      const messages = windows.get(windowKey(client))?.messages;
+      if (!messages) return;
+      // Retain concurrent turns only on the socket that accepted the original send.
+      if (messages.size >= 256) {
+        const oldest = messages.values().next();
+        if (!oldest.done) messages.delete(oldest.value);
+      }
+      messages.add(originKey(origin));
+    });
+
+  const edited: AppControl["Service"]["edited"] = (client, origin) =>
+    Effect.sync(() => {
+      // An edit can revoke the original window's access, never grant it on another socket.
+      const editor = client && windows.get(windowKey(client));
+      const key = originKey(origin);
+      for (const window of windows.values()) {
+        if (window !== editor) window.messages.delete(key);
+      }
     });
 
   const respond: AppControl["Service"]["respond"] = Effect.fn("AppControl.respond")(
-    function* (sessionId, response) {
-      const pending = yield* Ref.get(state).pipe(
-        Effect.map((current) => current.pending.get(response.requestId)),
-      );
-      if (pending?.sessionId !== sessionId) return;
-      yield* Deferred.succeed(pending.deferred, response.result);
+    function* (client, response) {
+      const entry = pending.get(response.requestId);
+      if (!entry || entry.window !== windows.get(windowKey(client))) return;
+      yield* Deferred.succeed(entry.deferred, response.result);
     },
   );
 
-  const run: AppControl["Service"]["run"] = Effect.fn("AppControl.run")(function* (action) {
+  const run: AppControl["Service"]["run"] = Effect.fn("AppControl.run")(function* (action, origin) {
     const requestId = yield* random.uuidV4();
-    const deferred = yield* Deferred.make<AppControlResult>();
-    const target = yield* Ref.modify(state, (current) => {
-      const window = Array.from(current.windows.values()).reduce<Window | undefined>(
-        (latest, next) =>
-          latest === undefined || next.focusOrder > latest.focusOrder ? next : latest,
-        undefined,
-      );
-      if (window === undefined) return [undefined, current] as const;
-      const pending = new Map(current.pending).set(requestId, {
-        sessionId: window.sessionId,
-        deferred,
-      });
-      return [window, { ...current, pending }] as const;
-    });
-    if (target === undefined) return yield* new AppControlNoWindowError();
-    const removePending = Ref.update(state, (current) => {
-      const pending = new Map(current.pending);
-      pending.delete(requestId);
-      return { ...current, pending };
-    });
-    return yield* Queue.offer(target.queue, { requestId, action }).pipe(
-      Effect.andThen(Deferred.await(deferred).pipe(Effect.timeoutOption(RESPONSE_TIMEOUT))),
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(new AppControlTimeoutError()),
-          onSome: Effect.succeed,
-        }),
-      ),
-      Effect.ensuring(removePending),
+    const deferred = yield* Deferred.make<AppControlResult, AppControlNoWindowError>();
+    const key = originKey(origin);
+    const target = Array.from(windows.values()).find((w) => w.messages.has(key));
+    if (!target) return yield* new AppControlNoWindowError();
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => pending.set(requestId, { window: target, deferred })),
+      () =>
+        Queue.offer(target.queue, { requestId, action, originBound: true }).pipe(
+          Effect.flatMap((accepted) =>
+            accepted
+              ? Deferred.await(deferred).pipe(Effect.timeoutOption(RESPONSE_TIMEOUT))
+              : Effect.succeed(Option.none<AppControlResult>()),
+          ),
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail(new AppControlTimeoutError()),
+              onSome: Effect.succeed,
+            }),
+          ),
+        ),
+      () => Effect.sync(() => pending.delete(requestId)),
     );
   });
 
-  return AppControl.of({ connect, reportFocus, respond, run });
+  return AppControl.of({ connect, sent, edited, respond, run });
 });
 
 export const layer = Layer.effect(AppControl, make);

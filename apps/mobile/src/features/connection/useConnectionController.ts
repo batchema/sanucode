@@ -1,9 +1,12 @@
+import { setClientControl } from "@t3tools/client-runtime/rpc";
+import { saveMobilePreferences, mobilePreferencesAtom } from "../../state/preferences";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
@@ -45,6 +48,10 @@ export function useConnectionController() {
     environmentCatalog.setEnabled,
     "environment toggle",
   );
+  const setEnvironmentPinnedMutation = useAtomCommand(
+    environmentCatalog.setPinned,
+    "environment pin",
+  );
   const refreshRelayEnvironments = useAtomCommand(
     relayEnvironmentDiscovery.refresh,
     "relay environment refresh",
@@ -84,17 +91,36 @@ export function useConnectionController() {
         }),
       }),
     );
-  const removeEnvironment = (environmentId: EnvironmentId) =>
-    removeEnvironmentMutation(environmentId);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const removeEnvironment = async (environmentId: EnvironmentId) => {
+    const prefs = appAtomRegistry.get(mobilePreferencesAtom);
+    if (
+      prefs._tag !== "Success" ||
+      prefs.value.clientControlEnvironments?.includes(environmentId)
+    ) {
+      const result = await savePreferences({
+        transform: (current) => ({
+          clientControlEnvironments: setClientControl(
+            current.clientControlEnvironments,
+            environmentId,
+            false,
+          ),
+        }),
+      });
+      if (result._tag !== "Success") return result;
+    }
+    return removeEnvironmentMutation(environmentId);
+  };
   const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     setEnvironmentEnabledMutation({ environmentId, enabled });
+  const setEnvironmentPinned = (environmentId: EnvironmentId, pinned: boolean) =>
+    setEnvironmentPinnedMutation({ environmentId, pinned });
   const updateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly label: string; readonly displayUrl: string },
+    updates: { readonly displayUrl: string },
   ) =>
     updateBearer({
       environmentId,
-      label: updates.label,
       httpBaseUrl: updates.displayUrl,
     });
 
@@ -112,6 +138,7 @@ export function useConnectionController() {
     connectRelayEnvironment,
     removeEnvironment,
     setEnvironmentEnabled,
+    setEnvironmentPinned,
     updateEnvironment,
     refreshRelayEnvironments,
   };

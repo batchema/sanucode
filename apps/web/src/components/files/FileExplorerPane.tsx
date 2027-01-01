@@ -22,6 +22,7 @@ export function FileExplorerPane({
   defaultWidthFraction,
   minWidth = MIN_WIDTH,
   resizeLabel,
+  edge = "left",
 }: {
   resizable: boolean;
   children: ReactNode;
@@ -30,6 +31,7 @@ export function FileExplorerPane({
   defaultWidthFraction?: number;
   minWidth?: number;
   resizeLabel?: string;
+  edge?: "left" | "right";
 }) {
   const gt = useGT();
   const [maxWidth, setMaxWidth] = useState(MAX_WIDTH);
@@ -39,7 +41,7 @@ export function FileExplorerPane({
     defaultWidth: responsiveDefaultWidth,
     minWidth,
     maxWidth,
-    edge: "left",
+    edge,
   });
 
   return (
@@ -63,10 +65,11 @@ export function FileExplorerPane({
         measure();
         return observeResize(row, measure);
       }}
-      aria-label={gt("File explorer")}
+      aria-label={gt`File explorer`}
       className={cn(
         "relative flex min-h-0 min-w-0 shrink-0 bg-background",
-        resizable ? "border-l border-border/60" : "flex-1",
+        resizable ? "border-border/60" : "flex-1",
+        resizable && (edge === "left" ? "border-l" : "order-first border-r"),
       )}
       style={
         resizable
@@ -80,7 +83,8 @@ export function FileExplorerPane({
       {resizable ? (
         <RightPanelResizeHandle
           handlers={handlers}
-          label={resizeLabel ?? gt("Resize file explorer")}
+          edge={edge}
+          label={resizeLabel ?? gt`Resize file explorer`}
           tabIndex={0}
           aria-valuenow={width}
           aria-valuemin={minWidth}
@@ -90,10 +94,10 @@ export function FileExplorerPane({
             let nextWidth: number;
             switch (event.key) {
               case "ArrowLeft":
-                nextWidth = width + 16;
+                nextWidth = width + (edge === "left" ? 16 : -16);
                 break;
               case "ArrowRight":
-                nextWidth = width - 16;
+                nextWidth = width + (edge === "left" ? -16 : 16);
                 break;
               case "Home":
                 nextWidth = minWidth;

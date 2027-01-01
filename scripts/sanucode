@@ -2,13 +2,48 @@
 # Sanu Code: runs this fork from source beside an installed T3 Code, with its own data in ~/.sanucode.
 #   sanucode           serve the web app (extra flags pass through, e.g. --share --built)
 #   sanucode app       open the desktop app (shares data with the web app; run one at a time)
-#   sanucode build     build Sanu Code.app and put it in /Applications (macOS)
+#   sanucode build     build this checkout for macOS (--sign auto|adhoc|identity) or Linux
+#   sanucode install   install the local Mac build from sn build and restart Sanu Code
+#   sanucode update    build and install GitHub main on macOS (optional --latest-sanuwriter)
+#   sanucode phone     build, install and open the iPhone app from GitHub main or a given ref
 #   sanucode import    replace Sanu Code's threads and preferences with a fresh copy of T3 Code's
-#   sanucode install   link `sanucode` and `sn` in ~/.local/bin to this checkout
+#   sanucode link      link `sanucode` and `sn` in ~/.local/bin to this checkout
+#   sanucode up        install and start the Linux server on the tailnet
+#   sanucode pair      print a pairing link for the Linux server
+#   sanucode down      stop the Linux server and disable automatic startup
+#   sanucode status    show the Linux service status
 set -eu
 
-repo=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
+script=$(realpath "$0")
+repo=$(cd "$(dirname "$script")/.." && pwd)
 home="$HOME/.sanucode"
+unit=sanucode.service
+app="/Applications/Sanu Code.app"
+staged="$repo/release/sanucode"
+work=
+latest_sanuwriter=
+origin=https://github.com/batchema/sanucode.git
+
+# The manifest can stay unchanged across many merges. Include the commit time for
+# semver ordering and the object name to reject a different build of main.
+source_version() {
+  base=$(git -C "$1" show HEAD:apps/server/package.json | sed -n 's/^  "version": "\([0-9.]*\)".*/\1/p')
+  test -n "$base" || return 1
+  commit=$(git -C "$1" log -1 --format="%ct.g%H")
+  printf '%s-sanu.%s\n' "$base" "$commit" | sed 's/\.g\([0-9a-f]\{12\}\).*/.g\1/'
+}
+
+# The launcher runs this entry with an inherited IPC descriptor. Only the final
+# exec may start Node, and the whole staging directory moves after preflight.
+linux_entry() {
+  ln -s "$node" "$1/node"
+  cat >"$1/t3" <<'EOF'
+#!/bin/sh
+root=$(dirname "$0")
+exec "$root/node" "$root/source/apps/server/dist/bin.mjs" "$@"
+EOF
+  chmod 755 "$1/t3"
+}
 
 # SQLite removes the -wal file on a clean shutdown, so its presence means Sanu Code is open.
 require_quit() {
@@ -18,12 +53,114 @@ require_quit() {
   fi
 }
 
-case "${1:-}" in
+# Any live server on this data other than the installed app's runs from the checkout, whose
+# dependencies `vp i` replaces under it.
+require_no_source_run() {
+  runtime="$home/userdata/server-runtime.json"
+  [ -f "$runtime" ] || return 0
+  pid=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$runtime")
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
+  command=$(ps -ww -p "$pid" -o command= 2>/dev/null) || return 0
+  case "$command" in
+    "" | "$app/Contents/MacOS/"*) return 0 ;;
+  esac
+  # A crash leaves the record behind, so a PID that started after it belongs to something else.
+  recorded=$(sed -n 's/.*"startedAt": *"\([^"]*\)".*/\1/p' "$runtime")
+  started=$(LC_ALL=C TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null) || started=
+  if [ -n "$recorded" ] && [ -n "$started" ] &&
+    recorded=$(LC_ALL=C date -ju -f "%Y-%m-%dT%H:%M:%S" "${recorded%.*}" +%s 2>/dev/null) &&
+    started=$(LC_ALL=C date -ju -f "%a %b %e %T %Y" "$started" +%s 2>/dev/null) &&
+    [ "$started" -gt $((recorded + 1)) ]; then
+    return 0
+  fi
+  echo "sanucode: Sanu Code is running from source (PID $pid). Stop it, then retry." >&2
+  exit 1
+}
+
+# A crashed server leaves the -wal file behind for good, so Linux checks the service and the
+# server's own runtime record instead.
+require_stopped_linux() {
+  if command -v systemctl >/dev/null 2>&1; then
+    state=$(systemctl --user show --property ActiveState --value "$unit") || {
+      echo "sanucode: could not check $unit, so nothing was built." >&2
+      exit 1
+    }
+    case "$state" in
+      inactive | failed) ;;
+      *)
+        echo "sanucode: $unit is $state. Run sn down, then sn build again." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  # As in the server's ownership check, a live PID that started before its record owns the data.
+  runtime="$home/userdata/server-runtime.json"
+  [ -f "$runtime" ] || return 0
+  pid=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$runtime")
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
+  recorded=$(sed -n 's/.*"startedAt": *"\([^"]*\)".*/\1/p' "$runtime")
+  started=$(LC_ALL=C TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null) || started=
+  # ps reports whole seconds. A start it cannot report or parse counts as the owner.
+  if [ -n "$recorded" ] && [ -n "$started" ] &&
+    recorded=$(date -d "$recorded" +%s 2>/dev/null) &&
+    started=$(date -d "$started UTC" +%s 2>/dev/null) &&
+    [ "$started" -gt $((recorded + 1)) ]; then
+    return 0
+  fi
+  echo "sanucode: a Sanu Code server (PID $pid) is using $home. Stop it, then retry." >&2
+  exit 1
+}
+
+# The app and its agents inherit the launch environment. Only the tmux command
+# itself may skip the build and take over the install.
+detached=
+if [ "${1:-}" = --apply-staged ]; then
+  case "${2:-}" in
+    install | update | menu-update | fleet-install) detached=1; shift ;;
+    *) exit 1 ;;
+  esac
+fi
+
+action=${1:-}
+case "$action" in
+  fleet-stage)
+    [ "$(uname)" = Linux ] && [ "$#" = 3 ] || exit 1
+    stage=$2
+    export GIT_TERMINAL_PROMPT=0 VP_REMOTE_CACHE=off VP_REMOTE_CACHE_URL=""
+    umask 077
+    exec >"$home/build.log" 2>&1
+    git clone --depth 1 --single-branch --branch main "$origin" "$stage/source"
+    repo="$stage/source"
+    if [ "$(source_version "$repo")" != "$3" ]; then
+      echo "main has changed. Check for updates again."
+      exit 1
+    fi
+    set -- build
+    ;;
+esac
+case "$action" in
+  update | menu-build)
+    if [ "$#" = 2 ] && [ "$2" = --latest-sanuwriter ]; then
+      latest_sanuwriter=1
+    elif [ "$#" != 1 ]; then
+      echo "Usage: sn update [--latest-sanuwriter]" >&2
+      exit 1
+    fi
+    ;;
+  install | link | menu-update)
+    if [ "$#" != 1 ]; then
+      echo "Usage: sn $action" >&2
+      exit 1
+    fi
+    ;;
+esac
+
+case "$action" in
   help | -h | --help)
-    sed -n '2,7s/^# //p' "$repo/scripts/sanucode"
+    sed -n '2,/^[^#]/s/^# //p' "$script"
     exit 0
     ;;
-  install)
+  link)
     bin="$HOME/.local/bin"
     mkdir -p "$bin"
     ln -sfn "$repo/scripts/sanucode" "$bin/sanucode"
@@ -35,8 +172,173 @@ case "${1:-}" in
     esac
     exit 0
     ;;
+  phone)
+    if [ "$(uname)" != Darwin ]; then
+      echo "sanucode: phone requires macOS with Xcode." >&2
+      exit 1
+    fi
+    shift
+    export PATH="$HOME/.local/share/vite-plus/bin:$HOME/.vite-plus/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+    exec /usr/bin/python3 -I "$repo/scripts/sanucode-phone.py" "$@"
+    ;;
+  install | update | menu-build | menu-update | fleet-build | fleet-install)
+    if [ "$(uname)" != Darwin ]; then
+      echo "sanucode: $action requires macOS. On Linux, run sn link, sn build, then sn up." >&2
+      exit 1
+    fi
+    umask 077
+    export PATH="$HOME/.local/share/vite-plus/bin:$HOME/.vite-plus/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+    mkdir -p "$home"
+    log="$home/update.log"
+    if [ "$action" = menu-update ] || [ "$action" = fleet-install ] || [ -n "$detached" ]; then
+      exec >"$log" 2>&1
+    fi
+    ;;
 esac
 
+# The menu can defer installation. A CLI update must never consume a pending menu
+# build or the local checkout's artifact, even after the detached restart.
+case "$action" in
+  install | update)
+    require_no_source_run
+    if [ "$action" = update ]; then staged="$home/cli-update"; fi
+    ;;
+  fleet-build | fleet-install)
+    [ "$#" = 2 ] && printf '%s\n' "$2" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-sanu\.[0-9]+\.g[0-9a-f]{12}$' || exit 1
+    staged="$home/fleet-build"
+    target=$2
+    ;;
+  menu-build | menu-update) staged="$home/menu-build" ;;
+esac
+
+install_build() {
+  set -- "$staged"/mac*/"Sanu Code.app"
+  if [ ! -d "$1" ]; then
+    if [ "$action" = install ]; then
+      echo "sanucode: no local Mac build. Run sn build first. To link the CLI, run ./scripts/sanucode link." >&2
+    else
+      echo "sanucode: the staged update is missing. Run sn update again." >&2
+    fi
+    exit 1
+  fi
+  if [ "$action" = fleet-install ] && [ "$(cat "$staged/version")" != "$target" ]; then
+    echo "The prepared Sanu Code build changed. Check for updates again." >&2
+    exit 1
+  fi
+  if [ -z "$detached" ]; then
+    if ! command -v tmux >/dev/null 2>&1; then
+      echo "sanucode: installation needs tmux. Install it with brew install tmux." >&2
+      exit 1
+    fi
+    # Quitting the app ends what it started, including an agent running this command, so the
+    # swap runs in tmux, whose server outlives the app. Its own server skips the user's config.
+    cd "$home"
+    unset TMUX TMUX_PANE
+    set -- --apply-staged "$action"
+    if [ "$action" = fleet-install ]; then set -- "$@" "$target"; fi
+    tmux -L sanucode-update -f /dev/null new-session -d -s update \
+      -- /bin/sh "$script" "$@" || {
+      echo "sanucode: could not start the update. If one is already running, wait for it." >&2
+      exit 1
+    }
+    echo "Sanu Code will quit, update, and open again. The log is in $log."
+    exit 0
+  fi
+  pid=$(lsappinfo info -only pid -app com.batchema.sanucode | sed -n 's/.*=\([0-9][0-9]*\).*/\1/p')
+  # The app treats SIGTERM like Quit: it stops its server, then exits.
+  if [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; then
+    waited=0
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ "$waited" -ge 60 ]; then
+        echo "sanucode: Sanu Code did not quit within a minute, so the installed app is untouched." >&2
+        exit 1
+      fi
+      sleep 1
+      waited=$((waited + 1))
+    done
+  fi
+  if [ ! -d "$1" ]; then
+    echo "sanucode: the build disappeared before it was installed, so the installed app is untouched." >&2
+    exit 1
+  fi
+  # Set the installed app aside rather than delete it, so a failed move can put it back.
+  # An .old left without an app is the previous app from an interrupted update, so keep it.
+  old="$app.old"
+  if [ -e "$app" ]; then
+    rm -rf "$old"
+    mv "$app" "$old"
+  fi
+  if ! mv "$1" "$app"; then
+    rm -rf "$app"
+    if [ -e "$old" ]; then mv "$old" "$app"; fi
+    echo "sanucode: could not install the build, so the installed app is unchanged." >&2
+    exit 1
+  fi
+  # Do not pass the build's temporary editor path or the caller's agent session to the app.
+  /usr/bin/env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" SHELL="${SHELL:-/bin/zsh}" \
+    TMPDIR="${TMPDIR:-/tmp}" SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    /usr/bin/open "$app"
+  rm -rf "$old" "$staged"
+  # A CLI install supersedes any build prepared by the previous app.
+  if [ "$action" != menu-update ]; then rm -rf "$home/menu-build"; fi
+  echo "Installed and opened $app."
+  exit 0
+}
+
+case "$action" in
+  install | menu-update | fleet-install) install_build ;;
+  update | menu-build | fleet-build)
+    if [ "$action" = update ] && [ -n "$detached" ]; then
+      install_build
+    fi
+    if [ "$action" = menu-build ] || [ "$action" = fleet-build ]; then
+      editor="$(dirname "$script")/editor.js"
+    else
+      editor="$app/Contents/Resources/sanucode-update/editor.js"
+    fi
+    acquire_lock() {
+      /usr/bin/shlock -p "$$" -f "$1" || {
+        if [ "$action" = menu-build ] || [ "$action" = fleet-build ]; then exec >>"$home/build.log" 2>&1; fi
+        echo "Another Sanu Code build is running." >&2
+        exit 1
+      }
+    }
+    lock="$home/update.lock"
+    work="$home/update.work"
+    acquire_lock "$lock"
+    trap 'rm -f "$lock"' EXIT
+    # Older app bundles and checkouts only check this lock before replacing staged builds.
+    legacy="$home/menu-build.lock"
+    acquire_lock "$legacy"
+    trap 'rm -rf "$work"; rm -f "$legacy" "$lock"' EXIT
+    if [ "$action" = menu-build ] || [ "$action" = fleet-build ]; then exec >"$home/build.log" 2>&1; fi
+    command -v tmux >/dev/null || { echo "Install tmux to restart Sanu Code." >&2; exit 1; }
+    # An unclean quit can leave the last temporary checkout behind.
+    rm -rf "$work" "$home/menu-build.work"
+    mkdir "$work"
+    # The user may switch branches in the linked checkout while the update builds.
+    if [ "$action" = update ]; then cp "$script" "$work/sanucode"; fi
+    repo="$work/source"
+    export GIT_TERMINAL_PROMPT=0 VP_REMOTE_CACHE=off VP_REMOTE_CACHE_URL=""
+    unset SANU_EDITOR_PATH T3CODE_DESKTOP_SKIP_BUILD
+    if [ -f "$editor" ]; then export SANU_EDITOR_PATH="$editor"; fi
+    git clone --depth 1 --single-branch --branch main "$origin" "$repo"
+    T3CODE_DESKTOP_VERSION=$(source_version "$repo")
+    export T3CODE_DESKTOP_VERSION
+    if [ "$action" = fleet-build ] && [ "$target" != "$T3CODE_DESKTOP_VERSION" ]; then
+      echo "main has changed. Check for updates again."
+      exit 1
+    fi
+    set -- build
+    ;;
+  down) exec systemctl --user disable --now "$unit" ;;
+  status) exec systemctl --user status "$unit" ;;
+esac
+
+# Non-interactive SSH does not normally load the user's shell profile.
+if [ "$(uname)" = Linux ]; then
+  export PATH="$PATH:$HOME/.vite-plus/bin:$HOME/.local/share/vite-plus/bin"
+fi
 if ! command -v vp >/dev/null 2>&1; then
   echo "sanucode: vp is not installed. See \"Install vp\" in $repo/README.md." >&2
   exit 1
@@ -47,40 +349,154 @@ node_version=$(sed -n 's/^ *"node": "\([0-9.]*\)".*/\1/p' "$repo/package.json" |
 cd "$repo"
 
 case "${1:-}" in
+  up|pair|serve)
+    if [ "$(uname)" != Linux ] || [ ! -f apps/server/dist/bin.mjs ]; then
+      echo "sanucode: run sn build on Linux first." >&2
+      exit 1
+    fi
+    node=$(vp env exec --node "$node_version" node -p process.execPath)
+    cli="$repo/apps/server/dist/bin.mjs"
+    case "$1" in
+      up)
+        if [ ! -f apps/server/dist/sanu-version ]; then
+          echo "sanucode: run sn down and sn build to enable server updates first." >&2
+          exit 1
+        fi
+        command -v tailscale >/dev/null && tailscale ip -4 >/dev/null || {
+          echo "sanucode: connect this machine to Tailscale first." >&2
+          exit 1
+        }
+        "$repo/scripts/sanucode" link
+        units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+        install -Dm644 "$repo/scripts/$unit" "$units/$unit"
+        systemctl --user daemon-reload
+        systemctl --user enable "$unit"
+        # Restart rather than start, so a running service picks up the new build and unit.
+        exec systemctl --user restart "$unit"
+        ;;
+      serve)
+        host=$(tailscale ip -4)
+        test -n "$host" || exit 1
+        # Run outside the checkout, so the server never mistakes it for a project.
+        cd "$HOME"
+        # A pull can update this script before the first launcher-enabled build.
+        if [ ! -f "$repo/apps/server/dist/sanu-version" ]; then
+          exec "$node" "$cli" serve --base-dir "$home" --port 5733 --host "$host"
+        fi
+        SANUCODE_LOCAL_VERSION=$(cat "$repo/apps/server/dist/sanu-version")
+        export SANUCODE_LOCAL_VERSION
+        export T3CODE_HOME="$home" T3CODE_HOST="$host" T3CODE_PORT=5733
+        exec "$node" "$cli" __service-launcher
+        ;;
+      pair)
+        shift
+        exec "$node" "$cli" pair --base-dir "$home" "$@"
+        ;;
+    esac
+    ;;
   app)
     shift
     set -- dev:desktop --home-dir "$home" "$@"
     ;;
   build)
     shift
+    if [ "$(uname)" = Linux ]; then
+      if [ "$action" != fleet-stage ]; then
+        require_stopped_linux
+        state="$home/runtime/service-state.json"
+        if [ -f "$state" ] && grep -Eq '"status":[[:space:]]*"pending"' "$state"; then
+          echo "sanucode: run sn up to finish the pending server update before rebuilding." >&2
+          exit 1
+        fi
+      fi
+      APP_VERSION=$(source_version "$repo")
+      export APP_VERSION
+      vp env exec --node "$node_version" vp i --frozen-lockfile
+      vp env exec --node "$node_version" vp run --filter t3 build
+      node=$(vp env exec --node "$node_version" node -p process.execPath)
+      if [ "$action" = fleet-stage ]; then
+        linux_entry "$stage"
+      else
+        echo "$APP_VERSION" >"$repo/apps/server/dist/sanu-version"
+        versions="$home/runtime/versions"
+        mkdir -p "$versions"
+        if [ ! -e "$versions/$APP_VERSION" ]; then
+          stage=$(mktemp -d "$versions/.staging-XXXXXXXX")
+          trap 'rm -rf "$stage"' EXIT
+          ln -s "$repo" "$stage/source"
+          linux_entry "$stage"
+          echo "$APP_VERSION" >"$stage/.install-complete"
+          mv -T "$stage" "$versions/$APP_VERSION"
+        fi
+      fi
+      exit 0
+    fi
     if [ "$(uname)" != Darwin ]; then
-      echo "sanucode: build makes the macOS app, so it runs only on a Mac." >&2
+      echo "sanucode: build requires macOS or Linux." >&2
       exit 1
     fi
-    # Replacing the app under a running copy crashes it, and `vp i` breaks a running `sn`.
-    require_quit build
+    if [ -z "$work" ]; then require_no_source_run; fi
 
-    out="$repo/release/sanucode"
-    app="/Applications/Sanu Code.app"
-    rm -rf "$out"
-    vp env exec --node "$node_version" vp i
+    # Build beside the staged app, so sn install never installs an unfinished one.
+    building="$staged.building"
+    if [ -n "$work" ]; then
+      building="$work/output"
+      if [ -n "$latest_sanuwriter" ]; then
+        writer="$work/sanuwriter"
+        echo "Building the latest Sanu Writer. This needs access to its private repositories on GitHub."
+        git clone --depth 1 --single-branch --branch main https://github.com/batchema/sanuwriter.git "$writer"
+        (
+          cd "$writer"
+          git log -1 --format="Sanu Writer %h: %s"
+          vp env exec --node "$node_version" vp i --frozen-lockfile
+          vp env exec --node "$node_version" vp run build:editor
+        )
+        export SANU_EDITOR_PATH="$writer/dist/editor/editor.js"
+      fi
+      # APFS clones give a clean build independent copies of the installed workspace.
+      # Match pnpm's actual dependency snapshot, excluding the package manager header.
+      linked=$(realpath "$HOME/.local/bin/sanucode" 2>/dev/null || :)
+      source_dir=$(dirname "$(dirname "$linked")")
+      if [ -n "$linked" ] && cmp -s pnpm-lock.yaml "$source_dir/pnpm-lock.yaml" &&
+        sed '1,/^---$/d' pnpm-lock.yaml | cmp -s - "$source_dir/node_modules/.pnpm/lock.yaml"; then
+        echo "Reusing installed dependencies for the same lockfile."
+        for dir in . apps/desktop apps/server apps/web scripts oxlint-plugin-t3code packages/*; do
+          if [ -d "$source_dir/$dir/node_modules" ]; then
+            cp -cR "$source_dir/$dir/node_modules" "$dir/"
+          fi
+        done
+      else
+        echo "No matching installation in the linked checkout. Installing the dependencies pinned by main."
+        vp env exec --node "$node_version" vp i --frozen-lockfile
+      fi
+    else
+      rm -rf "$building"
+      vp env exec --node "$node_version" vp i
+    fi
     # Either one adds an update feed, and T3 Code's would replace Sanu Code with T3 Code.
     unset GITHUB_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
-    vp env exec --node "$node_version" vp run dist:desktop:artifact \
-      --platform mac --target dir --output-dir "$out" "$@"
+    SANUCODE_DESKTOP_SETTINGS="$home/userdata/desktop-settings.json" \
+      vp env exec --node "$node_version" vp run dist:desktop:artifact \
+        --platform mac --target dir --output-dir "$building" "$@"
 
-    set -- "$out"/mac*/"Sanu Code.app"
+    set -- "$building"/mac*/"Sanu Code.app"
     if [ ! -d "$1" ]; then
-      echo "sanucode: the build made no Sanu Code.app, so the installed one is untouched." >&2
+      echo "sanucode: the build made no Sanu Code.app." >&2
       exit 1
     fi
-    # The build takes minutes, long enough to open the app again.
-    require_quit build
-    rm -rf "$app"
-    mv "$1" "$app"
-    rm -rf "$out"
+    if [ "$action" = fleet-build ]; then echo "$target" >"$building/version"; fi
+    rm -rf "$staged"
+    mv "$building" "$staged"
     echo
-    echo "Installed $app."
+    case "$action" in
+      update)
+        script="$staged/sanucode"
+        mv "$work/sanucode" "$script"
+        install_build
+        ;;
+      menu-build) echo "Built Sanu Code. Choose Restart & Update from the Sanu Code menu." ;;
+      build) echo "Built Sanu Code. Run sn install to install it." ;;
+    esac
     exit 0
     ;;
   import)

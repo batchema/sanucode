@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
+import { resolveFileLineScrollTop } from "./fileLineReveal";
 
-describe("resolveCenteredFileLineScrollTop", () => {
+describe("resolveFileLineScrollTop", () => {
   it("corrects a stale estimate from the rendered line geometry", () => {
     expect(
-      resolveCenteredFileLineScrollTop({
+      resolveFileLineScrollTop({
         scrollTop: 830,
         scrollHeight: 2_000,
         viewportTop: 100,

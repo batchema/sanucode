@@ -1,0 +1,25 @@
+/* Show the preview immediately, like the editable view. */
+[data-file] {
+  transition: none;
+}
+
+/* The editor's own styles are unlayered, so these overrides need `!important`. */
+
+/* A blinking caret repaints for as long as the editor has focus. */
+[data-caret] {
+  animation: none !important;
+}
+
+/* Vim's normal-mode block inverts the character under the caret. */
+[data-caret-highlight-range],
+[data-vim-block] {
+  z-index: 3 !important;
+  background-color: white !important;
+  mix-blend-mode: difference;
+}
+
+[data-vim-block] {
+  display: block;
+  width: 1ch;
+  height: 1lh;
+}

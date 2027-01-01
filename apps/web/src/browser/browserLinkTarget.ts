@@ -1,13 +1,12 @@
-import {
-  AuthPreviewOperateScope,
-  type BrowserLinkTarget,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { BrowserLinkTarget } from "@t3tools/contracts/settings";
+import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
 import { readEnvironmentScope } from "~/state/session";
 import { isPreviewAvailableFor } from "./previewRuntime";
-import { isWebUrl } from "./webUrl";
+import { isWebUrl } from "@t3tools/shared/url";
 
 export { isWebUrl };
 
@@ -16,15 +15,34 @@ export interface ResolveLinkTargetInput {
   readonly event: {
     readonly metaKey: boolean;
     readonly ctrlKey: boolean;
+    readonly shiftKey?: boolean | undefined;
+    readonly altKey?: boolean | undefined;
     readonly button?: number | undefined;
   };
   readonly preference: BrowserLinkTarget;
   readonly canOpenInApp: boolean;
 }
 
-export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTarget {
-  if (input.event.metaKey || input.event.ctrlKey || input.event.button === 1) return "system";
-  if (input.preference !== "app") return "system";
+/** Whether the preference alone sends the URL to the app, before modifiers and availability. */
+export function prefersAppFor(preference: BrowserLinkTarget, url: string): boolean {
+  if (preference !== "local") return preference === "app";
+  try {
+    return isPrivateNetworkHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function resolveLinkTarget(input: ResolveLinkTargetInput): "system" | "app" {
+  if (
+    input.event.metaKey ||
+    input.event.ctrlKey ||
+    input.event.shiftKey ||
+    input.event.altKey ||
+    input.event.button === 1
+  )
+    return "system";
+  if (!prefersAppFor(input.preference, input.url)) return "system";
   if (!input.canOpenInApp) return "system";
   if (!isWebUrl(input.url)) return "system";
   return "app";

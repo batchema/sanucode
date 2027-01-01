@@ -1,15 +1,20 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { ProjectListEntriesError, type EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  ProjectListEntriesError,
+  type ProjectEntry,
+  type ProjectEntryChange,
+} from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import * as Atom from "effect/reactivity/Atom";
+import { useMessages, msg } from "gt-react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { m } from "../../i18n/messages";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useDebouncedValue } from "../../state/queries";
@@ -110,6 +115,7 @@ export function useFileTreeEntries(input: {
   readonly environmentId: EnvironmentId | null;
   readonly searchQuery: string;
 }) {
+  const m = useMessages();
   const { cwd, environmentId } = input;
   const searching = input.searchQuery.trim().length > 0;
   const query = input.searchQuery.trim().slice(0, 256);
@@ -452,7 +458,8 @@ export function useFileTreeEntries(input: {
     if (reconciled !== directories) setDirectories(() => reconciled);
   }
 
-  const refresh = () => {
+  /** `quiet` reads the listings again without the pull-to-refresh spinner, as after a file change. */
+  const refresh = (options?: { readonly quiet?: boolean }) => {
     const requests = getRequests(requestsByTarget.current, target);
     if (!requests.active) return Promise.resolve();
     refreshRoot();
@@ -469,7 +476,7 @@ export function useFileTreeEntries(input: {
       ...current,
       errors: new Map(),
       loading: new Set(),
-      isRefreshing: true,
+      isRefreshing: options?.quiet !== true,
     }));
     const remaining = paths.values();
     const worker = async () => {
@@ -548,7 +555,20 @@ export function useFileTreeEntries(input: {
         : { ...current, expandedPaths: new Set(expandedPaths) };
     });
 
+  /** Reads the tree again after a file change, and opens the folders a new entry went into. */
+  const followChange = (change: ProjectEntryChange) => {
+    void refresh({ quiet: true });
+    if (change._tag !== "createFile" && change._tag !== "createFolder") return;
+    const parts = change.relativePath.split("/").slice(0, -1);
+    if (parts.length === 0) return;
+    setExpandedPaths(
+      (current) =>
+        new Set([...current, ...parts.map((_, index) => parts.slice(0, index + 1).join("/"))]),
+    );
+  };
+
   return {
+    followChange,
     revealSelection,
     expandedPaths: directories.expandedPaths,
     setExpandedPaths,

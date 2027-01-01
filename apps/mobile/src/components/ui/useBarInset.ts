@@ -1,5 +1,5 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { use } from "react";
+import { createContext, use, useLayoutEffect } from "react";
 import { Platform } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
@@ -9,8 +9,12 @@ import type { AppBarSearch } from "./AppBar.types";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
-import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { isDuoDevice } from "../../lib/device-type";
+import { useScreenOptionsWriter } from "../../native/StackHeader";
+import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
+
+export const BarInsetConsumed = createContext(false);
 
 /**
  * How far below the screen's top edge its AppBar ends: where content that scrolls under a
@@ -22,6 +26,7 @@ export function useBarInset(): number {
   const columnMetrics = useNativeColumnLayoutMetrics();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
+  if (use(BarInsetConsumed)) return 0;
   if (Platform.OS === "android") {
     return toolbar.paddingTop + toolbar.height + toolbar.paddingBottom;
   }
@@ -37,6 +42,17 @@ export function useBarOverlap(): number {
   return Platform.OS === "android" ? 0 : barInset;
 }
 
+export function usePreventHeaderMinimization() {
+  const setOptions = useScreenOptionsWriter();
+  const duo = isDuoDevice(useDeviceType());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native bar expanded until the scrolling overlay unmounts
+  useLayoutEffect(() => {
+    if (!duo || !setOptions) return;
+    setOptions({ headerMinimizationDisabled: true });
+    return () => setOptions({ headerMinimizationDisabled: false });
+  }, [duo, setOptions]);
+}
+
 /**
  * The content's top safe area under the AppBar: the height of the iOS bar its column lays content
  * under, glass or solid, and zero on Android, where the bar sits in flow. For manual scroll
@@ -45,6 +61,7 @@ export function useBarOverlap(): number {
 export function useContentTopInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
+  if (use(BarInsetConsumed)) return 0;
   return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
 }
 
@@ -64,6 +81,13 @@ export function useSearchToolbarInset(search: AppBarSearch | undefined): number 
     usesNativeMailSearchToolbar
     ? NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET
     : 0;
+}
+
+/** Where a full-screen list with an AppBar `search` ends: clear of its toolbar and the screen's edge. */
+export function useSearchListBottomInset(search: AppBarSearch | undefined): number {
+  const insets = useSafeAreaInsets();
+  const toolbar = useSearchToolbarInset(search);
+  return toolbar + (Platform.OS === "ios" ? 18 : Math.max(insets.bottom, 18) + 18);
 }
 
 /** Where a sheet's scrolling content ends: clear of the bottom safe area, with a little room. */
