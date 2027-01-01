@@ -42,11 +42,14 @@ export function createCanvasOutbox(options: {
   readonly save: (changes: CanvasChanges) => Promise<CanvasSaveResult>;
   /** How long strokes gather before they are saved together. */
   readonly delay?: number;
+  /** The elements are plain JSON already, or `save` turns them into it before it returns. */
+  readonly plainElements?: boolean;
   readonly random?: () => number;
 }) {
   const {
     save,
     delay: saveDelay = SAVE_DELAY_MS,
+    plainElements = false,
     // oxlint-disable-next-line effecttsgo/global-random -- a merge tie-breaker in browser code, outside Effect
     random = () => Math.floor(Math.random() * 2 ** 31),
   } = options;
@@ -85,7 +88,7 @@ export function createCanvasOutbox(options: {
       // Excalidraw changes elements in place, so remember what this request holds.
       const sent = elements.map((element) => ({ element, revision: revisionOf(element) }));
       const result = await save({
-        elements: elements.map(toJson),
+        elements: plainElements ? elements : elements.map(toJson),
         files: file ? [file] : [],
       }).catch((): CanvasSaveResult => "failed");
       if (result === "gone") {

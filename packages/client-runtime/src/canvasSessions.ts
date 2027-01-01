@@ -1,6 +1,5 @@
 import type { CanvasId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { CanvasError, type CanvasEvent } from "@t3tools/contracts/canvas";
-import * as Schema from "effect/Schema";
+import { type CanvasEvent, isCanvasError } from "@t3tools/contracts/canvas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -26,8 +25,6 @@ export interface CanvasSession {
   readonly connect: (listener: (event: CanvasEvent) => void) => () => void;
 }
 
-const isCanvasError = Schema.is(CanvasError);
-
 const saveResult = (result: AtomCommandResult<unknown, unknown>): CanvasSaveResult => {
   if (result._tag === "Success") return "saved";
   const error = squashAtomCommandFailure(result);
@@ -37,14 +34,16 @@ const saveResult = (result: AtomCommandResult<unknown, unknown>): CanvasSaveResu
 };
 
 /**
- * One session per canvas for as long as the app runs: a canvas with unsaved strokes goes on
- * saving after its editor closes.
+ * One session per canvas while an editor shows it or it has unsaved strokes, so it goes on saving
+ * after its editor closes.
  */
 export function createCanvasSessions<R, E>(options: {
   readonly atoms: ReturnType<typeof createCanvasEnvironmentAtoms<R, E>>;
   readonly randomUUID: () => string;
+  /** See `createCanvasOutbox`. */
+  readonly plainElements?: boolean;
 }) {
-  const { atoms, randomUUID } = options;
+  const { atoms, randomUUID, plainElements = false } = options;
   const sessions = new Map<string, { title: string; readonly session: CanvasSession }>();
 
   return (registry: AtomRegistry.AtomRegistry, target: CanvasTarget): CanvasSession => {
@@ -56,8 +55,15 @@ export function createCanvasSessions<R, E>(options: {
       return existing.session;
     }
     let writer = randomUUID();
+    let editors = 0;
+    const release = () => {
+      if (editors === 0 && session.outbox.isEmpty() && sessions.get(key) === entry) {
+        sessions.delete(key);
+      }
+    };
     const session: CanvasSession = {
       outbox: createCanvasOutbox({
+        plainElements,
         save: async (changes) =>
           saveResult(
             await runAtomCommand(
@@ -76,7 +82,10 @@ export function createCanvasSessions<R, E>(options: {
         // at once would otherwise join the old one and get only its last event.
         writer = randomUUID();
         let last: CanvasEvent | undefined;
-        return registry.subscribe(
+        editors += 1;
+        // React can disconnect and reconnect the same editor, which released the session.
+        sessions.set(key, entry);
+        const disconnect = registry.subscribe(
           atoms.events({ environmentId, input: { threadId, canvasId, writer } }),
           (result) => {
             // A reconnect republishes the event it already delivered while it waits for the next.
@@ -86,9 +95,15 @@ export function createCanvasSessions<R, E>(options: {
           },
           { immediate: true },
         );
+        return () => {
+          disconnect();
+          editors -= 1;
+          release();
+        };
       },
     };
     const entry = { title, session };
+    session.outbox.subscribe(release);
     sessions.set(key, entry);
     return session;
   };

@@ -1,4 +1,5 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { CANVAS_SEARCH_TERMS } from "@t3tools/client-runtime/state/canvas";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
@@ -582,7 +583,7 @@ function OpenCommandPaletteContent() {
           key: "canvas",
           kind: "action",
           title: m(msg("Canvas")),
-          searchTerms: ["canvas", "draw", "diagram", "sketch", "whiteboard", "excalidraw"],
+          searchTerms: CANVAS_SEARCH_TERMS,
           run: () => openTabDetail("Chats", "ThreadCanvas", activeThreadRef),
         });
       }

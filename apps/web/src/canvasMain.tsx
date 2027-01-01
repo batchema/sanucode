@@ -27,6 +27,7 @@ let lastSave = 0;
 const outbox = createCanvasOutbox({
   // The app gathers changes itself, and closing it would lose any still held here.
   delay: 0,
+  plainElements: true,
   save: (changes) => {
     const id = ++lastSave;
     return new Promise((resolve) => {
@@ -109,6 +110,7 @@ function CanvasPage() {
   return (
     <CanvasEditor
       ref={editor}
+      canvasKey="page"
       outbox={outbox}
       connect={connect}
       appearance={configuration.appearance}

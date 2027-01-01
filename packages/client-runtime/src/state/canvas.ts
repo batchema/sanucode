@@ -1,4 +1,8 @@
-import type { CanvasSummary } from "@t3tools/contracts/canvas";
+import {
+  type CanvasSummary,
+  makeCanvasId,
+  MAX_CANVAS_TITLE_LENGTH,
+} from "@t3tools/contracts/canvas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Stream from "effect/Stream";
 import type * as Atom from "effect/reactivity/Atom";
@@ -54,8 +58,23 @@ export function createCanvasEnvironmentAtoms<R, E>(
   };
 }
 
+export const CANVAS_SEARCH_TERMS = [
+  "canvas",
+  "whiteboard",
+  "draw",
+  "sketch",
+  "diagram",
+  "excalidraw",
+] as const;
+
+/** The name to give a canvas, or null when what was typed changes nothing. */
+export function changedCanvasTitle(typed: string, current: string): string | null {
+  const title = typed.trim().slice(0, MAX_CANVAS_TITLE_LENGTH).trim();
+  return title === "" || title === current ? null : title;
+}
+
 /** "Canvas", then "Canvas 2": the first name the thread does not use yet. */
-export function nextCanvasTitle(
+function nextCanvasTitle(
   base: string,
   canvases: ReadonlyArray<Pick<CanvasSummary, "title">>,
 ): string {
@@ -67,6 +86,13 @@ export function nextCanvasTitle(
 }
 
 export type CanvasChoice = Pick<CanvasSummary, "id" | "title">;
+
+/** A canvas the server learns about with its first save. */
+export const blankCanvas = (
+  uuid: string,
+  baseTitle: string,
+  canvases: ReadonlyArray<Pick<CanvasSummary, "title">>,
+): CanvasChoice => ({ id: makeCanvasId(uuid), title: nextCanvasTitle(baseTitle, canvases) });
 
 /** The canvas a phone shows first, or in place of one that is gone: the newest, or a blank one. */
 export function defaultCanvas(

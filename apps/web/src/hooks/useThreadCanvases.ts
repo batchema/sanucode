@@ -1,13 +1,14 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { nextCanvasTitle } from "@t3tools/client-runtime/state/canvas";
+import { blankCanvas } from "@t3tools/client-runtime/state/canvas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { CanvasListResult } from "@t3tools/contracts/canvas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useGT } from "gt-react";
 import { use, useEffect } from "react";
 
-import { newCanvasId } from "../lib/newCanvasId";
+import { randomUUID } from "../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { canvasEnvironment } from "../state/canvas";
 import { useStableCallback } from "./useStableCallback";
@@ -21,6 +22,24 @@ const canvasListAtom = (threadRef: ScopedThreadRef | null) =>
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },
       });
+
+/** Opens a blank canvas under the first name that no other canvas or open tab has. */
+export function openNewCanvas(
+  registry: AtomRegistry.AtomRegistry,
+  threadRef: ScopedThreadRef,
+  baseTitle: string,
+) {
+  const store = useRightPanelStore.getState();
+  const open = selectThreadRightPanelState(store.byThreadKey, threadRef).surfaces.filter(
+    (surface) => surface.kind === "canvas",
+  );
+  const listed = AsyncResult.getOrElse(registry.get(canvasListAtom(threadRef)), () => null);
+  store.openCanvas(
+    threadRef,
+    blankCanvas(randomUUID(), baseTitle, [...(listed?.canvases ?? []), ...open]),
+    false,
+  );
+}
 
 /** Keeps the thread's canvas tabs true to the server, and opens the ones an agent draws. */
 export function useThreadCanvases(input: {
@@ -40,19 +59,6 @@ export function useThreadCanvases(input: {
   }, [threadRef, canvases, autoOpen]);
 
   return useStableCallback(() => {
-    if (threadRef === null) return;
-    const store = useRightPanelStore.getState();
-    const open = selectThreadRightPanelState(store.byThreadKey, threadRef).surfaces.flatMap(
-      (surface) => (surface.kind === "canvas" ? [surface] : []),
-    );
-    const listed = AsyncResult.getOrElse(registry.get(canvasListAtom(threadRef)), () => null);
-    store.openCanvas(
-      threadRef,
-      {
-        id: newCanvasId(),
-        title: nextCanvasTitle(gt`Canvas`, [...(listed?.canvases ?? []), ...open]),
-      },
-      false,
-    );
+    if (threadRef !== null) openNewCanvas(registry, threadRef, gt`Canvas`);
   });
 }

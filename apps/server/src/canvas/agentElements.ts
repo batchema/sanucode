@@ -1,4 +1,9 @@
-import { type CanvasElement, CanvasError, type CanvasFile } from "@t3tools/contracts/canvas";
+import {
+  type CanvasElement,
+  CanvasError,
+  type CanvasFile,
+  compareCanvasElements,
+} from "@t3tools/contracts/canvas";
 import * as Schema from "effect/Schema";
 import { generateKeyBetween } from "fractional-indexing";
 
@@ -233,9 +238,13 @@ export function applyAgentElements(
     if (label) remove(label.id);
     unbind(str(element.containerId), id);
     for (const key of ["startBinding", "endBinding"]) unbind(bindingId(element[key]), id);
+  };
+  const unbindDeleted = () => {
+    if (deleted.size === 0) return;
     for (const arrow of live.values()) {
       for (const key of ["startBinding", "endBinding"]) {
-        if (bindingId(arrow[key]) === id) change(arrow, { [key]: null });
+        const id = bindingId(arrow[key]);
+        if (deleted.has(id) && !live.has(id)) change(arrow, { [key]: null });
       }
     }
   };
@@ -324,6 +333,8 @@ export function applyAgentElements(
     );
 
   for (const id of input.deleteIds) remove(id);
+  // Before anything is drawn, since a new element may take a deleted one's id.
+  unbindDeleted();
 
   const moved = new Set<string>();
   for (const given of input.elements) {
@@ -428,6 +439,8 @@ export function applyAgentElements(
     }
   }
 
+  // Emptying a text's content deletes it too.
+  unbindDeleted();
   // After every shape has its size, so an arrow may name a shape listed after it.
   for (const given of input.elements) {
     const element = live.get(given.id);
@@ -487,13 +500,7 @@ export function applyAgentElements(
 const round = (value: unknown) => Math.round(num(value));
 
 const inOrder = (elements: ReadonlyArray<CanvasElement>): ReadonlyArray<Draft> =>
-  elements
-    .filter((element) => !element.isDeleted)
-    .toSorted((left, right) => {
-      const a = str(left.index);
-      const b = str(right.index);
-      return a < b ? -1 : a > b ? 1 : 0;
-    });
+  elements.filter((element) => !element.isDeleted).toSorted(compareCanvasElements);
 
 /** The canvas in the agent's vocabulary, back to front. Labels are folded into their shapes. */
 export function describeCanvas(
@@ -501,6 +508,7 @@ export function describeCanvas(
   files: ReadonlyArray<CanvasFile>,
 ) {
   const ordered = inOrder(elements);
+  const stored = new Set(files.map(({ id }) => id));
   const byId = new Map(ordered.map((element) => [element.id, element]));
   const labels = new Map(
     ordered.flatMap((element) =>
@@ -536,7 +544,7 @@ export function describeCanvas(
         ...(stroke === DEFAULT_STROKE ? {} : { stroke }),
         ...(fill === "transparent" ? {} : { fill }),
         ...(element.type === "image"
-          ? { image: files.some(({ id }) => id === element.fileId) ? "stored" : "missing" }
+          ? { image: stored.has(str(element.fileId)) ? "stored" : "missing" }
           : {}),
       };
     });
@@ -585,6 +593,7 @@ export function canvasPicture(
   const width = bounds.right - bounds.left + margin * 2;
   const height = bounds.bottom - bounds.top + margin * 2;
   const scale = Math.min(1, 1400 / width, 1400 / height);
+  const images = new Map(files.map((file) => [file.id, file]));
   const arrows = new Set(ordered.flatMap(({ id, type }) => (type === "arrow" ? [id] : [])));
   const shapes = ordered.map((element) => {
     const x = num(element.x);
@@ -633,7 +642,7 @@ export function canvasPicture(
         return `<polyline points="${points}" ${element.type === "line" ? paint : `fill="none" ${line}`}${heads} ${placed}/>`;
       }
       case "image": {
-        const file = files.find(({ id }) => id === element.fileId);
+        const file = images.get(str(element.fileId));
         return file
           ? `<image href="${escape(file.dataURL)}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="none" ${placed}/>`
           : "";

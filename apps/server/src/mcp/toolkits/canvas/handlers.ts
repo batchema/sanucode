@@ -1,10 +1,13 @@
-import { CanvasId } from "@t3tools/contracts/baseSchemas";
-import { CanvasError, type CanvasSummary } from "@t3tools/contracts/canvas";
+import {
+  type CanvasError,
+  type CanvasSummary,
+  isCanvasError,
+  makeCanvasId,
+} from "@t3tools/contracts/canvas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 
 import {
   applyAgentElements,
@@ -16,8 +19,6 @@ import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { CanvasReadToolkit, CanvasWriteToolkit } from "./tools.ts";
-
-const isCanvasError = Schema.is(CanvasError);
 
 const toFailure = (error: CanvasError) =>
   new OrchestratorMcpFailure({
@@ -41,17 +42,10 @@ export const layerWrite = McpToolAccess.toLayer(CanvasWriteToolkit, {
       const random = yield* SecureRandom.SecureRandom;
       const { canvasId } = input;
       const elements = input.elements ?? [];
-      const existing = yield* canvases.list(threadId).pipe(Effect.mapError(toFailure));
       if (canvasId === undefined && elements.length === 0) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "Give the elements to draw on the new canvas.",
-        });
-      }
-      if (canvasId !== undefined && !existing.canvases.some(({ id }) => id === canvasId)) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `This thread has no canvas ${canvasId}. Omit canvasId to start one, or list them with canvas_read.`,
         });
       }
       const now = yield* Clock.currentTimeMillis;
@@ -67,9 +61,10 @@ export const layerWrite = McpToolAccess.toLayer(CanvasWriteToolkit, {
         .update(
           {
             threadId,
-            canvasId: canvasId ?? CanvasId.make(`canvas:${yield* random.uuidV4()}`),
+            canvasId: canvasId ?? makeCanvasId(yield* random.uuidV4()),
             writer: "agent",
-            title: input.title ?? "Canvas",
+            title: input.title,
+            create: canvasId === undefined,
           },
           (current) =>
             Effect.try({
@@ -89,15 +84,17 @@ export const layerWrite = McpToolAccess.toLayer(CanvasWriteToolkit, {
               },
             }),
         )
-        .pipe(Effect.mapError(toFailure));
-      const { title } = input;
-      const named =
-        title === undefined || title === canvas.title
-          ? canvas
-          : yield* canvases
-              .rename({ threadId, canvasId: canvas.id, title })
-              .pipe(Effect.mapError(toFailure));
-      return { ...summary(named), changed };
+        .pipe(
+          Effect.mapError((error) =>
+            error.reason === "not-found" || error.reason === "deleted"
+              ? new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: `This thread has no canvas ${canvasId}. Omit canvasId to start one, or list them with canvas_read.`,
+                })
+              : toFailure(error),
+          ),
+        );
+      return { ...summary(canvas), changed };
     }),
   ),
   canvas_delete: McpToolAccess.actsAsCaller(({ canvasId }) =>

@@ -9,6 +9,7 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import { CANVAS_SEARCH_TERMS } from "@t3tools/client-runtime/state/canvas";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import {
   foldSearchQuery,
@@ -497,7 +498,7 @@ export function CommandPalette(props: {
           key: "canvas",
           kind: "action",
           title: gt`Canvas`,
-          searchTerms: ["canvas", "draw", "diagram", "sketch", "whiteboard", "excalidraw"],
+          searchTerms: CANVAS_SEARCH_TERMS,
           run: () => navigation.navigate("ThreadCanvas", activeThreadRef),
         });
       }

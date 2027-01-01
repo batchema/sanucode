@@ -99,7 +99,15 @@ export function hostCanvasPage(
     disconnect = session.connect((event) => {
       outbox.receive(event);
       if (event.state === "deleted") return options.onDeleted();
-      post({ type: "canvas-event", event: event.snapshot ? outbox.withUnsaved(event) : event });
+      const { files, ...change } = event.snapshot ? outbox.withUnsaved(event) : event;
+      post({ type: "canvas-event", event: { ...change, files: [] } });
+      // Each message is a script the page parses in one go, so images go one at a time.
+      for (const file of files) {
+        post({
+          type: "canvas-event",
+          event: { snapshot: false, state: event.state, elements: [], files: [file] },
+        });
+      }
     });
     options.onReady();
   };

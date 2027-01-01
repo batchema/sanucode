@@ -35,7 +35,21 @@ export const CanvasFile = Schema.Struct({
 });
 export type CanvasFile = typeof CanvasFile.Type;
 
-export const CanvasTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+export const MAX_CANVAS_TITLE_LENGTH = 100;
+export const CanvasTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_CANVAS_TITLE_LENGTH));
+
+export const makeCanvasId = (uuid: string) => CanvasId.make(`canvas:${uuid}`);
+
+/** Back to front, as Excalidraw orders them: by fractional index, then by id. */
+export function compareCanvasElements(
+  left: { readonly id: string; readonly index?: unknown },
+  right: { readonly id: string; readonly index?: unknown },
+): number {
+  const a = typeof left.index === "string" ? left.index : "";
+  const b = typeof right.index === "string" ? right.index : "";
+  if (a !== b) return a < b ? -1 : 1;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
 
 export const CanvasSummary = Schema.Struct({
   id: CanvasId,
@@ -95,3 +109,4 @@ export class CanvasError extends Schema.TaggedError<CanvasError>()("CanvasError"
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
+export const isCanvasError = Schema.is(CanvasError);

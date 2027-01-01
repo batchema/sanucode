@@ -10,6 +10,7 @@ import {
   type CanvasSaveInput,
   type CanvasSubscribeInput,
   type CanvasSummary,
+  isCanvasError,
 } from "@t3tools/contracts/canvas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -45,7 +46,11 @@ export class CanvasService extends Context.Service<
     readonly save: (input: CanvasSaveInput) => Effect.Effect<void, CanvasError>;
     /** Reads and changes the elements in one transaction, so an edit in between is not lost. */
     readonly update: (
-      input: Omit<CanvasSaveInput, "elements" | "files">,
+      input: CanvasSubscribeInput & {
+        /** Names a new canvas, and renames one that exists. */
+        readonly title?: CanvasSaveInput["title"] | undefined;
+        readonly create: boolean;
+      },
       change: (
         elements: ReadonlyArray<CanvasElement>,
       ) => Effect.Effect<ReadonlyArray<CanvasElement>, CanvasError>,
@@ -77,7 +82,6 @@ const decodeFiles = Schema.decodeUnknownEffect(
 const encodeElement = Schema.encodeEffect(Schema.fromJsonString(CanvasElement));
 const encodeFile = Schema.encodeEffect(Schema.fromJsonString(CanvasFile));
 
-const isCanvasError = Schema.is(CanvasError);
 const toSummary = ({ id, threadId, title, createdBy, createdAt }: CanvasRow): CanvasSummary => ({
   id,
   threadId,
@@ -92,11 +96,19 @@ const sameList = (left: CanvasListResult, right: CanvasListResult) =>
       id === right.canvases[index]?.id && title === right.canvases[index]?.title,
   );
 
+/** Says what a commit touched, so only the streams that show it read the database. */
+interface CanvasChange {
+  readonly threadId: ThreadId;
+  readonly canvasId: CanvasId;
+  /** Whose elements changed. Null when something other than elements did. */
+  readonly writer: string | null;
+  /** Whether the thread's list of canvases changed. */
+  readonly listed: boolean;
+}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // Slow subscribers need only the newest signal: each reads whatever changed since it last read.
-  const changes = yield* PubSub.sliding<void>(1);
-  const notifyChanged = PubSub.publish(changes, undefined).pipe(Effect.asVoid);
+  const changes = yield* PubSub.unbounded<CanvasChange>();
 
   // Not a numbered migration: this fork's number would hide the upstream migration that takes it.
   yield* sql`
@@ -137,6 +149,14 @@ const make = Effect.gen(function* () {
       PRIMARY KEY (canvas_id, file_id)
     )
   `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS sanu_canvas_elements_by_revision
+    ON sanu_canvas_elements (canvas_id, revision)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS sanu_canvas_files_by_revision
+    ON sanu_canvas_files (canvas_id, revision)
+  `;
   const deleteContent = (canvasId: CanvasId) =>
     Effect.all([
       sql`DELETE FROM sanu_canvas_elements WHERE canvas_id = ${canvasId}`,
@@ -176,8 +196,10 @@ const make = Effect.gen(function* () {
     return row;
   });
 
-  const findSaved = Effect.fnUntraced(function* (input: CanvasDeleteInput) {
-    const row = yield* find(input);
+  const requireSaved = Effect.fnUntraced(function* (
+    input: CanvasDeleteInput,
+    row: CanvasRow | undefined,
+  ) {
     if (row === undefined) {
       return yield* new CanvasError({
         reason: "not-found",
@@ -189,6 +211,8 @@ const make = Effect.gen(function* () {
     }
     return row;
   });
+  const findSaved = (input: CanvasDeleteInput) =>
+    find(input).pipe(Effect.flatMap((row) => requireSaved(input, row)));
 
   const readElements = (canvasId: CanvasId) =>
     sql`
@@ -211,20 +235,33 @@ const make = Effect.gen(function* () {
     return { canvases: rows.map(toSummary) };
   });
 
-  const onChange = <A, E>(initial: Effect.Effect<A, E>, next: Effect.Effect<A, E>) =>
+  const onChange = <A, E>(
+    initial: Effect.Effect<A, E>,
+    next: Effect.Effect<A, E>,
+    concerns: (change: CanvasChange) => boolean,
+  ) =>
     Stream.unwrap(
       Effect.gen(function* () {
         // Subscribe before reading so a change between the two is not lost.
         const subscription = yield* PubSub.subscribe(changes);
         return Stream.concat(
           Stream.fromEffect(initial),
-          Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => next)),
+          Stream.fromSubscription(subscription).pipe(
+            // A slow subscriber reads once for everything that piled up meanwhile.
+            Stream.chunks,
+            Stream.filter((batch) => batch.some(concerns)),
+            Stream.mapEffect(() => next),
+          ),
         );
       }),
     );
 
   const subscribeList: CanvasService["Service"]["subscribeList"] = (threadId) =>
-    onChange(list(threadId), list(threadId)).pipe(Stream.changesWith(sameList));
+    onChange(
+      list(threadId),
+      list(threadId),
+      (change) => change.listed && change.threadId === threadId,
+    ).pipe(Stream.changesWith(sameList));
 
   const subscribe: CanvasService["Service"]["subscribe"] = (input) =>
     Stream.unwrap(
@@ -261,8 +298,14 @@ const make = Effect.gen(function* () {
         });
         const read = (snapshot: boolean) =>
           // One transaction, so a save between the reads cannot be skipped by its revision.
-          sql.withTransaction(event(snapshot)).pipe(storage("Could not read this canvas."));
-        return onChange(read(true), read(false)).pipe(Stream.filter((value) => value !== null));
+          sql
+            .withTransaction(event(snapshot))
+            .pipe(NodeSqliteClient.readOnly, storage("Could not read this canvas."));
+        return onChange(
+          read(true),
+          read(false),
+          (change) => change.canvasId === input.canvasId && change.writer !== input.writer,
+        ).pipe(Stream.filter((value) => value !== null));
       }),
     );
 
@@ -273,8 +316,20 @@ const make = Effect.gen(function* () {
     files: ReadonlyArray<CanvasFile>,
   ) {
     if (elements.length + files.length === 0) return;
+    const tooLarge = new CanvasError({
+      reason: "limit",
+      message: `A canvas holds at most ${MAX_ELEMENTS} elements and ${MAX_FILES} images.`,
+    });
+    if (elements.length > MAX_ELEMENTS) return yield* tooLarge;
     const revision = row.revision + 1;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const [known] = yield* sql<{ count: number }>`
+      SELECT COUNT(*) AS "count" FROM sanu_canvas_elements
+      WHERE canvas_id = ${row.id} AND ${sql.in(
+        "element_id",
+        elements.map(({ id }) => id),
+      )}
+    `;
     for (const element of elements) {
       const json = yield* encodeElement(element);
       yield* sql`
@@ -298,67 +353,113 @@ const make = Effect.gen(function* () {
         ON CONFLICT (canvas_id, file_id) DO NOTHING
       `;
     }
-    yield* sql`
-      DELETE FROM sanu_canvas_elements
-      WHERE canvas_id = ${row.id} AND is_deleted = 1 AND saved_at_ms < ${now - TOMBSTONE_TTL_MS}
-    `;
     yield* sql`UPDATE sanu_canvases SET revision = ${revision} WHERE canvas_id = ${row.id}`;
-    const [count] = yield* sql<{ elements: number; files: number }>`
-      SELECT
-        (SELECT COUNT(*) FROM sanu_canvas_elements WHERE canvas_id = ${row.id}) AS "elements",
-        (SELECT COUNT(*) FROM sanu_canvas_files WHERE canvas_id = ${row.id}) AS "files"
-    `;
-    if ((count?.elements ?? 0) > MAX_ELEMENTS || (count?.files ?? 0) > MAX_FILES) {
-      return yield* new CanvasError({
-        reason: "limit",
-        message: `A canvas holds at most ${MAX_ELEMENTS} elements and ${MAX_FILES} images.`,
-      });
+    if (elements.some(({ isDeleted }) => isDeleted)) {
+      yield* sql`
+        DELETE FROM sanu_canvas_elements
+        WHERE canvas_id = ${row.id} AND is_deleted = 1 AND saved_at_ms < ${now - TOMBSTONE_TTL_MS}
+      `;
+    }
+    // Most saves only change shapes that are already there, which cannot pass a limit.
+    if ((known?.count ?? 0) < elements.length) {
+      const [count] = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS "count" FROM sanu_canvas_elements WHERE canvas_id = ${row.id}
+      `;
+      if ((count?.count ?? 0) > MAX_ELEMENTS) return yield* tooLarge;
+    }
+    if (files.length > 0) {
+      const [count] = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS "count" FROM sanu_canvas_files WHERE canvas_id = ${row.id}
+      `;
+      if ((count?.count ?? 0) > MAX_FILES) return yield* tooLarge;
     }
   });
 
   const findOrCreate = Effect.fnUntraced(function* (
-    input: Omit<CanvasSaveInput, "elements" | "files">,
+    input: CanvasDeleteInput & { readonly title: string },
     createdBy: CanvasSummary["createdBy"],
   ) {
-    if ((yield* find(input)) !== undefined) return yield* findSaved(input);
-    const { canvases } = yield* list(input.threadId);
-    if (canvases.length >= MAX_CANVASES_PER_THREAD) {
+    const existing = yield* find(input);
+    if (existing !== undefined) {
+      return { row: yield* requireSaved(input, existing), created: false };
+    }
+    const [count] = yield* sql<{ count: number }>`
+      SELECT COUNT(*) AS "count" FROM sanu_canvases
+      WHERE thread_id = ${input.threadId} AND deleted_at IS NULL
+    `;
+    if ((count?.count ?? 0) >= MAX_CANVASES_PER_THREAD) {
       return yield* new CanvasError({
         reason: "limit",
         message: `This thread already has ${MAX_CANVASES_PER_THREAD} canvases. Delete one first.`,
       });
     }
-    const createdAt = DateTime.formatIso(yield* DateTime.now);
+    const row: CanvasRow = {
+      id: input.canvasId,
+      threadId: input.threadId,
+      title: input.title,
+      createdBy,
+      createdAt: DateTime.formatIso(yield* DateTime.now),
+      revision: 0,
+      deletedAt: null,
+    };
     yield* sql`
       INSERT INTO sanu_canvases (canvas_id, thread_id, title, created_by, revision, created_at)
-      VALUES (${input.canvasId}, ${input.threadId}, ${input.title}, ${createdBy}, 0, ${createdAt})
+      VALUES (${row.id}, ${row.threadId}, ${row.title}, ${createdBy}, ${row.revision},
+        ${row.createdAt})
     `;
-    return yield* findSaved(input);
+    return { row, created: true };
   });
 
   // Uninterruptible so a cancelled request cannot commit without telling subscribers.
-  const commit = <A, E>(effect: Effect.Effect<A, E>) =>
+  const commit = <A, E>(
+    input: CanvasDeleteInput,
+    effect: Effect.Effect<Pick<CanvasChange, "writer" | "listed"> & { readonly value: A }, E>,
+  ) =>
     sql.withTransaction(effect).pipe(
-      Effect.tap(() => notifyChanged),
+      Effect.tap(({ writer, listed }) =>
+        PubSub.publish(changes, {
+          threadId: input.threadId,
+          canvasId: input.canvasId,
+          writer,
+          listed,
+        }),
+      ),
+      Effect.map(({ value }) => value),
       Effect.uninterruptible,
+    );
+  const setTitle = (row: CanvasRow, title: string) =>
+    sql`UPDATE sanu_canvases SET title = ${title} WHERE canvas_id = ${row.id}`.pipe(
+      Effect.as(toSummary({ ...row, title })),
     );
 
   const save: CanvasService["Service"]["save"] = Effect.fn("CanvasService.save")(function* (input) {
     yield* commit(
-      findOrCreate(input, "user").pipe(
-        Effect.flatMap((row) => write(row, input.writer, input.elements, input.files)),
-      ),
+      input,
+      Effect.gen(function* () {
+        const { row, created } = yield* findOrCreate(input, "user");
+        yield* write(row, input.writer, input.elements, input.files);
+        return { value: undefined, writer: input.writer, listed: created };
+      }),
     ).pipe(storage("Could not save this canvas."));
   });
 
   const update: CanvasService["Service"]["update"] = Effect.fn("CanvasService.update")(
     function* (input, change) {
+      const { title } = input;
       return yield* commit(
+        input,
         Effect.gen(function* () {
-          const row = yield* findOrCreate(input, "agent");
+          const { row, created } = input.create
+            ? yield* findOrCreate({ ...input, title: title ?? "Canvas" }, "agent")
+            : { row: yield* findSaved(input), created: false };
           const changed = yield* change(yield* readElements(row.id));
           yield* write(row, input.writer, changed, []);
-          return toSummary(row);
+          const renamed = title !== undefined && title !== row.title;
+          return {
+            value: renamed ? yield* setTitle(row, title) : toSummary(row),
+            writer: input.writer,
+            listed: created || renamed,
+          };
         }),
       ).pipe(storage("Could not save this canvas."));
     },
@@ -376,16 +477,16 @@ const make = Effect.gen(function* () {
           return { canvas: toSummary(row), elements, files: files.map(({ json }) => json) };
         }),
       )
-      .pipe(storage("Could not read this canvas."));
+      .pipe(NodeSqliteClient.readOnly, storage("Could not read this canvas."));
   });
 
   const rename: CanvasService["Service"]["rename"] = Effect.fn("CanvasService.rename")(
     function* (input) {
       return yield* commit(
+        input,
         Effect.gen(function* () {
-          const row = yield* findSaved(input);
-          yield* sql`UPDATE sanu_canvases SET title = ${input.title} WHERE canvas_id = ${row.id}`;
-          return toSummary({ ...row, title: input.title });
+          const value = yield* setTitle(yield* findSaved(input), input.title);
+          return { value, writer: null, listed: true };
         }),
       ).pipe(storage("Could not rename this canvas."));
     },
@@ -395,11 +496,13 @@ const make = Effect.gen(function* () {
     function* (input) {
       const deletedAt = DateTime.formatIso(yield* DateTime.now);
       yield* commit(
+        input,
         Effect.gen(function* () {
           const row = yield* findSaved(input);
           yield* deleteContent(row.id);
           // The row stays so an editor that is still open cannot save the canvas back.
           yield* sql`UPDATE sanu_canvases SET deleted_at = ${deletedAt} WHERE canvas_id = ${row.id}`;
+          return { value: undefined, writer: null, listed: true };
         }),
       ).pipe(storage("Could not delete this canvas."));
     },

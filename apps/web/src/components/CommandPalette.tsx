@@ -2,6 +2,7 @@ import { useThreadPopout } from "../threadPopoutStore";
 import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 import { dockFloatingPreviewInPanel } from "./preview/agentOpenedPreviews";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { CANVAS_SEARCH_TERMS } from "@t3tools/client-runtime/state/canvas";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
@@ -104,6 +105,7 @@ import { toggleComposerVimMode } from "./chat/composerVimMode";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
+  use,
   useDeferredValue,
   useEffect,
   useId,
@@ -116,7 +118,7 @@ import {
   type RefObject,
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useStore } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -217,7 +219,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { useThreadCanvases } from "../hooks/useThreadCanvases";
+import { openNewCanvas } from "../hooks/useThreadCanvases";
 import { canvasEnvironment } from "../state/canvas";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
@@ -645,7 +647,7 @@ function OpenCommandPaletteDialog(props: {
     !poppedOut && canSaveCanvas && canvasEnvironmentConfig?.environment.capabilities.canvases
       ? previewPanelThreadRef
       : null;
-  const openNewCanvas = useThreadCanvases({ threadRef: canvasThreadRef, autoOpen: false });
+  const registry = use(RegistryContext);
   const panelsStack = useRightPanelSheetLayout();
   const activeCopyProject = activeCopyThreadOrDraft
     ? projects.find(
@@ -1927,10 +1929,10 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:new-canvas",
-      searchTerms: ["canvas", "whiteboard", "draw", "sketch", "diagram", "excalidraw"],
+      searchTerms: CANVAS_SEARCH_TERMS,
       title: gt`New canvas`,
       icon: <ShapesIcon className={ITEM_ICON_CLASS} />,
-      run: async () => openNewCanvas(),
+      run: async () => openNewCanvas(registry, canvasThreadRef, gt`Canvas`),
     });
   }
 

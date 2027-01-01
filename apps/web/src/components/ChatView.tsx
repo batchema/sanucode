@@ -2,6 +2,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { changedCanvasTitle } from "@t3tools/client-runtime/state/canvas";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -5098,8 +5099,8 @@ export default function ChatView(props: ChatViewProps) {
           onRenameCanvas={
             canOperateThread
               ? (surface, value) => {
-                  const title = value.trim().slice(0, 100);
-                  if (!activeThreadRef || title === "" || title === surface.title) return;
+                  const title = changedCanvasTitle(value, surface.title);
+                  if (!activeThreadRef || title === null) return;
                   useRightPanelStore.getState().renameCanvas(activeThreadRef, surface.id, title);
                   // An empty canvas is not on the server yet; its first save brings the name.
                   if (!surface.saved) return;

@@ -4,7 +4,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { canvasImageName, nextCanvasTitle } from "@t3tools/client-runtime/state/canvas";
+import { canvasImageName } from "@t3tools/client-runtime/state/canvas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
@@ -20,10 +20,11 @@ import { use, useRef, useState, useSyncExternalStore } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { readLocalApi } from "~/localApi";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { openNewCanvas } from "~/hooks/useThreadCanvases";
 import { textDirection } from "~/textDirection";
-import { newCanvasId } from "~/lib/newCanvasId";
 import { type CanvasSurface, useRightPanelStore } from "~/rightPanelStore";
-import { canvasEnvironment, canvasSession } from "~/state/canvas";
+import { canvasEnvironment } from "~/state/canvas";
+import { canvasSession } from "~/state/canvasSession";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClosedViewStore } from "../../closedViewStore";
 import { ChatTools } from "../chat/ChatTools";
@@ -134,18 +135,7 @@ export function CanvasPanel(props: {
             ))}
             {canvases.length > 0 && canOperate ? <MenuSeparator /> : null}
             {canOperate ? (
-              <MenuItem
-                onClick={() =>
-                  useRightPanelStore.getState().openCanvas(
-                    threadRef,
-                    {
-                      id: newCanvasId(),
-                      title: nextCanvasTitle(gt`Canvas`, [...canvases, surface]),
-                    },
-                    false,
-                  )
-                }
-              >
+              <MenuItem onClick={() => openNewCanvas(registry, threadRef, gt`Canvas`)}>
                 <PlusIcon aria-hidden />
                 <T>New canvas</T>
               </MenuItem>
@@ -188,6 +178,7 @@ export function CanvasPanel(props: {
         <CanvasEditor
           key={canvasId}
           ref={editor}
+          canvasKey={`${environmentId}:${canvasId}`}
           outbox={session.outbox}
           connect={session.connect}
           appearance={appearance}

@@ -1,22 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
+import { type CanvasImage, canvasPageUrl } from "@t3tools/client-runtime/canvas-bridge";
 import {
-  type CanvasImage,
-  type CanvasPageHost,
-  canvasPageUrl,
-  hostCanvasPage,
-} from "@t3tools/client-runtime/canvas-bridge";
+  type CanvasNotice,
+  type CanvasScreenPorts,
+  createCanvasScreen,
+} from "@t3tools/client-runtime/canvas-screen";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  blankCanvas,
   type CanvasChoice,
   canvasImageName,
+  changedCanvasTitle,
   defaultCanvas,
-  nextCanvasTitle,
 } from "@t3tools/client-runtime/state/canvas";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
@@ -28,7 +24,8 @@ import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } fro
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { canvasEnvironment, canvasSession, newCanvasId } from "../../state/canvas.ts";
+import { randomUUID } from "../../platform/native.ts";
+import { canvasEnvironment, canvasSession } from "../../state/canvas.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -49,12 +46,12 @@ export function ThreadCanvasScreen() {
   const theme = useTheme();
   const list = useAtomValue(canvasEnvironment.list({ environmentId, input: { threadId } }));
   const canvases = AsyncResult.getOrElse(list, () => null)?.canvases ?? null;
-  const [chosen, setChosen] = useState<CanvasChoice | null>(null);
-  const blank = (): CanvasChoice => ({
-    id: newCanvasId(),
-    title: nextCanvasTitle(m(msg("Canvas")), [...(canvases ?? []), ...(chosen ? [chosen] : [])]),
-  });
-  if (chosen === null && canvases !== null) setChosen(defaultCanvas(canvases, blank()));
+  const blank = (shown: CanvasChoice | null) =>
+    blankCanvas(randomUUID(), m(msg("Canvas")), [...(canvases ?? []), ...(shown ? [shown] : [])]);
+  const [chosen, setChosen] = useState(() =>
+    canvases === null ? null : defaultCanvas(canvases, blank(null)),
+  );
+  if (chosen === null && canvases !== null) setChosen(defaultCanvas(canvases, blank(null)));
 
   if (chosen === null) {
     return (
@@ -74,9 +71,9 @@ export function ThreadCanvasScreen() {
       canvas={chosen}
       canvases={canvases ?? []}
       onChoose={setChosen}
-      onNew={() => setChosen(blank())}
+      onNew={() => setChosen(blank(chosen))}
       onGone={() => {
-        const next = defaultCanvas(canvases ?? [], blank(), chosen.id);
+        const next = defaultCanvas(canvases ?? [], blank(chosen), chosen.id);
         setChosen((current) => (current?.id === chosen.id ? next : current));
       }}
     />
@@ -98,10 +95,6 @@ function ThreadCanvas(props: {
   const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const host = useRef<CanvasPageHost | null>(null);
-  const open = useRef<AbortController>(null);
-  const [ready, setReady] = useState(false);
-  const [attaching, setAttaching] = useState(false);
   const canOperate = useAtomValue(canvasEnvironment.save.permissionAtom(environmentId));
   const saved = canvases.find(({ id }) => id === canvas.id);
   const title = saved?.title ?? canvas.title;
@@ -113,52 +106,49 @@ function ThreadCanvas(props: {
   });
   const status = useSyncExternalStore(session.outbox.subscribe, session.outbox.status);
 
-  // An image must not join the draft after this screen closes.
-  useEffect(() => {
-    const controller = new AbortController();
-    open.current = controller;
-    return () => controller.abort();
-  }, []);
+  const [screen] = useState(() =>
+    createCanvasScreen({
+      registry: appAtomRegistry,
+      atoms: canvasEnvironment,
+      session,
+      target: { environmentId, threadId, canvasId: canvas.id },
+    }),
+  );
+  const { page, attaching } = useSyncExternalStore(screen.subscribe, screen.state);
+  const idle = page === "ready" && !attaching;
 
-  const attach = async (image: CanvasImage | null) => {
-    const signal = open.current?.signal;
-    if (!signal || signal.aborted) return;
-    if (image === null) {
-      setAttaching(false);
-      alert(m(msg("Draw something first")), "");
-      return;
+  const attach = (image: CanvasImage, signal: AbortSignal) =>
+    attachCanvasImage(thread, { name: canvasImageName(title), image, signal }).catch(() => ({
+      error: m(msg("Try again.")),
+    }));
+  const notify = (notice: CanvasNotice) => {
+    switch (notice.type) {
+      case "nothing-drawn":
+        return alert(m(msg("Draw something first")), "");
+      case "attach-failed":
+        return alert(m(msg("Could not add the canvas to the chat")), notice.message);
+      case "rename-failed":
+        return alert(
+          m(msg("Could not rename the canvas")),
+          thrownErrorMessage(notice.error, m) ?? "",
+        );
+      case "delete-failed":
+        return alert(
+          m(msg("Could not delete the canvas")),
+          thrownErrorMessage(notice.error, m) ?? "",
+        );
     }
-    const { error } = await attachCanvasImage(thread, {
-      name: canvasImageName(title),
-      image,
-      signal,
-    }).catch(() => ({ error: m(msg("Try again.")) }));
-    if (signal.aborted) return;
-    setAttaching(false);
-    if (error === null) returnToAnnotationThread(navigation);
-    else alert(m(msg("Could not add the canvas to the chat")), error);
   };
-
   const rename = async () => {
     const value = await prompt({
       title: m(msg("Rename canvas")),
       initialValue: title,
       confirmText: m(msg("Rename")),
     });
-    const next = value?.trim().slice(0, 100) ?? "";
-    if (next === "" || next === title) return;
-    if (!saved) return props.onChoose({ id: canvas.id, title: next });
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      canvasEnvironment.rename,
-      { environmentId, input: { threadId, canvasId: canvas.id, title: next } },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    alert(
-      m(msg("Could not rename the canvas")),
-      thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "",
-    );
+    const next = changedCanvasTitle(value ?? "", title);
+    if (next === null) return;
+    if (saved) await screen.rename(next);
+    else props.onChoose({ id: canvas.id, title: next });
   };
   const remove = async () => {
     const confirmed = await confirmAlert({
@@ -167,20 +157,7 @@ function ThreadCanvas(props: {
       confirmTitle: m(msg("Delete")),
       destructive: true,
     });
-    if (!confirmed) return;
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      canvasEnvironment.delete,
-      { environmentId, input: { threadId, canvasId: canvas.id } },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success") props.onGone();
-    else if (!isAtomCommandInterrupted(result)) {
-      alert(
-        m(msg("Could not delete the canvas")),
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "",
-      );
-    }
+    if (confirmed) await screen.remove();
   };
 
   const items: MenuItem[] = canvases.map((entry) => ({
@@ -227,14 +204,11 @@ function ThreadCanvas(props: {
           text: title,
           ...(status === "failed" ? { subtitle: m(msg("Not saved. Trying again…")) } : {}),
         }}
-        {...(ready && !attaching
+        {...(idle
           ? {
               actions: {
                 items: [{ id: "attach", title: m(msg("Add to chat")), systemImage: "plus.bubble" }],
-                onSelect: () => {
-                  setAttaching(true);
-                  host.current?.exportImage();
-                },
+                onSelect: screen.addToChat,
               },
             }
           : {})}
@@ -242,13 +216,13 @@ function ThreadCanvas(props: {
       />
       <CanvasPage
         environmentId={environmentId}
-        session={session}
-        hostRef={host}
+        screen={screen}
         readOnly={!canOperate}
-        busy={!ready || attaching}
-        onReadyChange={setReady}
-        onImage={(image) => void attach(image)}
-        onDeleted={props.onGone}
+        busy={!idle}
+        attach={attach}
+        onAttached={() => returnToAnnotationThread(navigation)}
+        onNotice={notify}
+        onGone={props.onGone}
       />
     </View>
   );
@@ -257,15 +231,15 @@ function ThreadCanvas(props: {
 /** The web editor, whose reads and saves go over this app's own connection. */
 function CanvasPage(props: {
   readonly environmentId: EnvironmentId;
-  readonly session: ReturnType<typeof canvasSession>;
-  readonly hostRef: { current: CanvasPageHost | null };
+  readonly screen: ReturnType<typeof createCanvasScreen>;
   readonly readOnly: boolean;
   readonly busy: boolean;
-  readonly onReadyChange: (ready: boolean) => void;
-  readonly onImage: (image: CanvasImage | null) => void;
-  readonly onDeleted: () => void;
+  readonly attach: CanvasScreenPorts["attach"];
+  readonly onAttached: () => void;
+  readonly onNotice: (notice: CanvasNotice) => void;
+  readonly onGone: () => void;
 }) {
-  const { session, hostRef, readOnly } = props;
+  const { screen, readOnly } = props;
   const m = useMessages();
   const theme = useTheme();
   const locale = useLocale();
@@ -274,45 +248,38 @@ function CanvasPage(props: {
     useAtomValue(environmentSession.preparedConnectionValueAtom(props.environmentId)),
   );
   const post = useRef<PostToPage | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const { page, attempt } = useSyncExternalStore(screen.subscribe, screen.state);
   const url = connection ? canvasPageUrl(connection.httpBaseUrl) : null;
 
-  const reload = () => {
-    props.onReadyChange(false);
-    setFailed(false);
-    setAttempt((current) => current + 1);
-  };
-  const onReady = useEffectEvent(() => props.onReadyChange(true));
-  const onImage = useEffectEvent((image: CanvasImage | null) => props.onImage(image));
-  const onDeleted = useEffectEvent(() => props.onDeleted());
+  const attach = useEffectEvent(props.attach);
+  const onAttached = useEffectEvent(props.onAttached);
+  const onNotice = useEffectEvent(props.onNotice);
+  const onGone = useEffectEvent(props.onGone);
 
-  useEffect(() => {
-    const host = hostCanvasPage(session, {
-      post: (message) => post.current?.(message),
-      onReady: () => onReady(),
-      onImage: (image) => onImage(image),
-      onDeleted: () => onDeleted(),
-    });
-    hostRef.current = host;
-    return () => {
-      hostRef.current = null;
-      host.dispose();
-    };
-  }, [session, hostRef]);
   useEffect(
-    () => hostRef.current?.configure({ appearance, locale, readOnly }),
-    [hostRef, appearance, locale, readOnly],
+    () =>
+      screen.open({
+        post: (message) => post.current?.(message),
+        attach: (image, signal) => attach(image, signal),
+        onAttached: () => onAttached(),
+        onNotice: (notice) => onNotice(notice),
+        onGone: () => onGone(),
+      }),
+    [screen],
+  );
+  useEffect(
+    () => screen.configure({ appearance, locale, readOnly }),
+    [screen, appearance, locale, readOnly],
   );
 
-  if (failed) {
+  if (page === "failed") {
     return (
       <ListMessage
         icon="paintbrush"
         title={m(msg("Could not open the canvas"))}
         detail={m(msg("Check the connection to this environment, then try again."))}
         actionLabel={m(msg("Try again"))}
-        onAction={reload}
+        onAction={screen.reload}
       />
     );
   }
@@ -331,12 +298,9 @@ function CanvasPage(props: {
               if (post.current === next) post.current = null;
             };
           }}
-          onMessage={(data) => hostRef.current?.receive(data)}
-          onLoadError={() => {
-            props.onReadyChange(false);
-            setFailed(true);
-          }}
-          onTerminate={reload}
+          onMessage={screen.receive}
+          onLoadError={screen.fail}
+          onTerminate={screen.reload}
         />
       )}
       {props.busy ? (

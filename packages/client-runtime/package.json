@@ -175,6 +175,7 @@
     "./canvas-outbox": "./src/canvasOutbox.ts",
     "./canvas-bridge": "./src/canvasBridge.ts",
     "./canvas-sessions": "./src/canvasSessions.ts",
+    "./canvas-screen": "./src/canvasScreen.ts",
     "./state/canvas": "./src/state/canvas.ts",
     "./state/preview": "./src/state/preview.ts",
     "./state/projects": "./src/state/projects.ts",

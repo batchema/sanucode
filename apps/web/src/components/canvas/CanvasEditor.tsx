@@ -6,6 +6,7 @@ import {
   Excalidraw,
   exportToBlob,
   FONT_FAMILY,
+  hashElementsVersion,
   MainMenu,
   reconcileElements,
   restoreElements,
@@ -16,7 +17,12 @@ import type {
   ExcalidrawImperativeAPI,
 } from "@excalidraw/excalidraw/types";
 import type { CanvasOutbox } from "@t3tools/client-runtime/canvas-outbox";
-import type { CanvasElement, CanvasEvent, CanvasFile } from "@t3tools/contracts/canvas";
+import {
+  type CanvasElement,
+  type CanvasEvent,
+  type CanvasFile,
+  compareCanvasElements,
+} from "@t3tools/contracts/canvas";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -27,8 +33,15 @@ type Viewport = Pick<
   "scrollX" | "scrollY" | "zoom"
 >;
 
-// Where the user left each canvas, for when its tab comes back.
-const viewports = new Map<CanvasOutbox, Viewport>();
+// Where the user left the canvases they saw last, for when a tab comes back.
+const MAX_VIEWPORTS = 50;
+const viewports = new Map<string, Viewport>();
+const keepViewport = (canvasKey: string, { scrollX, scrollY, zoom }: Viewport) => {
+  viewports.delete(canvasKey);
+  viewports.set(canvasKey, { scrollX, scrollY, zoom });
+  const [oldest] = viewports.keys();
+  if (viewports.size > MAX_VIEWPORTS && oldest !== undefined) viewports.delete(oldest);
+};
 
 export interface CanvasEditorHandle {
   /** The selection, or the whole canvas without one. Null when there is nothing to show. */
@@ -37,6 +50,8 @@ export interface CanvasEditorHandle {
 
 export interface CanvasEditorProps {
   readonly ref?: Ref<CanvasEditorHandle>;
+  /** Names the canvas among all this page can show. */
+  readonly canvasKey: string;
   readonly outbox: CanvasOutbox;
   /** Delivers this canvas's events, starting with a snapshot. */
   readonly connect: (listener: (event: CanvasEvent) => void) => () => void;
@@ -49,13 +64,12 @@ export interface CanvasEditorProps {
 }
 
 // The wire carries Excalidraw's own elements, which only Excalidraw's types describe in full.
+const asScene = (elements: ReadonlyArray<CanvasElement>) =>
+  elements as unknown as ReadonlyArray<SceneElement>;
 const toScene = (elements: ReadonlyArray<CanvasElement>) =>
   restoreElements(
     // Restoring numbers the elements anew in array order, and the wire's order means nothing.
-    (elements as unknown as ReadonlyArray<SceneElement>).toSorted((left, right) => {
-      const [a, b] = left.index === right.index ? [left.id, right.id] : [left.index, right.index];
-      return (a ?? "") < (b ?? "") ? -1 : 1;
-    }),
+    asScene(elements).toSorted(compareCanvasElements),
     null,
     // An agent's text has estimated sizes, so measure it with the real font.
     { refreshDimensions: true, repairBindings: true },
@@ -83,19 +97,35 @@ const LANGUAGES: Readonly<Record<string, string>> = {
   zh: "zh-CN",
 };
 
+/** The elements whose presence decides how Excalidraw restores this one. */
+const linkedIds = (element: SceneElement) => [
+  element.frameId,
+  ...(element.boundElements ?? []).map(({ id }) => id),
+  ...(element.type === "text" ? [element.containerId] : []),
+  ...(element.type === "arrow" || element.type === "line"
+    ? [element.startBinding?.elementId, element.endBinding?.elementId]
+    : []),
+];
+
+const FONT_NAMES = new Map<number, string>(
+  Object.entries(FONT_FAMILY).map(([name, family]) => [family, name]),
+);
+/** Each font the elements use, with the text it has to draw. */
+const fontsOf = (elements: ReadonlyArray<SceneElement>) => {
+  const fonts = new Map<string, string>();
+  for (const element of elements) {
+    if (element.type !== "text") continue;
+    const font = `20px "${FONT_NAMES.get(element.fontFamily)}"`;
+    fonts.set(font, (fonts.get(font) ?? "") + element.text);
+  }
+  return [...fonts];
+};
+
 /** Text measured or drawn before its font loads would keep the fallback font's width and look. */
 const refreshText = async (editor: ExcalidrawImperativeAPI) => {
-  const families = new Set(
-    editor
-      .getSceneElements()
-      .flatMap((element) => (element.type === "text" ? [element.fontFamily] : [])),
-  );
-  if (families.size === 0) return;
-  await Promise.all(
-    Object.entries(FONT_FAMILY)
-      .filter(([, id]) => families.has(id))
-      .map(([name]) => document.fonts.load(`20px "${name}"`)),
-  );
+  const fonts = fontsOf(editor.getSceneElements());
+  if (fonts.length === 0) return;
+  await Promise.allSettled(fonts.map(([font, text]) => document.fonts.load(font, text)));
   const local = editor.getSceneElementsIncludingDeleted();
   const measured = new Map(toScene(toWire(local)).map((element) => [element.id, element]));
   const editing = editor.getAppState().editingTextElement?.id;
@@ -113,7 +143,8 @@ const refreshText = async (editor: ExcalidrawImperativeAPI) => {
 
 /** Excalidraw bound to one stored canvas. The web panel and the phones' `/canvas.html` share it. */
 export function CanvasEditor(props: CanvasEditorProps) {
-  const { ref, outbox, connect, appearance, locale, readOnly, embedded, onDeleted } = props;
+  const { ref, canvasKey, outbox, connect, appearance, locale, readOnly, embedded, onDeleted } =
+    props;
   const [initial, setInitial] = useState<{
     readonly elements: ReturnType<typeof toScene>;
     readonly files: BinaryFiles;
@@ -121,25 +152,30 @@ export function CanvasEditor(props: CanvasEditorProps) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   // Excalidraw rereads its initial data if it remounts. Data from before the last strokes would
   // then read as deleting them.
-  const latest = useRef<ReturnType<typeof toScene> | null>(null);
+  const latest = useRef<ReadonlyArray<SceneElement> | null>(null);
   // Excalidraw hands out its API before it loads the initial scene, which would replace anything
   // applied until then. Its first change means the scene is in.
   const loaded = useRef(false);
   const waiting = useRef<CanvasEvent[]>([]);
+  const recorded = useRef<{ readonly version: number; readonly files: BinaryFiles } | null>(null);
 
   const record = (editor: ExcalidrawImperativeAPI) => {
-    outbox.change(
-      toWire(editor.getSceneElementsIncludingDeleted()),
-      fromFileData(editor.getFiles()),
-    );
+    const elements = editor.getSceneElementsIncludingDeleted();
+    const files = editor.getFiles();
+    recorded.current = { version: hashElementsVersion(elements), files };
+    outbox.change(toWire(elements), fromFileData(files));
   };
   const apply = (editor: ExcalidrawImperativeAPI, event: CanvasEvent) => {
     if (event.files.length > 0) editor.addFiles(toFileData(event.files));
     if (event.elements.length > 0) {
       const local = editor.getSceneElementsIncludingDeleted();
-      // Labels measure against their shapes, so restore changes in the context of the whole scene.
-      const incoming = new Map(event.elements.map((element) => [element.id, element]));
-      const context = toWire(local).filter(({ id }) => !incoming.has(id));
+      const fontsLoaded = fontsOf(asScene(event.elements)).every(([font, text]) =>
+        document.fonts.check(font, text),
+      );
+      const incoming = new Set(event.elements.map(({ id }) => id));
+      const linked = new Set(asScene(event.elements).flatMap(linkedIds));
+      // A label measures against its shape, and a binding to a missing element is dropped.
+      const context = toWire(local).filter(({ id }) => linked.has(id) && !incoming.has(id));
       const restored = toScene([...context, ...event.elements]).filter(({ id }) =>
         incoming.has(id),
       );
@@ -152,7 +188,7 @@ export function CanvasEditor(props: CanvasEditorProps) {
         // Undo reverts the user's own steps, not an agent's.
         captureUpdate: CaptureUpdateAction.NEVER,
       });
-      if (restored.some(({ type }) => type === "text")) void refreshText(editor);
+      if (!fontsLoaded) void refreshText(editor);
     }
     outbox.receive(event);
     if (event.snapshot) record(editor);
@@ -187,7 +223,7 @@ export function CanvasEditor(props: CanvasEditorProps) {
     for (const event of waiting.current.splice(0)) apply(editor, event);
     void refreshText(editor);
     const elements = editor.getSceneElements();
-    if (!viewports.has(outbox) && elements.length > 0) {
+    if (!viewports.has(canvasKey) && elements.length > 0) {
       editor.scrollToContent(elements, {
         fitToContent: true,
         maxZoom: 1,
@@ -232,8 +268,8 @@ export function CanvasEditor(props: CanvasEditorProps) {
 
   if (initial === null) return null;
   const initialData = () => {
-    const elements = latest.current ?? initial.elements;
-    const lastView = viewports.get(outbox);
+    const elements = [...(latest.current ?? initial.elements)];
+    const lastView = viewports.get(canvasKey);
     return {
       elements,
       // The editor hands out its API while it still holds no files.
@@ -270,20 +306,20 @@ export function CanvasEditor(props: CanvasEditorProps) {
         viewModeEnabled={readOnly}
         UIOptions={uiOptions}
         aiEnabled={false}
-        onChange={(elements, appState) => {
-          latest.current = [...elements];
+        onChange={(elements, appState, files) => {
+          latest.current = elements;
           if (!api) return;
           if (!loaded.current) {
             onLoaded(api);
             return;
           }
-          viewports.set(outbox, {
-            scrollX: appState.scrollX,
-            scrollY: appState.scrollY,
-            zoom: appState.zoom,
-          });
+          keepViewport(canvasKey, appState);
           // A stroke or drag saves once, when the pointer lifts.
-          if (!readOnly && appState.cursorButton === "up") record(api);
+          if (readOnly || appState.cursorButton !== "up") return;
+          // Scrolling, zooming and selecting report a change too.
+          const last = recorded.current;
+          if (last?.files === files && last.version === hashElementsVersion(elements)) return;
+          record(api);
         }}
       >
         <MainMenu>
