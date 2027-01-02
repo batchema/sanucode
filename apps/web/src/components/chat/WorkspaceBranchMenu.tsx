@@ -3,8 +3,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { fileDisplayName } from "@t3tools/shared/path";
 import { useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, FolderIcon, GitBranchIcon } from "lucide-react";
 import { useState } from "react";
 
 import { usePaginatedBranches } from "../../state/queries";
@@ -21,15 +22,16 @@ import { Button } from "../ui/button";
 import { ComboboxTrigger } from "../ui/combobox";
 import { toastManager } from "../ui/toast";
 
-/** The workspace folder's branch in its header. Only the workspace switches it. */
 export function WorkspaceBranchMenu(props: {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   /** A thread here is mid-turn, so a switch changes files under it. */
   readonly busy: boolean;
-  readonly align?: "start" | "end";
+  readonly placement?: "header" | "footer";
 }) {
   const { environmentId, cwd, busy } = props;
+  const footer = props.placement === "footer";
+  const Chevron = footer ? ChevronUpIcon : ChevronDownIcon;
   const gt = useGT();
   const messages = useMessages();
   const [open, setOpen] = useState(false);
@@ -73,6 +75,17 @@ export function WorkspaceBranchMenu(props: {
       description: toBranchActionErrorMessage(squashAtomCommandFailure(result), messages),
     });
   };
+  if (footer && !status.data?.isRepo) {
+    return (
+      <span className="flex min-w-0 items-center gap-1.5 ps-2">
+        <FolderIcon className="size-3.5 shrink-0" />
+        <span className="truncate" dir="auto">
+          {fileDisplayName(cwd)}
+        </span>
+      </span>
+    );
+  }
+  const label = current ?? (footer ? fileDisplayName(cwd) + " · " + gt`Detached` : gt`Detached`);
   return (
     <BranchPicker
       items={items}
@@ -89,7 +102,11 @@ export function WorkspaceBranchMenu(props: {
       statusText={branches.error ?? null}
       isLoadingRefs={branches.isLoadingFirstPage}
       notice={notice}
-      popupProps={{ align: props.align ?? "end", side: "bottom", className: "flex w-80 flex-col" }}
+      popupProps={{
+        align: "start",
+        side: footer ? "top" : "bottom",
+        className: "flex w-80 flex-col",
+      }}
       renderItem={(name, index) => {
         const branch = branchByName.get(name);
         return branch ? (
@@ -103,13 +120,19 @@ export function WorkspaceBranchMenu(props: {
       }}
     >
       <ComboboxTrigger
-        render={<Button variant="ghost-muted" size="compact" />}
-        className="min-w-0 max-w-48 shrink [-webkit-app-region:no-drag]"
-        aria-label={gt`Workspace branch: ${{ branch: current ?? "" }}`}
+        render={<Button variant="ghost-muted" size={footer ? "xs" : "compact"} />}
+        className={
+          footer
+            ? "min-w-0 max-w-96 shrink"
+            : "min-w-0 max-w-48 shrink [-webkit-app-region:no-drag]"
+        }
+        aria-label={gt`Workspace branch: ${{ branch: label }}`}
       >
         <GitBranchIcon className="size-3.5 shrink-0" />
-        <span className="truncate font-mono">{current ?? gt`Detached`}</span>
-        <ChevronDownIcon className="size-3 shrink-0" />
+        <span dir="ltr" className="truncate font-mono">
+          {label}
+        </span>
+        <Chevron className="size-3 shrink-0" />
       </ComboboxTrigger>
     </BranchPicker>
   );

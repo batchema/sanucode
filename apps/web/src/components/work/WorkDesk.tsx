@@ -88,7 +88,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import ChatView from "../ChatView";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { surfaceTitle } from "../RightPanelTabs";
-import { WorkspaceBar } from "../chat/WorkspaceBar";
+import { WorkspaceMenu } from "../chat/WorkspaceBar";
+import { WorkspaceBranchMenu } from "../chat/WorkspaceBranchMenu";
 import { RightPanelSurfaceContent } from "../chat/RightPanelSurfaceContent";
 import FileBrowserPanel from "../files/FileBrowserPanel";
 import { OpenProjectFilePicker } from "../files/ProjectFilePicker";
@@ -614,20 +615,16 @@ export function WorkDesk({ workspace, project, session, worktreePath, initialCha
         electron={isElectron}
         className="gap-2 border-b border-border bg-muted/25 px-2 @5xl/desk:grid @5xl/desk:grid-cols-[minmax(0,1fr)_20rem_minmax(0,1fr)]"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center justify-self-start gap-2 [-webkit-app-region:no-drag]">
           <Link
             to="/"
             title={gt`Threads`}
             aria-label={gt`Threads`}
-            className="shrink-0 rounded-md p-1 hover:bg-accent [-webkit-app-region:no-drag]"
+            className="shrink-0 rounded-md p-1 hover:bg-accent"
           >
             <img className="size-6" src="/icon.svg" alt="" />
           </Link>
-          <WorkspaceBar
-            workspace={workspace}
-            checkout={rightPanelCheckoutKey(environmentId, cwd)}
-            busy={workspaceActivity(chats).working}
-          >
+          <WorkspaceMenu workspace={workspace} checkout={rightPanelCheckoutKey(environmentId, cwd)}>
             {Object.values(workspaces)
               .filter((w) => w !== workspace)
               .map((w) => (
@@ -652,7 +649,7 @@ export function WorkDesk({ workspace, project, session, worktreePath, initialCha
               <T>Threads</T>
             </MenuItem>
             <MenuSeparator />
-          </WorkspaceBar>
+          </WorkspaceMenu>
         </div>
         <button
           type="button"
@@ -858,20 +855,18 @@ export function WorkDesk({ workspace, project, session, worktreePath, initialCha
           )}
         </div>
       </div>
-      <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border bg-muted/30 px-3 text-xs text-muted-foreground">
-        <button
-          type="button"
-          onClick={() => rail("files")}
-          className="flex items-center gap-1 hover:text-foreground"
-        >
-          <Files className="size-3.5" />
-          <T>Explorer</T>
-        </button>
+      <footer className="flex h-6 shrink-0 items-center gap-3 border-t border-border bg-muted/30 ps-1 pe-3 text-xs text-muted-foreground">
+        <WorkspaceBranchMenu
+          environmentId={environmentId}
+          cwd={cwd}
+          busy={workspaceActivity(chats).working}
+          placement="footer"
+        />
         {canTerminal && (
           <button
             type="button"
             onClick={toggleBottom}
-            className="flex items-center gap-1 hover:text-foreground"
+            className="flex shrink-0 items-center gap-1 hover:text-foreground"
           >
             <SquareTerminal className="size-3.5" />
             <T>Terminal</T>
