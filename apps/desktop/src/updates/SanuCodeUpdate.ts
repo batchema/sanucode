@@ -100,8 +100,10 @@ export const make = Effect.gen(function* () {
     if (response === 0) yield* shell.showItemInFolder(file);
   });
 
-  const restart = Effect.fn("SanuCodeUpdate.restart")(function* (refresh: Effect.Effect<void>) {
-    if (!ready || prompting || installing || building || waiting) return;
+  const confirmRestart = Effect.fn("SanuCodeUpdate.confirmRestart")(function* (
+    refresh: Effect.Effect<void>,
+  ) {
+    if (prompting || installing || building || waiting) return false;
     prompting = true;
     const { response } = yield* dialog
       .showMessageBox({
@@ -128,18 +130,24 @@ export const make = Effect.gen(function* () {
       waiting = request;
       yield* refresh;
       const result = yield* waitForIdle(idle, () => waiting === request);
-      if (waiting !== request || result === "cancelled") return;
+      if (waiting !== request || result === "cancelled") return false;
       waiting = undefined;
+      yield* refresh;
       if (result === "unknown") {
-        yield* refresh;
         yield* dialog.showMessageBox({
           type: "warning",
           message: m(msg("Couldn’t check local threads. Restart cancelled.")),
           buttons: [m(msg("OK"))],
         });
-        return;
+        return false;
       }
-    } else if (response !== 1) return;
+      return true;
+    }
+    return response === 1;
+  });
+
+  const restart = Effect.fn("SanuCodeUpdate.restart")(function* (refresh: Effect.Effect<void>) {
+    if (!ready || !(yield* confirmRestart(refresh))) return;
     installing = true;
     yield* refresh;
     // A successful handoff exits this process. Recover the menu if the detached swap fails.
@@ -186,7 +194,7 @@ export const make = Effect.gen(function* () {
     yield* restart(refresh);
   });
 
-  return (
+  const items = (
     refresh: Effect.Effect<void>,
     dispatch: (action: Effect.Effect<void, unknown>) => void,
   ) => {
@@ -211,4 +219,5 @@ export const make = Effect.gen(function* () {
       },
     ];
   };
+  return { items, confirmRestart };
 });

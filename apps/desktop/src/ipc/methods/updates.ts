@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as DesktopUpdates from "../../updates/DesktopUpdates.ts";
+import { DesktopApplicationMenu } from "../../window/DesktopApplicationMenu.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 
@@ -41,6 +42,16 @@ export const downloadUpdate = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.updates.download")(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
     return yield* updates.download;
+  }),
+});
+
+export const confirmUpdateRestart = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_CONFIRM_RESTART_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.updates.confirmRestart")(function* () {
+    const menu = yield* DesktopApplicationMenu;
+    return yield* menu.confirmUpdateRestart;
   }),
 });
 

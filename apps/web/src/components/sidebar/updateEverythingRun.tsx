@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/server";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -193,7 +194,11 @@ export function waitForServerUpdateHandoff(
 
 let decideRestart: ((restart: boolean) => void) | null = null;
 
-export function waitForUpdateRestart(delayMs: number): Promise<boolean> {
+export function waitForUpdateRestart(version: string): Promise<boolean> {
+  if (isSanuCodeVersion(version)) {
+    return window.desktopBridge?.confirmUpdateRestart() ?? Promise.resolve(false);
+  }
+  const delayMs = 5_000;
   return new Promise((resolve) => {
     const decide = (restart: boolean) => {
       clearTimeout(timer);

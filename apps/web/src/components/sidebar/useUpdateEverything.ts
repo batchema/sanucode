@@ -50,8 +50,6 @@ import {
   waitForUpdateRestart,
 } from "./updateEverythingRun";
 
-const UPDATE_RESTART_DELAY_MS = 5_000;
-
 /** Servers this desktop app runs; they update with it. */
 export function isHostedByThisApp(
   environment: ReturnType<typeof useEnvironments>["environments"][number],
@@ -296,7 +294,7 @@ export function useUpdateEverything(
         if (
           outcome.localVersion !== null &&
           installLocal &&
-          (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS))
+          (await waitForUpdateRestart(outcome.localVersion))
         ) {
           setUpdateEverythingRun((run) => run && { ...run, phase: "installing", restartAt: null });
           const version = resolveInstallVersion
