@@ -12,6 +12,8 @@ import android.widget.ImageView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.EndAnchoredList
 import com.margelo.nitro.renderer.HybridListView
@@ -32,6 +34,10 @@ private constructor(
     set(value) {
       host.anchorsToEnd = value
     }
+
+  override fun setOnAvailableHeightChange(listener: Callback<(height: Double) -> Unit>?) {
+    host.onAvailableHeightChange = listener
+  }
 
   override var contentRise: Double
     get() = host.contentRise.toDouble()
@@ -58,6 +64,14 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private val scrollToEndMarginPx = (16 * density).roundToInt()
   private val scrollToEndButton = makeScrollToEndButton(context)
   private var scrollToEndShown = false
+
+  private var lastAvailableHeight = -1
+  var onAvailableHeightChange: Callback<(height: Double) -> Unit>? = null
+    set(value) {
+      field = value
+      lastAvailableHeight = -1
+      requestLayout()
+    }
 
   private var imeWindowPx = 0
   private var navWindowPx = 0
@@ -156,6 +170,10 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
 
   private fun isRiding(child: View): Boolean {
     if (child === scrollToEndButton || child is HybridListView.ListViewShell) return false
+    if (anchorsToEnd) {
+      val last = childCount - 1
+      return child === getChildAt(if (getChildAt(last) === scrollToEndButton) last - 1 else last)
+    }
     val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
     return height > 0 && childHeight > 0 && childHeight < height - (48 * density).roundToInt()
   }
@@ -216,7 +234,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       // The first child is typically the scrolling List; subsequent absolute children are overlays (composer).
       if (child is HybridListView.ListViewShell) continue
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
-      if (childHeight > 0 && height > 0 && childHeight < height - (48 * density).roundToInt()) {
+      if (isRiding(child)) {
         maxOverlay = max(maxOverlay, childHeight)
       }
     }
@@ -227,6 +245,13 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     syncBoundList()
     val overlayHeight = computeComposerOverlayHeightPx()
     imeBottomPx = keyboardLiftPx()
+    if (onAvailableHeightChange != null && height > 0) {
+      val available = (height - imeBottomPx).coerceAtLeast(0)
+      if (available != lastAvailableHeight) {
+        lastAvailableHeight = available
+        onAvailableHeightChange?.callAndForget(available / density.toDouble())
+      }
+    }
     val translation = -imeBottomPx.toFloat()
 
     var coveredPx = 0
@@ -241,11 +266,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     val rise = -coveredPx * contentRise
     for (i in 0 until childCount) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton || child is HybridListView.ListViewShell) continue
-      val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
-      if (height > 0 && childHeight >= height - (48 * density).roundToInt()) {
-        child.translationY = rise
-      }
+      if (child === scrollToEndButton || child is HybridListView.ListViewShell || isRiding(child)) continue
+      child.translationY = rise
     }
 
     // Pad the scrolling list's bottom by composer overlay height + active IME height so messages stay visible.

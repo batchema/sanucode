@@ -154,6 +154,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
+import type { KeyboardInsetView } from "app-t3uikit";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -539,6 +540,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
+  const keyboardHost = useRef<KeyboardInsetView | null>(null);
   const runControls = useThreadRunControls(threadRef);
   const guestShare = useThreadGuestShare(threadRef);
 
@@ -1341,6 +1343,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const composerRun = useMemo(
     () => ({
       controls: runControls,
+      keyboardHost,
       userInput: approval === null ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
@@ -1436,7 +1439,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {inspectorPreview ? null : <ThreadTabBar tabs={tabs} />}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <KeyboardInset
+        ref={keyboardHost}
+        anchorsToEnd
+        layout={{ flex: 1 }}
+        style={{ background: theme.screen }}
+      >
         <NavigationBar
           minimization="automatic"
           title={{

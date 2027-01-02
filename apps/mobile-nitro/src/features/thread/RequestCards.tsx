@@ -37,10 +37,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useBottomInset } from "../../ui/bottomInsets.ts";
-import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
 const NOOP_SELECT = () => {};
@@ -329,11 +326,13 @@ export function PendingUserInputCard(props: {
   readonly canOperate: boolean;
   readonly onStop: (() => void) | null;
   readonly composerShowsStop: boolean;
+  readonly collapsed: boolean;
+  readonly onCollapsedChange: (collapsed: boolean) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { request } = props;
-  const [collapsed, setCollapsed] = useState(false);
+  const { collapsed, onCollapsedChange } = props;
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
@@ -391,7 +390,7 @@ export function PendingUserInputCard(props: {
             accessibilityTitle={m(
               msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
             )}
-            onPress={() => setCollapsed(false)}
+            onPress={() => onCollapsedChange(false)}
           />
         </View>
         {props.composerShowsStop ? null : stop}
@@ -400,18 +399,21 @@ export function PendingUserInputCard(props: {
   }
 
   return (
-    <ScreenBoundCard>
-      {canRespond ? null : (
-        <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {m(NO_LONGER_AVAILABLE)}
-        </Text>
-      )}
+    <View
+      layout={{ gap: 10, padding: 16, borderWidth: 1, flexShrink: 1, overflow: "hidden" }}
+      style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         isNestedScrollingEnabled
         layout={{ flex: undefined, flexShrink: 1 }}
       >
         <ScrollViewContent layout={{ gap: 10 }}>
+          {canRespond ? null : (
+            <Text fontSize={14} lineHeight={20} color={theme.muted}>
+              {m(NO_LONGER_AVAILABLE)}
+            </Text>
+          )}
           {request.questions.map((question) => {
             const draft = drafts[question.id];
             const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
@@ -525,6 +527,20 @@ export function PendingUserInputCard(props: {
               </View>
             );
           })}
+          {request.dismissible ? (
+            <Button
+              label={m(msg("Dismiss without answering"))}
+              tone="text"
+              fullWidth
+              disabled={responding}
+              onPress={() => void dismissUserInput(props.threadRef, request)}
+            />
+          ) : null}
+          {props.canOperate ? null : (
+            <Text fontSize={12} color={theme.tertiary}>
+              {m(msg("This connection cannot submit answers."))}
+            </Text>
+          )}
         </ScrollViewContent>
       </ScrollView>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -537,7 +553,7 @@ export function PendingUserInputCard(props: {
             items={[]}
             onSelect={NOOP_SELECT}
             accessibilityTitle={m(msg("Collapse user input"))}
-            onPress={() => setCollapsed(true)}
+            onPress={() => onCollapsedChange(true)}
           />
         </View>
         <View layout={{ flex: 1 }}>
@@ -553,44 +569,6 @@ export function PendingUserInputCard(props: {
         </View>
         {stop}
       </View>
-      {request.dismissible ? (
-        <Button
-          label={m(msg("Dismiss without answering"))}
-          tone="text"
-          fullWidth
-          disabled={responding}
-          onPress={() => void dismissUserInput(props.threadRef, request)}
-        />
-      ) : null}
-      {props.canOperate ? null : (
-        <Text fontSize={12} color={theme.tertiary}>
-          {m(msg("This connection cannot submit answers."))}
-        </Text>
-      )}
-    </ScreenBoundCard>
-  );
-}
-
-// The composer pill at its largest, its bottom gutter, and the gaps around the card.
-const COMPOSER_RESERVE = 96;
-const MIN_CARD_HEIGHT = 200;
-
-/**
- * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
- * here so the nav bar's per-frame minimize animation re-renders only this wrapper.
- */
-function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
-  const theme = useTheme();
-  const { height } = useScreenSize();
-  const insets = useSafeArea("top");
-  const bottomInset = useBottomInset();
-  const maxHeight = Math.max(MIN_CARD_HEIGHT, height - insets.top - bottomInset - COMPOSER_RESERVE);
-  return (
-    <View
-      layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}
-      style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
-    >
-      {props.children}
     </View>
   );
 }

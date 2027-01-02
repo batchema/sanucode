@@ -17,6 +17,8 @@ export declare class KeyboardInsetView extends View {
    * resting there, and shows a scroll-to-latest button once scrolled away.
    */
   anchorsToEnd: boolean;
+  /** Space in this host below the header, before the last child's resting bottom margin. */
+  setOnAvailableHeightChange(listener: ((height: number) => void) | undefined): void;
   /**
    * Raises the other children by this fraction of what the last child and the keyboard cover, so
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
