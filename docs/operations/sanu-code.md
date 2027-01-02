@@ -42,8 +42,11 @@ Rust and the Xcode Command Line Tools. Installing needs `tmux` (`brew install tm
 ### Update connected machines
 
 When **Update** appears in the sidebar, open it to review the machines and the commit on
-`main`. Confirm to update the Mac app and connected Sanu Code servers you can maintain.
-Servers restart automatically. If you started the update in the Mac app, it asks when to
+`main`. All eligible machines start selected. Clear any you want to leave running, then
+confirm. To stagger restarts, update one machine and reopen **Update** for the others.
+Only selected machines receive provider updates as part of this run.
+
+Selected servers restart automatically. If you include the Mac app from that Mac, it asks when to
 restart once the build is ready. Choose **Later** to keep working and reopen the prompt
 from the sidebar. Updating the Mac from another device restarts it without a second prompt.
 Restarting a machine can interrupt its threads and terminals.

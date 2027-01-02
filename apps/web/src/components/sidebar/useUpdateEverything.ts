@@ -1,4 +1,8 @@
-import { findSanuCodeUpdate } from "@t3tools/client-runtime/sanu-code-update";
+import {
+  findSanuCodeUpdate,
+  selectUpdateTargets,
+  type UpdateSelection,
+} from "@t3tools/client-runtime/sanu-code-update";
 import * as Effect from "effect/Effect";
 import { getMessages, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -79,6 +83,7 @@ export function useUpdateEverything(
   localUpdateVersion: string | null,
   channelSwitch?: ChannelSwitchRelease,
   lookUpNewest = false,
+  selection: UpdateSelection | null = null,
 ) {
   const { environments } = useEnvironments();
   const resolve = useMessages();
@@ -96,9 +101,8 @@ export function useUpdateEverything(
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
-  // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
+  // Keep the offered server version stable when the user unchecks this app. Preview builds have
+  // no registry track, and a managed mirror can trail the registry.
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
@@ -113,35 +117,35 @@ export function useUpdateEverything(
     localUpdateVersion ?? AsyncResult.getOrElse(sourceUpdate, () => null) ?? APP_VERSION,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
-  const { targets: servers, skipped } = channelSwitch
+  const { targets: availableServers, skipped } = channelSwitch
     ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
     : collectServerUpdateTargets(machines, targetVersion, resolve);
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
-  const moving = servers.filter((server) => server.trackOnly !== true);
+  const moving = availableServers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
   const providerUpdates = useProviderUpdates();
-  // A track switch moves app and servers only; provider updates stay a separate choice.
-  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
+  const plan = {
+    localVersion: localUpdateVersion,
+    localMachines: machines.filter((machine) => machine.hostedByThisApp),
+    servers: moving,
+    providerMachines: channelSwitch ? [] : providerUpdates.machines,
+    skipped,
+  };
+  const selected = selectUpdateTargets(plan, selection);
+  const servers = channelSwitch ? availableServers : selected.servers;
+  const { providerMachines } = selected;
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,
   });
 
-  const view = describeUpdateEverything(
-    {
-      localVersion: localUpdateVersion,
-      localMachines: machines.filter((machine) => machine.hostedByThisApp),
-      servers: moving,
-      skipped,
-      providerMachines: providers.machines,
-    },
-    resolve,
-  );
+  const view = describeUpdateEverything(plan, resolve, selected);
 
   return {
-    hasUpdates: servers.length > 0 || providers.machines.length > 0,
+    hasUpdates: availableServers.length > 0 || plan.providerMachines.length > 0,
     machines,
     ...view,
+    updatesLocal: selected.localVersion !== null,
     restarts,
     run: async ({
       downloadLocal,
@@ -158,7 +162,7 @@ export function useUpdateEverything(
       };
       const startedAt = Date.now();
       const machinesById = new Map<UpdateRunMachine["environmentId"], UpdateRunMachine>();
-      for (const machine of providers.machines) {
+      for (const machine of providerMachines) {
         machinesById.set(machine.environmentId, {
           environmentId: machine.environmentId,
           label: machine.label,
@@ -185,7 +189,7 @@ export function useUpdateEverything(
           providerFailure: null,
         });
       }
-      const localVersion = installLocal ? localUpdateVersion : null;
+      const localVersion = installLocal ? selected.localVersion : null;
       setUpdateEverythingRun(() => ({
         ...(channelSwitch ? { trackSwitch: true } : {}),
         localVersion,
@@ -193,7 +197,7 @@ export function useUpdateEverything(
         restartAt: null,
         machines: Array.from(machinesById.values()),
       }));
-      const providerMachineIds = providers.machines.map(({ environmentId }) => environmentId);
+      const providerMachineIds = providerMachines.map(({ environmentId }) => environmentId);
       const providerMachineIdSet = new Set(providerMachineIds);
       const stageableServers = servers.filter(
         (server) =>
@@ -209,10 +213,13 @@ export function useUpdateEverything(
       try {
         const outcome = await runUpdateEverything({
           prepareLocal: () =>
-            downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
+            localVersion !== null && downloadLocal
+              ? downloadLocal(reportLocalError)
+              : Promise.resolve(localVersion),
           providerMachineIds,
           updateProviders: async (notifyMachineFinished) => {
-            await providers.updateAll({
+            await providerUpdates.updateAll({
+              targets: providerMachines,
               quiet: true,
               onMachineFinished(environmentId, completed) {
                 const batch = completed.map((run) => getProviderUpdateRunOutcome(run, resolve));
@@ -232,7 +239,7 @@ export function useUpdateEverything(
                 notifyMachineFinished(environmentId);
               },
             });
-            return providers.machines.flatMap(
+            return providerMachines.flatMap(
               ({ environmentId }) => providerResults.get(environmentId)?.outcomes ?? [],
             );
           },

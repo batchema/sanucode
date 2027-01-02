@@ -1,3 +1,4 @@
+import type { UpdateSelection } from "@t3tools/client-runtime/sanu-code-update";
 import { isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -6,7 +7,8 @@ import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type ReactNode, type RefObject, useRef } from "react";
 
-import { APP_BASE_NAME } from "~/branding";
+import { APP_BASE_NAME, APP_VERSION } from "~/branding";
+import { cn } from "~/lib/utils";
 import { environmentThreadShells } from "~/state/threads";
 import {
   AlertDialog,
@@ -18,6 +20,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
@@ -48,6 +51,8 @@ interface UpdateEverythingDialogProps {
   readonly version: string | null;
   /** `version` is where servers move to; this app has no update in this run. */
   readonly serversOnly?: boolean;
+  readonly selection?: UpdateSelection | null;
+  readonly onSelectionChange?: (selection: UpdateSelection) => void;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
@@ -101,6 +106,8 @@ const APP_LABELS = {
 function UpdateEverythingDialogContent({
   version,
   serversOnly = false,
+  selection = null,
+  onSelectionChange,
   providerCount,
   rows,
   restarts,
@@ -116,9 +123,25 @@ function UpdateEverythingDialogContent({
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
   const m = useMessages();
+  const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
+  const chosen = new Set<EnvironmentId | null>();
+  const selectedIds = new Set<EnvironmentId | null>();
+  const groups = new Map<EnvironmentId | null, UpdateEverythingRow[]>();
+  for (const row of updating) {
+    const key = row.app === "this-app" ? null : row.environmentId;
+    if (selection === null || selection.has(key)) {
+      chosen.add(key);
+      selectedIds.add(row.environmentId);
+    }
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const selectable = onSelectionChange && (groups.size > 1 || selection !== null);
+  const selectedRestarts = restarts.filter((machine) => selectedIds.has(machine.environmentId));
   const stopped = useAtomValue(
     runningThreadCountAtom(
-      restarts
+      selectedRestarts
         .filter((machine) => !machine.continuesThreads)
         .map((machine) => machine.environmentId)
         .join("\n"),
@@ -126,7 +149,7 @@ function UpdateEverythingDialogContent({
   );
   const continuing = useAtomValue(
     runningThreadCountAtom(
-      restarts
+      selectedRestarts
         .filter((machine) => machine.continuesThreads)
         .map((machine) => machine.environmentId)
         .join("\n"),
@@ -136,7 +159,6 @@ function UpdateEverythingDialogContent({
     version && isSanuCodeVersion(version) ? `main @ ${version.slice(-12)}` : version;
   const running = stopped + continuing;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
-  const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = title === undefined && updating.length === 0;
   const hasBody =
@@ -145,7 +167,7 @@ function UpdateEverythingDialogContent({
   return (
     <>
       <AlertDialogHeader className="shrink-0">
-        <AlertDialogTitle>
+        <AlertDialogTitle aria-live="polite">
           {title ??
             (updating.length === 0
               ? checking
@@ -153,16 +175,19 @@ function UpdateEverythingDialogContent({
                 : skipped.length > 0
                   ? gt`Nothing to update`
                   : gt`Up to date`
-              : gt`${plural(
-                  { count: updating.length },
-                  {
-                    one: part`Update ${{ count: updating.length }} machine?`,
-                    other: part`Update ${{ count: updating.length }} machines?`,
-                  },
-                )}`)}
+              : chosen.size === 0
+                ? gt`Updates`
+                : gt`${plural(
+                    { count: chosen.size },
+                    {
+                      one: part`Update ${{ count: chosen.size }} machine?`,
+                      other: part`Update ${{ count: chosen.size }} machines?`,
+                    },
+                  )}`)}
         </AlertDialogTitle>
         {!hasNothingToUpdate ? (
           <AlertDialogDescription>
+            {chosen.size === 0 && selectable ? m(msg("None selected")) : null}
             {version === null ? null : serversOnly ? (
               // Servers move to this app's version, which is not always the newest release.
               <T>
@@ -187,7 +212,7 @@ function UpdateEverythingDialogContent({
                 )}`
               : null}
             {checking
-              ? `${version !== null || providerCount > 0 ? " · " : ""}${gt`Checking for more…`}`
+              ? `${version !== null || providerCount > 0 || chosen.size === 0 ? " · " : ""}${gt`Checking for more…`}`
               : null}
           </AlertDialogDescription>
         ) : null}
@@ -200,67 +225,61 @@ function UpdateEverythingDialogContent({
                 {note}
               </p>
             ))}
-            {/* Machine names truncate first. Provider lists wrap between names, never inside one. */}
             {updating.length > 0 ? (
-              <div
-                role="table"
-                className="grid grid-cols-[minmax(4rem,max-content)_max-content_minmax(min-content,1fr)_max-content] gap-x-4 text-sm"
-              >
-                <div
-                  role="row"
-                  className="col-span-full grid grid-cols-subgrid border-b pb-1.5 text-muted-foreground text-xs"
-                >
-                  <span role="columnheader">
-                    <T>Machine</T>
-                  </span>
-                  <span role="columnheader">{APP_BASE_NAME}</span>
-                  <span role="columnheader">
-                    <T>Providers</T>
-                  </span>
-                  <span role="columnheader" />
-                </div>
-                {updating.map((row) => (
-                  <div
-                    key={row.environmentId ?? "this-app"}
-                    role="row"
-                    className="col-span-full grid grid-cols-subgrid border-b border-border/50 py-1.5 last:border-b-0"
-                  >
-                    <span role="cell" className="max-w-32 min-w-0">
-                      <span className="sr-only">{row.label}</span>
-                      <MiddleTruncate value={row.label} aria-hidden />
-                    </span>
-                    <span role="cell">
-                      {row.app !== null ? m(APP_LABELS[row.app]) : null}
-                      {row.app === null && row.skipped !== null ? (
-                        <span className="text-muted-foreground">
-                          <T>Skipped</T>
-                        </span>
-                      ) : null}
-                      {row.app === "this-app" ? (
-                        <span className="block text-muted-foreground text-xs">
-                          {version && isSanuCodeVersion(version) ? (
-                            <T>asks before restarting</T>
-                          ) : (
-                            <T>restarts last</T>
+              <div className="flex flex-col gap-2">
+                {selectable && groups.size > 1 ? (
+                  <label className="flex w-fit cursor-pointer items-center gap-3 px-3 text-xs font-medium text-muted-foreground hover:text-foreground">
+                    <Checkbox
+                      checked={chosen.size === groups.size}
+                      indeterminate={chosen.size > 0 && chosen.size < groups.size}
+                      onCheckedChange={(checked) =>
+                        onSelectionChange(new Set(checked ? groups.keys() : []))
+                      }
+                    />
+                    <T>Select all</T>
+                  </label>
+                ) : null}
+                <ul className="divide-y divide-border/60 overflow-hidden rounded-xl border">
+                  {Array.from(groups, ([id, machines]) => {
+                    const checked = chosen.has(id);
+                    const Row = selectable ? "label" : "div";
+                    return (
+                      <li key={id ?? "this-app"}>
+                        <Row
+                          className={cn(
+                            "flex items-center gap-3 px-3 py-2.5 text-sm",
+                            selectable && "cursor-pointer hover:bg-muted/60",
+                            !checked && "text-muted-foreground",
                           )}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span role="cell">
-                      {row.providers.map((provider, index) => (
-                        <Fragment key={provider}>
-                          <span className="whitespace-nowrap">{provider}</span>
-                          {index < row.providers.length - 1 ? ", " : null}
-                        </Fragment>
-                      ))}
-                    </span>
-                    <span role="cell" className="text-right">
-                      {row.environmentId !== null && restarting.has(row.environmentId) ? (
-                        <RunningThreads environmentId={row.environmentId} />
-                      ) : null}
-                    </span>
-                  </div>
-                ))}
+                        >
+                          {selectable ? (
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(next) => {
+                                const ids = new Set(chosen);
+                                if (next) ids.add(id);
+                                else ids.delete(id);
+                                onSelectionChange(ids);
+                              }}
+                            />
+                          ) : null}
+                          <span className="flex min-w-0 flex-1 flex-col gap-2">
+                            {machines.map((row) => (
+                              <MachineDetails
+                                key={row.environmentId ?? "this-app"}
+                                row={row}
+                                selected={checked}
+                                restarting={
+                                  row.environmentId !== null && restarting.has(row.environmentId)
+                                }
+                              />
+                            ))}
+                          </span>
+                        </Row>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             ) : null}
             {skipped.length > 0 ? (
@@ -339,7 +358,7 @@ function UpdateEverythingDialogContent({
           <T>Cancel</T>
         </AlertDialogClose>
         <Button
-          disabled={disabledReason !== null || busy || hasNothingToUpdate}
+          disabled={disabledReason !== null || busy || (title === undefined && chosen.size === 0)}
           onClick={onConfirm}
         >
           {confirmLabel ?? gt({ context: "verb, confirms the update" })`Update`}
@@ -349,11 +368,64 @@ function UpdateEverythingDialogContent({
   );
 }
 
-function RunningThreads({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function MachineDetails({
+  row,
+  selected,
+  restarting,
+}: {
+  readonly row: UpdateEverythingRow;
+  readonly selected: boolean;
+  readonly restarting: boolean;
+}) {
+  const m = useMessages();
+  return (
+    <span className="flex items-center gap-2">
+      <span className="min-w-0 flex-1">
+        <span className="flex font-medium">
+          <span className="sr-only">{row.label}</span>
+          <MiddleTruncate value={row.label} aria-hidden />
+        </span>
+        <span className="block wrap-anywhere text-xs text-muted-foreground">
+          {row.app !== null ? (
+            m(APP_LABELS[row.app])
+          ) : row.skipped === null ? (
+            <T>Providers</T>
+          ) : (
+            <T>Skipped</T>
+          )}
+          {row.app === "this-app" ? (
+            <>
+              {" · "}
+              {isSanuCodeVersion(APP_VERSION) ? (
+                <T>asks before restarting</T>
+              ) : (
+                <T>restarts last</T>
+              )}
+            </>
+          ) : null}
+          {row.providers.length > 0 ? ` · ${row.providers.join(", ")}` : null}
+        </span>
+      </span>
+      {row.environmentId !== null && restarting ? (
+        <RunningThreads environmentId={row.environmentId} selected={selected} />
+      ) : null}
+    </span>
+  );
+}
+
+function RunningThreads({
+  environmentId,
+  selected,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly selected: boolean;
+}) {
   const count = useAtomValue(runningThreadCountAtom(environmentId));
   const gt = useGT();
   return count > 0 ? (
-    <span className="whitespace-nowrap text-warning">
+    <span
+      className={cn("shrink-0 whitespace-nowrap text-xs tabular-nums", selected && "text-warning")}
+    >
       {gt`${plural(
         { count: count },
         {
