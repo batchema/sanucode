@@ -64,6 +64,7 @@ export function ConfirmDialogHost() {
   const state = useSyncExternalStore(queue.subscribe, queue.read, queue.read);
 
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
+  const confirmLabel = state.status === "idle" ? null : state.confirmLabel;
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
   const details = state.status === "idle" ? null : state.details;
@@ -100,11 +101,11 @@ export function ConfirmDialogHost() {
           </AlertDialogClose>
           {focusConfirm && confirmVariant === "default" ? (
             <AlertDialogAction onClick={onConfirm}>
-              <T>Confirm</T>
+              {confirmLabel ?? <T>Confirm</T>}
             </AlertDialogAction>
           ) : (
             <Button variant={confirmVariant} onClick={onConfirm}>
-              <T>Confirm</T>
+              {confirmLabel ?? <T>Confirm</T>}
             </Button>
           )}
         </AlertDialogFooter>

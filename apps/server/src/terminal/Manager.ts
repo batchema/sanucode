@@ -278,7 +278,10 @@ export class TerminalManager extends Context.Service<
       readonly expectedPid?: number;
     }) => Effect.Effect<void>;
 
-    readonly hasActiveSubprocess: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
+    readonly hasActiveSubprocess: (input: {
+      readonly threadId: string;
+      readonly terminalIds?: readonly string[];
+    }) => Effect.Effect<boolean>;
 
     readonly subscribe: (
       listener: (event: TerminalEvent) => Effect.Effect<void>,
@@ -5145,24 +5148,30 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const hasActiveSubprocess = Effect.fn("terminal.hasActiveSubprocess")(function* (input: {
     readonly threadId: string;
+    readonly terminalIds?: readonly string[];
   }) {
-    // Settling closes stopOnSettle sessions, so their work must not hold settlement back.
+    // A manual close checks every selected job. Settlement already stops managed jobs.
+    const selected = input.terminalIds && new Set(input.terminalIds);
     const running = (yield* sessionsForThread(input.threadId)).filter(
       (session): session is TerminalSessionState & { pid: number } =>
-        session.status === "running" && Number.isInteger(session.pid) && !session.stopOnSettle,
+        session.status === "running" &&
+        Number.isInteger(session.pid) &&
+        (selected ? selected.has(session.terminalId) : !session.stopOnSettle),
     );
     if (running.length === 0) return false;
     const { inspector } = yield* acquireSubprocessInspector(
       platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
     );
-    // A failed process query falls back to the last poll's answer.
-    const isActive = (session: (typeof running)[number]) =>
-      Result.isFailure(inspector)
-        ? Effect.succeed(session.hasRunningSubprocess)
+    // A stale poll must never suppress a close warning if inspection fails.
+    const isActive = (session: (typeof running)[number]) => {
+      const fallback = selected !== undefined || session.hasRunningSubprocess;
+      return Result.isFailure(inspector)
+        ? Effect.succeed(fallback)
         : inspector.success(session.pid, session.shell).pipe(
             Effect.map((result) => result.hasRunningSubprocess),
-            Effect.orElseSucceed(() => session.hasRunningSubprocess),
+            Effect.orElseSucceed(() => fallback),
           );
+    };
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 

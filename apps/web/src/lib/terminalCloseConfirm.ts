@@ -1,21 +1,24 @@
-import { getMessages, msg, plural, part } from "gt-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { getMessages, msg } from "gt-react";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
 
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { terminalEnvironment } from "~/state/terminal";
 import { requestConfirmDialog } from "~/confirmDialog";
 
 const pendingConfirmations = new Map<Window, number>();
 
-/** Whether a terminal-close action is waiting on settings or user confirmation. */
+/** Whether a terminal-close action is checking activity or waiting for confirmation. */
 export function isTerminalCloseConfirmPending(view: Window): boolean {
   return pendingConfirmations.has(view);
 }
 
 export async function confirmTerminalClose(
-  labels: readonly [string, ...string[]],
+  threadRef: ScopedThreadRef,
+  terminalIds: readonly string[],
   view: Window,
 ): Promise<boolean> {
-  const m = await getMessages();
   pendingConfirmations.set(view, (pendingConfirmations.get(view) ?? 0) + 1);
   try {
     let shouldConfirm = true;
@@ -27,28 +30,25 @@ export async function confirmTerminalClose(
     }
     if (view.closed) return false;
     if (!shouldConfirm) return true;
+    const needsConfirmation = await terminalEnvironment.shouldConfirmClose(
+      appAtomRegistry,
+      threadRef,
+      terminalIds,
+    );
+    if (view.closed) return false;
+    if (!needsConfirmation) return true;
+    const m = await getMessages();
+    const message =
+      terminalIds.length === 1
+        ? [m(msg("Delete this terminal?")), m(msg("A process is still running in this terminal."))]
+        : [
+            m(msg("Delete these terminals?")),
+            m(msg("A process is still running in at least one of these terminals.")),
+          ];
     return (
       (await requestConfirmDialog(
-        labels.length === 1
-          ? [
-              m(msg`Close terminal "${{ label: labels[0] }}"?`),
-              m(msg("This stops the running process and clears its history.")),
-            ].join("\n")
-          : [
-              m(
-                msg`Close ${plural(
-                  { count: labels.length },
-                  {
-                    one: part`${{ count: labels.length }} terminal`,
-                    other: part`${{ count: labels.length }} terminals`,
-                  },
-                )}?`,
-              ),
-              m(
-                msg`This stops their running processes and clears their histories: ${{ labels: labels.map((label) => `"${label}"`).join(", ") }}.`,
-              ),
-            ].join("\n"),
-        { variant: "destructive" },
+        message.join("\n"),
+        { variant: "destructive", confirmLabel: m(msg("Delete")) },
         view,
       )) ?? false
     );

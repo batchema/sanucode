@@ -1288,6 +1288,18 @@ it.layer(
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-managed" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
+
+      yield* manager.open(openInput({ terminalId: "idle", threadId: "thread-active" }));
+      const selected = (...terminalIds: string[]) =>
+        manager.hasActiveSubprocess({ threadId: "thread-active", terminalIds });
+      expect(yield* selected("idle")).toBe(false);
+      expect(yield* selected("idle", "dev-server")).toBe(true);
+      expect(
+        yield* manager.hasActiveSubprocess({
+          threadId: "thread-managed",
+          terminalIds: ["managed-dev"],
+        }),
+      ).toBe(true);
     }),
   );
 

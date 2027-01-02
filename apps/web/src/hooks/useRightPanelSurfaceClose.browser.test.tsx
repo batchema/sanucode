@@ -13,7 +13,7 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useRightPanelSurfaceClose } from "./useRightPanelSurfaceClose";
 
 const fixture = vi.hoisted(() => ({
-  confirm: (_labels: readonly string[]): Promise<boolean> => Promise.resolve(false),
+  confirm: (): Promise<boolean> => Promise.resolve(false),
   allowed: new Set<string>(),
   sessions: new Map<string, string>(),
   failClose: false,
@@ -22,7 +22,7 @@ const fixture = vi.hoisted(() => ({
   previewCloses: [] as string[],
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
-  confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
+  confirmTerminalClose: () => fixture.confirm(),
 }));
 vi.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
@@ -108,7 +108,6 @@ function setup(mode: "single" | "all") {
   function Harness({ threadRef }: { threadRef: ScopedThreadRef }) {
     const { closeSurface, closeAllSurfaces } = useRightPanelSurfaceClose({
       threadRef,
-      terminalLabelsById: new Map(),
     });
     return (
       <button onClick={() => (mode === "all" ? closeAllSurfaces() : closeSurface(surface))}>
@@ -191,7 +190,6 @@ it("closes a workspace browser tab on the chat that opened it, not the one closi
   function Harness() {
     const { closeSurface } = useRightPanelSurfaceClose({
       threadRef: closer,
-      terminalLabelsById: new Map(),
     });
     return <button onClick={() => closeSurface(surface)}>Close browser</button>;
   }

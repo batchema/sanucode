@@ -339,6 +339,11 @@ export type TerminalResizeInput = typeof TerminalResizeInput.Encoded;
 export const TerminalClearInput = TerminalSessionInput;
 export type TerminalClearInput = typeof TerminalClearInput.Encoded;
 
+export const TerminalHasActiveSubprocessInput = Schema.Struct({
+  ...TerminalThreadInput.fields,
+  terminalIds: Schema.Array(TerminalIdSchema).check(Schema.isMinLength(1)),
+});
+
 export const TerminalCloseInput = Schema.Struct({
   ...TerminalThreadInput.fields,
   terminalId: Schema.optional(TerminalIdSchema),

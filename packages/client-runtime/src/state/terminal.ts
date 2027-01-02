@@ -53,6 +53,10 @@ interface CachedTerminalBuffer {
 export function createTerminalEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const hasActiveSubprocess = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:terminal:has-active-subprocess",
+    tag: WS_METHODS.terminalHasActiveSubprocess,
+  });
   const lifecycleScheduler = createAtomCommandScheduler();
   const resizeScheduler = createAtomCommandScheduler();
   const terminalThreadKey = ({
@@ -319,6 +323,18 @@ export function createTerminalEnvironmentAtoms<R, E>(
   };
   return {
     ...atoms,
+    async shouldConfirmClose(
+      registry: AtomRegistry.AtomRegistry,
+      target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+      terminalIds: readonly string[],
+    ) {
+      const result = await runAtomCommand(registry, hasActiveSubprocess, {
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, terminalIds },
+      });
+      // Older servers cannot check on demand. Keep their confirmation.
+      return !AsyncResult.isSuccess(result) || result.value;
+    },
     createSession: (options: TerminalSessionOptions) => createTerminalSession(atoms, options),
   };
 }
