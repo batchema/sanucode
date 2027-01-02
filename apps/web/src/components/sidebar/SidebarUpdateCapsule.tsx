@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useSyncExternalStore } from "react";
 
@@ -73,6 +74,7 @@ function localStatusLabel(
       ? resolve(msg("downloading"))
       : resolve(msg`downloading ${{ percent: Math.floor(local.percent) }}%`);
   }
+  if (run.localVersion && isSanuCodeVersion(run.localVersion)) return resolve(msg("waiting"));
   return resolve(msg("restarts after the servers"));
 }
 

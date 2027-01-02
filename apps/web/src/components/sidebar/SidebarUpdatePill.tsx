@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
-import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
+import { desktopDownloadPage, isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
 import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
@@ -214,29 +214,36 @@ export async function confirmAndInstallLocalUpdate(
 ) {
   const version = state.downloadedVersion;
   if (!version) return;
+  if (await confirmLocalRestart(bridge, state, version)) {
+    await installLocalUpdate(bridge, version);
+  }
+}
+
+async function confirmLocalRestart(
+  bridge: DesktopBridge,
+  state: DesktopUpdateState,
+  version: string,
+) {
   const m = await getMessages();
   try {
-    const confirmed = await requestConfirmDialog(
-      getDesktopUpdateInstallConfirmationMessage(state, m),
-      {
-        initialFocus: "confirm",
-        details:
-          state.releaseNotes.length > 0 ? (
-            <section aria-label={m(msg("Update release notes"))} className="border-t pt-3">
-              <SidebarUpdateReleaseNotes embedded shell={bridge} state={state} />
-            </section>
-          ) : null,
-      },
-    );
-    if (!confirmed) return;
+    return isSanuCodeVersion(version)
+      ? await bridge.confirmUpdateRestart()
+      : await requestConfirmDialog(getDesktopUpdateInstallConfirmationMessage(state, m), {
+          initialFocus: "confirm",
+          details:
+            state.releaseNotes.length > 0 ? (
+              <section aria-label={m(msg("Update release notes"))} className="border-t pt-3">
+                <SidebarUpdateReleaseNotes embedded shell={bridge} state={state} />
+              </section>
+            ) : null,
+        });
   } catch (error) {
     toastUpdateError(
       m(msg("Could not confirm update")),
       thrownErrorMessage(error, m) ?? m(msg("Update confirmation failed.")),
     );
-    return;
+    return false;
   }
-  await installLocalUpdate(bridge, version);
 }
 
 function ManualUpdateNotice({
@@ -566,10 +573,17 @@ function SidebarUpdateControl() {
             icon={statusIcon}
             {...(run.localVersion === null &&
             action === "install" &&
+            state &&
             localUpdateVersion !== null &&
             window.desktopBridge
               ? {
                   onRestart: async () => {
+                    const bridge = window.desktopBridge!;
+                    if (
+                      isSanuCodeVersion(localUpdateVersion) &&
+                      !(await confirmLocalRestart(bridge, state, localUpdateVersion))
+                    )
+                      return;
                     saveUpdateEverythingResult({
                       localVersion: localUpdateVersion,
                       updatedServers: 0,
@@ -577,7 +591,7 @@ function SidebarUpdateControl() {
                       failures: [],
                       restarting: [],
                     });
-                    if (!(await installLocalUpdate(window.desktopBridge!, localUpdateVersion))) {
+                    if (!(await installLocalUpdate(bridge, localUpdateVersion))) {
                       clearSavedUpdateEverythingResult();
                     }
                   },

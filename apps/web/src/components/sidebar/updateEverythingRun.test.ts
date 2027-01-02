@@ -12,6 +12,7 @@ import {
   retryFailedUpdateRunServers,
   setUpdateEverythingRun,
   startDesktopUpdateLaunchNotice,
+  waitForUpdateRestart,
 } from "./updateEverythingRun";
 
 function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string) {
@@ -46,6 +47,26 @@ function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string
   });
   return startDesktopUpdateLaunchNotice();
 }
+
+it("waits for the local Sanu Code restart choice and respects Later past the old deadline", async () => {
+  vi.useFakeTimers();
+  const choice = Promise.withResolvers<boolean>();
+  const confirmUpdateRestart = vi.fn(() => choice.promise);
+  vi.stubGlobal("window", { desktopBridge: { confirmUpdateRestart } });
+  try {
+    const decided = vi.fn();
+    const restart = waitForUpdateRestart("0.1.17-sanu.1798774945.g0123456789ab").then(decided);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(confirmUpdateRestart).toHaveBeenCalledOnce();
+    expect(decided).not.toHaveBeenCalled();
+    choice.resolve(false);
+    await restart;
+    expect(decided).toHaveBeenCalledWith(false);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("startDesktopUpdateLaunchNotice", () => {
   afterEach(() => {

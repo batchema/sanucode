@@ -238,7 +238,11 @@ function UpdateEverythingDialogContent({
                       ) : null}
                       {row.app === "this-app" ? (
                         <span className="block text-muted-foreground text-xs">
-                          <T>restarts last</T>
+                          {version && isSanuCodeVersion(version) ? (
+                            <T>asks before restarting</T>
+                          ) : (
+                            <T>restarts last</T>
+                          )}
                         </span>
                       ) : null}
                     </span>

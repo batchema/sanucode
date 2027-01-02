@@ -164,6 +164,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopApplicationMenu.DesktopApplicationMenu, {
           applySavedLanguage: Effect.void,
           configure: stub.record("menu"),
+          confirmUpdateRestart: Effect.die("unexpected restart prompt"),
         }),
         Effect.provideService(DesktopUpdates.DesktopUpdates, {
           configure: Effect.void,

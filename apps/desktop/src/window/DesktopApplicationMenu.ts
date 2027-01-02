@@ -43,6 +43,10 @@ export class DesktopApplicationMenu extends Context.Service<
     /** For dialogs shown before the menu exists. */
     readonly applySavedLanguage: Effect.Effect<void>;
     readonly configure: Effect.Effect<void>;
+    readonly confirmUpdateRestart: Effect.Effect<
+      boolean,
+      ElectronDialog.ElectronDialogShowMessageBoxError
+    >;
   }
 >()("@t3tools/desktop/window/DesktopApplicationMenu") {}
 
@@ -244,7 +248,7 @@ export const make = Effect.gen(function* () {
 
     const updateItems = () =>
       localMenu
-        ? localMenu(
+        ? localMenu.items(
             Effect.suspend(() => configure),
             (action) => runMenuEffect("local-update", action),
           )
@@ -505,6 +509,7 @@ export const make = Effect.gen(function* () {
   let rebuildsOnLocaleChange = false;
   return DesktopApplicationMenu.of({
     applySavedLanguage,
+    confirmUpdateRestart: localMenu ? localMenu.confirmRestart(configure) : Effect.succeed(false),
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),
       Effect.tap(() =>
