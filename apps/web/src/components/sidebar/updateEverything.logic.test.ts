@@ -1,3 +1,4 @@
+import { selectUpdateTargets } from "@t3tools/client-runtime/sanu-code-update";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -297,6 +298,29 @@ describe("runUpdateEverything", () => {
   const machineA = EnvironmentId.make("machine-a");
   const machineB = EnvironmentId.make("machine-b");
   const machineC = EnvironmentId.make("machine-c");
+
+  it("limits server and provider updates to the chosen machines and keeps hosted servers together", () => {
+    const local = { environmentId: machineA };
+    const hosted = { environmentId: EnvironmentId.make("local-wsl") };
+    const remote = { environmentId: machineB };
+    const busy = { environmentId: machineC };
+    const plan = {
+      localVersion: "0.2.0",
+      localMachines: [local, hosted],
+      servers: [remote, busy],
+      providerMachines: [local, hosted, remote, busy],
+    };
+    expect(selectUpdateTargets(plan, new Set([machineB]))).toMatchObject({
+      localVersion: null,
+      servers: [remote],
+      providerMachines: [remote],
+    });
+    expect(selectUpdateTargets(plan, new Set([null]))).toMatchObject({
+      localVersion: "0.2.0",
+      servers: [],
+      providerMachines: [local, hosted],
+    });
+  });
 
   it("still updates remote machines when the local download fails", async () => {
     const calls: string[] = [];

@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isSanuCodeVersion } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
@@ -38,3 +39,31 @@ export const findSanuCodeUpdate = Effect.fn("SanuCodeUpdate.find")(
   Effect.provide(FetchHttpClient.layer),
   Effect.timeout("20 seconds"),
 );
+
+// One desktop install restarts every server it hosts. They share a single choice,
+// including when the app has no local server and therefore no environment ID.
+export type UpdateSelection = ReadonlySet<EnvironmentId | null>;
+
+type Machine = { readonly environmentId: EnvironmentId };
+
+export function selectUpdateTargets<Server extends Machine, ProviderMachine extends Machine>(
+  plan: {
+    readonly localVersion: string | null;
+    readonly localMachines: readonly Machine[];
+    readonly servers: readonly Server[];
+    readonly providerMachines: readonly ProviderMachine[];
+  },
+  selection: UpdateSelection | null,
+) {
+  if (selection === null) return plan;
+  const localIds = new Set(plan.localMachines.map((machine) => machine.environmentId));
+  return {
+    localVersion: selection.has(null) ? plan.localVersion : null,
+    servers: plan.servers.filter((server) => selection.has(server.environmentId)),
+    providerMachines: plan.providerMachines.filter(({ environmentId }) =>
+      selection.has(
+        plan.localVersion !== null && localIds.has(environmentId) ? null : environmentId,
+      ),
+    ),
+  };
+}

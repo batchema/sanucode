@@ -1085,10 +1085,11 @@ function updateTargetsSentence(
   return null;
 }
 
-/** One row per machine: this app's machines first, then servers, provider-only, and skipped. */
+/** Keep all rows visible while the summary describes only the selected work. */
 export function describeUpdateEverything(
   plan: UpdateEverythingPlan,
   resolve: MessageResolver = mSource,
+  selected: Pick<UpdateEverythingPlan, "localVersion" | "servers" | "providerMachines"> = plan,
 ): {
   readonly summary: string;
   readonly version: string | null;
@@ -1123,27 +1124,27 @@ export function describeUpdateEverything(
       app: server.selfUpdate === "desktop-managed" ? "desktop-app" : "server",
     });
   }
-  const drivers = new Set<ProviderDriverKind>();
   for (const machine of plan.providerMachines) {
-    const providers = machine.candidates.map(({ driver }) => {
-      drivers.add(driver);
-      return PROVIDER_DISPLAY_NAMES[driver] ?? driver;
-    });
+    const providers = machine.candidates.map(
+      ({ driver }) => PROVIDER_DISPLAY_NAMES[driver] ?? driver,
+    );
     update(machine.environmentId, machine.label, { providers });
   }
   for (const machine of plan.skipped) {
     update(machine.environmentId, machine.label, { skipped: machine.reason });
   }
 
-  const providerCount = drivers.size;
+  const providerCount = new Set(
+    selected.providerMachines.flatMap(({ candidates }) => candidates.map(({ driver }) => driver)),
+  ).size;
   const summary =
     updateTargetsSentence(
       "update",
       {
-        app: Boolean(plan.localVersion),
-        servers: plan.servers.length,
+        app: Boolean(selected.localVersion),
+        servers: selected.servers.length,
         providers: providerCount,
-        providerMachines: plan.providerMachines.length,
+        providerMachines: selected.providerMachines.length,
       },
       resolve,
     ) ?? resolve(msg`Update ${{ items: "" }}`);
@@ -1151,8 +1152,8 @@ export function describeUpdateEverything(
   return {
     summary,
     version:
-      plan.localVersion ??
-      plan.servers.find((server) => server.selfUpdate !== "desktop-managed")?.targetVersion ??
+      selected.localVersion ??
+      selected.servers.find((server) => server.selfUpdate !== "desktop-managed")?.targetVersion ??
       null,
     providerCount,
     rows: Array.from(rows.values()),

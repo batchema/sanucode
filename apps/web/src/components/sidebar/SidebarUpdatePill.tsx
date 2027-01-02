@@ -1,3 +1,4 @@
+import type { UpdateSelection } from "@t3tools/client-runtime/sanu-code-update";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
@@ -306,6 +307,7 @@ function SidebarUpdateControl() {
   const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);
   const isCheckingProviders = providerCheck === "button";
   const [isConfirmingEverything, setIsConfirmingEverything] = useState(false);
+  const [selection, setSelection] = useState<UpdateSelection | null>(null);
   const [checkAnimationKey, setCheckAnimationKey] = useState(0);
   const [releaseNotesPopoverHandle] = useState(() => PopoverCreateHandle());
   const suppressReleaseNotesFocusOpen = useRef(false);
@@ -339,6 +341,7 @@ function SidebarUpdateControl() {
     localUpdateVersion,
     undefined,
     isConfirmingEverything && action === "download",
+    isConfirmingEverything ? selection : null,
   );
   const checkProviderUpdates = useCheckProviderUpdates();
   const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
@@ -404,6 +407,7 @@ function SidebarUpdateControl() {
     if (confirmsEverything) {
       // A screen reader's press can move focus to the dialog without Base UI closing the popover.
       setReleaseNotesOpen(false);
+      setSelection(null);
       setIsConfirmingEverything(true);
       // Machines that still cache an older latest version add their rows while the dialog is open.
       setProviderCheck("dialog");
@@ -467,13 +471,14 @@ function SidebarUpdateControl() {
     void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
   };
 
-  const runEverything = async () => {
+  const runEverything = async (confirmed: UpdateSelection) => {
     if (!everything.hasUpdates && localUpdateVersion === null) return;
     const bridge = window.desktopBridge;
     setIsConfirmingEverything(false);
     setIsActionPending(true);
     const result = await settlePromise(() =>
       everything.run({
+        selection: confirmed,
         ...(bridge && action === "download"
           ? {
               downloadLocal: (reportError) =>
@@ -517,7 +522,9 @@ function SidebarUpdateControl() {
       open={isConfirmingEverything}
       onOpenChange={setIsConfirmingEverything}
       version={everything.version}
-      serversOnly={localUpdateVersion === null}
+      selection={selection}
+      onSelectionChange={setSelection}
+      serversOnly={!everything.updatesLocal}
       providerCount={everything.providerCount}
       rows={everything.rows}
       notes={
@@ -526,13 +533,13 @@ function SidebarUpdateControl() {
           : []
       }
       releaseNotes={
-        localUpdateVersion !== null && state && state.releaseNotes.length > 0 ? (
+        everything.updatesLocal && state && state.releaseNotes.length > 0 ? (
           <SidebarUpdateReleaseNotes embedded shell={window.desktopBridge} state={state} />
         ) : null
       }
       restarts={everything.restarts}
       checking={providerCheck === "dialog"}
-      onConfirm={() => void runEverything()}
+      onConfirm={(confirmed) => void runEverything(confirmed)}
     />
   );
 

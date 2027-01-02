@@ -17,6 +17,7 @@ import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
   getProviderUpdateRunToastView,
+  type ProviderUpdateMachine,
   type ProviderUpdateRun,
   updateProvidersOn,
 } from "@t3tools/client-runtime/provider-update-all";
@@ -106,15 +107,17 @@ export function useProviderUpdates() {
 
   const updateAll = async ({
     quiet = false,
+    targets = machines,
     onMachineFinished,
   }: {
     readonly quiet?: boolean;
+    readonly targets?: ReadonlyArray<ProviderUpdateMachine>;
     readonly onMachineFinished?: (
       environmentId: ProviderUpdateRun["environmentId"],
       runs: readonly ProviderUpdateRun[],
     ) => void;
   } = {}) => {
-    const runs = await updateProvidersOn(machines, updateProvider, onMachineFinished);
+    const runs = await updateProvidersOn(targets, updateProvider, onMachineFinished);
     const view = quiet ? null : getProviderUpdateRunToastView(runs, m);
     if (view) {
       toastManager.add(
