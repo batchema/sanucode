@@ -86,6 +86,7 @@ import {
   type ComposerImageAttachment,
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
+  discardEmptyWorkspaceDraft,
   partializeComposerDraftStoreState,
   queuedRunEditDraftId,
   useComposerDraftStore,
@@ -1092,6 +1093,24 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(
       useComposerDraftStore.getState().getDraftSession(otherDraftId)?.chatWorkspaceId,
     ).toBeUndefined();
+  });
+
+  it("discards only empty workspace drafts when closing a tab or workspace", () => {
+    const store = useComposerDraftStore.getState();
+    const chatWorkspaceId = ChatWorkspaceId.make("workspace-1");
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      chatWorkspaceId,
+    });
+    store.setPrompt(otherDraftId, "unfinished");
+    discardEmptyWorkspaceDraft(draftId);
+    discardEmptyWorkspaceDraft(otherDraftId);
+    expect(store.getDraftSession(draftId)?.threadId).toBe(threadId);
+    expect(store.getDraftSession(otherDraftId)?.chatWorkspaceId).toBe(chatWorkspaceId);
+    store.setPrompt(otherDraftId, "");
+    discardEmptyWorkspaceDraft(otherDraftId);
+    expect(store.getDraftSession(otherDraftId)).toBeNull();
   });
 
   it("rotates a failed bootstrap thread id without losing its draft", () => {

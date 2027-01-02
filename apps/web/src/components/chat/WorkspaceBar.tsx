@@ -14,7 +14,7 @@ import {
   SquarePenIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { closeWorkspace, startWorkspaceChat, workspaceChats } from "../../lib/workspaces";
@@ -29,31 +29,46 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { WorkspaceBranchMenu } from "./WorkspaceBranchMenu";
 
-/** The workspace's name and branch, leading its panel's tab bar. */
-export function WorkspaceBar(props: {
+interface WorkspaceMenuProps {
   readonly checkout: string;
   readonly workspace: PanelWorkspace;
-  /** A chat here is mid-turn. */
-  readonly busy: boolean;
-}) {
+}
+
+export function WorkspaceBar(props: WorkspaceMenuProps & { readonly busy: boolean }) {
+  const { checkout, workspace } = props;
+  return (
+    <div className="flex min-w-0 items-center gap-0.5 border-e border-border pe-1.5 me-1 [-webkit-app-region:no-drag]">
+      <WorkspaceMenu checkout={checkout} workspace={workspace} />
+      <WorkspaceBranchMenu
+        environmentId={workspace.environmentId}
+        cwd={workspace.cwd}
+        busy={props.busy}
+      />
+    </div>
+  );
+}
+
+export function WorkspaceMenu(props: WorkspaceMenuProps & { readonly children?: ReactNode }) {
   const { checkout, workspace } = props;
   const gt = useGT();
   const canManage = useAtomValue(chatWorkspaceEnvironment.canManageAtom(workspace.environmentId));
-  return (
-    <div className="flex min-w-0 items-center gap-0.5 border-e border-border pe-1.5 me-1 [-webkit-app-region:no-drag]">
-      {canManage ? (
-        <Menu>
-          <MenuTrigger
-            render={<Button variant="ghost" size="compact" />}
-            className="min-w-0 max-w-56"
-            aria-label={gt`Workspace ${{ name: workspace.name }}`}
-          >
-            <span className="truncate font-semibold" dir={textDirection(workspace.name)}>
-              {workspace.name}
-            </span>
-            <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
-          </MenuTrigger>
-          <MenuPopup align="start">
+  return canManage || props.children ? (
+    <Menu>
+      <MenuTrigger
+        render={<Button variant="ghost" size="compact" />}
+        className="min-w-0 max-w-56 shrink"
+        aria-label={gt`Workspace ${{ name: workspace.name }}`}
+      >
+        <span className="truncate font-semibold" dir={textDirection(workspace.name)}>
+          {workspace.name}
+        </span>
+        <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+      </MenuTrigger>
+      <MenuPopup align="start">
+        {props.children}
+        {canManage && (
+          <>
+            {props.children && <MenuSeparator />}
             <MenuItem onClick={() => requestRenameWorkspace(checkout)}>
               <PencilIcon />
               <T>Rename</T>
@@ -63,23 +78,17 @@ export function WorkspaceBar(props: {
               <XIcon />
               <T>Close workspace</T>
             </MenuItem>
-          </MenuPopup>
-        </Menu>
-      ) : (
-        <span
-          className="min-w-0 max-w-56 truncate px-2 text-sm font-semibold"
-          dir={textDirection(workspace.name)}
-        >
-          {workspace.name}
-        </span>
-      )}
-      <WorkspaceBranchMenu
-        environmentId={workspace.environmentId}
-        cwd={workspace.cwd}
-        busy={props.busy}
-        align="start"
-      />
-    </div>
+          </>
+        )}
+      </MenuPopup>
+    </Menu>
+  ) : (
+    <span
+      className="min-w-0 max-w-56 truncate px-2 text-sm font-semibold"
+      dir={textDirection(workspace.name)}
+    >
+      {workspace.name}
+    </span>
   );
 }
 

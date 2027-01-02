@@ -1,3 +1,4 @@
+import type { WorkspaceChatHost } from "./work/toolContext";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -185,7 +186,6 @@ import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/project
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
-import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
@@ -344,7 +344,11 @@ import {
 import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
+import {
+  terminalSessionLabels,
+  useKnownTerminalSessions,
+  useThreadRunningTerminalIds,
+} from "../state/terminalSessions";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useEnvironmentScope } from "~/state/session";
@@ -554,7 +558,9 @@ const EMPTY_DEADLINES: ReadonlyArray<number> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 
-type ChatViewProps =
+type ChatViewProps = {
+  workspaceTab?: WorkspaceChatHost;
+} & (
   | {
       environmentId: EnvironmentId;
       threadId: ThreadId;
@@ -575,7 +581,8 @@ type ChatViewProps =
       embedded?: never;
       routeKind: "draft";
       draftId: DraftId;
-    };
+    }
+);
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
@@ -659,7 +666,7 @@ export default function ChatView(props: ChatViewProps) {
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
   } = props;
-  const embedded = parentPanel !== undefined;
+  const embedded = parentPanel !== undefined || props.workspaceTab !== undefined;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -1272,16 +1279,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeServerOrderedTerminalIds = activeThreadKnownSessions.map(
     (session) => session.target.terminalId,
   );
-  const activeTerminalLabelsById = (() => {
-    const labels = new Map<string, string>();
-    for (const session of activeThreadKnownSessions) {
-      labels.set(
-        session.target.terminalId,
-        resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, messages),
-      );
-    }
-    return labels;
-  })();
+  const activeTerminalLabelsById = terminalSessionLabels(activeThreadKnownSessions, messages);
   const activeThreadRef = useActiveThreadRef(activeThread);
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
@@ -2144,7 +2142,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey !== null && dockedDraftHeroThreadKey === activeThreadKey;
   // Beside a workspace's documents the chat is a narrow column, so its composer stays docked.
   const isDraftHeroState = resolveDraftHeroState({
-    isLocalDraftThread: isLocalDraftThread && !workspaceColumns,
+    isLocalDraftThread: isLocalDraftThread && !workspaceColumns && !props.workspaceTab,
     hasTimelineEntries: draftTimelineEntries.length > 0,
     isWorking,
     draftHeroDockRequested,
@@ -3716,7 +3714,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   // An embedded thread's commands run in its host's terminal, which is the host's checkout.
   const runsOutsideHostCheckout =
-    embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
+    parentPanel !== undefined && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
   // A maximized panel covers the terminal drawer the command runs in.
   const runSideChatShellCommandStable = useStableCallback((command: string) => {
     if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
@@ -3948,6 +3946,22 @@ export default function ChatView(props: ChatViewProps) {
     void onSend(undefined, "auto", "foreground", { annotation, image });
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
+  const registerWorkComposer = props.workspaceTab?.register;
+  const workThreadId = props.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the mounted composer available to the workspace's terminal and browser
+  useEffect(() => {
+    if (!registerWorkComposer) return;
+    registerWorkComposer(workThreadId, {
+      sendAnnotation: sendPreviewAnnotationStable,
+      addTerminalContext: addTerminalContextToDraftStable,
+    });
+    return () => registerWorkComposer(workThreadId, null);
+  }, [
+    registerWorkComposer,
+    workThreadId,
+    sendPreviewAnnotationStable,
+    addTerminalContextToDraftStable,
+  ]);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
@@ -4661,7 +4675,12 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
-                    ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
+                    ? {
+                        onRunShellCommand:
+                          props.workspaceTab?.runShellCommand ??
+                          parentPanel?.runShellCommand ??
+                          runShellCommandStable,
+                      }
                     : {})}
                   isWorking={isWorking}
                   runlessWorkActive={runlessWorkStartedAt !== null}
@@ -4720,7 +4739,11 @@ export default function ChatView(props: ChatViewProps) {
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}
-                  onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
+                  onOpenToolDiff={
+                    props.workspaceTab?.openToolDiff ??
+                    parentPanel?.openToolDiff ??
+                    onOpenToolDiffStable
+                  }
                   {...(canForkInView ? { onForkFromRun: onForkFromRunStable } : {})}
                   onOpenThread={onOpenRelatedThreadStable}
                   subagentRequests={subagentRequests}

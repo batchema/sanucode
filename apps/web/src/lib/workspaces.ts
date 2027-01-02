@@ -1,3 +1,4 @@
+import { matchesMediaQuery } from "../hooks/useMediaQuery";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   workspaceChats as chatsOf,
@@ -20,11 +21,11 @@ import { getMessages, type M, msg } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 import { formatEnvironmentQueryError } from "../state/query";
 import type { NewThreadHandler } from "../hooks/useHandleNewThread";
-import { type PanelWorkspace, useRightPanelStore, workspaceLayoutRef } from "../rightPanelStore";
+import type { PanelWorkspace } from "../rightPanelStore";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject } from "../state/entities";
-import { chatWorkspaceEnvironment } from "../state/chatWorkspaces";
+import { chatWorkspaceEnvironment, retireWorkspace } from "../state/chatWorkspaces";
 import { buildThreadRouteParams } from "../threadRoutes";
 
 /** Every thread that is a chat of some workspace, so the thread inbox can leave them out. */
@@ -79,8 +80,7 @@ export async function closeWorkspace({ environmentId, id, name }: PanelWorkspace
     quiet,
   );
   if (result._tag === "Success") {
-    // A missing entry during sync can be temporary. Only a confirmed close retires the layout.
-    useRightPanelStore.getState().removeThread(workspaceLayoutRef({ environmentId, id }));
+    retireWorkspace(environmentId, id);
   } else {
     await reportFailure(result);
   }
@@ -200,7 +200,7 @@ export function startWorkspaceChat(
   });
 }
 
-/** Opens the workspace on its latest chat, or on a new one when it has none. */
+/** Small screens use the single chat and panel layout. */
 export function openWorkspace(input: {
   readonly router: AnyRouter;
   readonly handleNewThread: NewThreadHandler;
@@ -209,6 +209,13 @@ export function openWorkspace(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly replace?: boolean;
 }) {
+  if (!matchesMediaQuery("max-sm")) {
+    return input.router.navigate({
+      to: "/work/$environmentId/$workspaceId",
+      params: { environmentId: input.workspace.environmentId, workspaceId: input.workspace.id },
+      replace: input.replace ?? false,
+    });
+  }
   const latest = workspaceChats(input.threads, input.workspace)[0];
   if (!latest) {
     return startWorkspaceChat(input.handleNewThread, input.workspace, input.project, input.replace);

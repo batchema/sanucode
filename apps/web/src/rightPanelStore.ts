@@ -304,6 +304,12 @@ const isWorkspaceLayoutKey = (key: string): boolean => {
   return ref !== null && isWorkspaceLayoutRef(ref);
 };
 
+// The preview, terminal and canvas protocols use a thread-shaped session key even
+// before a conversation exists. Keep it stable across chats and separate from layout storage.
+export function workspaceSessionRef(workspace: Pick<PanelWorkspace, "environmentId" | "id">) {
+  return scopeThreadRef(workspace.environmentId, ThreadId.make(`work-${workspace.id}`));
+}
+
 const layoutKeysByChat = new WeakMap<Record<string, PanelWorkspace>, Map<string, string>>();
 
 /** The key whose panel `threadKey` shows: its workspace's layout, or its own. */
@@ -313,6 +319,7 @@ function layoutKeyOf(workspacesByCheckout: Record<string, PanelWorkspace>, threa
     keys = new Map();
     for (const workspace of Object.values(workspacesByCheckout)) {
       const layoutKey = scopedThreadKey(workspaceLayoutRef(workspace));
+      keys.set(scopedThreadKey(workspaceSessionRef(workspace)), layoutKey);
       for (const chatKey of workspace.chatKeys) keys.set(chatKey, layoutKey);
     }
     layoutKeysByChat.set(workspacesByCheckout, keys);
@@ -337,7 +344,11 @@ export function selectWorkspaceOfThread(
 ): { readonly checkout: string; readonly workspace: PanelWorkspace } | null {
   if (threadKey === null) return null;
   for (const [checkout, workspace] of Object.entries(workspacesByCheckout)) {
-    if (workspace.chatKeys.includes(threadKey)) return { checkout, workspace };
+    if (
+      workspace.chatKeys.includes(threadKey) ||
+      scopedThreadKey(workspaceSessionRef(workspace)) === threadKey
+    )
+      return { checkout, workspace };
   }
   return null;
 }

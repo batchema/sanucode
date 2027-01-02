@@ -81,6 +81,7 @@ interface RightPanelFileProps {
 }
 
 interface RightPanelSurfaceContentProps {
+  readonly workspaceSession?: ScopedThreadRef;
   readonly surface: RightPanelSurface | null;
   /** Every open tab of this panel; a kept document leaves when its tab closes. */
   readonly surfaces: ReadonlyArray<RightPanelSurface>;
@@ -102,7 +103,7 @@ interface RightPanelSurfaceContentProps {
   /** What the diff is read under, as the Changes totals are; see `useWorkspaceRevision`. */
   readonly workspaceRevision: string | null;
   readonly getShortcutContext: () => ShortcutMatchContext;
-  readonly onSendAnnotation: (
+  readonly onSendAnnotation?: (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
   ) => void;
@@ -232,6 +233,7 @@ function FilePanel(
       projectName={files.projectName ?? ""}
       projectId={files.projectId}
       threadRef={props.chatRef}
+      separateExplorer={!!props.workspaceSession}
       folderScopedAssets={isWorkspaceLayoutRef(props.threadRef)}
       composerDraftTarget={props.composerDraftTarget}
       keybindings={props.keybindings}
@@ -276,7 +278,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
             visible={visible}
             layoutVersion={props.primary ? "primary" : "secondary"}
-            onSendAnnotation={props.onSendAnnotation}
+            {...(props.onSendAnnotation ? { onSendAnnotation: props.onSendAnnotation } : {})}
           />
         </Suspense>
       );
@@ -285,7 +287,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         <PersistentThreadTerminalPanel
           {...props.terminal}
           visible={visible}
-          threadRef={chatRef}
+          threadRef={props.workspaceSession ?? chatRef}
           surface={surface}
         />
       );
@@ -293,7 +295,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       return (
         <Suspense fallback={null}>
           <DiffPanel
-            key={scopedThreadKey(chatRef)}
+            key={scopedThreadKey(props.workspaceSession ?? chatRef)}
             mode="embedded"
             threadRef={props.serverThreadRef}
             composerDraftTarget={props.composerDraftTarget}

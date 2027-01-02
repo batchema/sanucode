@@ -52,6 +52,10 @@ function parseQuery(query: BreakpointQuery | MediaQueryInput | (string & {})): s
   return parts.length > 0 ? parts.join(" and ") : query;
 }
 
+export function matchesMediaQuery(query: BreakpointQuery): boolean {
+  return window.matchMedia(parseQuery(query)).matches;
+}
+
 function getServerSnapshot(): boolean {
   return false;
 }
