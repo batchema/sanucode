@@ -295,7 +295,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       return (
         <Suspense fallback={null}>
           <DiffPanel
-            key={scopedThreadKey(chatRef)}
+            key={scopedThreadKey(props.workspaceSession ?? chatRef)}
             mode="embedded"
             threadRef={props.serverThreadRef}
             composerDraftTarget={props.composerDraftTarget}

@@ -306,7 +306,7 @@ const isWorkspaceLayoutKey = (key: string): boolean => {
 
 // The preview, terminal and canvas protocols use a thread-shaped session key even
 // before a conversation exists. Keep it stable across chats and separate from layout storage.
-export function workspaceSessionRef(workspace: PanelWorkspace) {
+export function workspaceSessionRef(workspace: Pick<PanelWorkspace, "environmentId" | "id">) {
   return scopeThreadRef(workspace.environmentId, ThreadId.make(`work-${workspace.id}`));
 }
 

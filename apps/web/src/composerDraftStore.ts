@@ -1824,6 +1824,23 @@ export function readComposerDraftPrompt(target: ComposerThreadTarget): string | 
   return state.draftsByThreadKey[threadKey]?.prompt ?? "";
 }
 
+export function discardEmptyWorkspaceDraft(id: DraftId) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.draftThreadsByThreadKey[id];
+  if (
+    !draft?.chatWorkspaceId ||
+    isDraftThreadPromoting(draft) ||
+    store.sendingDraftsByThreadKey[id] ||
+    store.backgroundSubmissionThreadKeys[id] ||
+    hasPendingKeys(id) ||
+    countPreparingComposerImages(id) > 0 ||
+    composerDraftHasUserContent(store.draftsByThreadKey[id]) ||
+    draftThreadHasOpenPreview(draft)
+  )
+    return;
+  store.clearDraftThread(id);
+}
+
 function draftThreadHasOpenPreview(draftThread: DraftThreadState | undefined): boolean {
   if (draftThread === undefined) return false;
   const ref = scopeThreadRef(draftThread.environmentId, draftThread.threadId);

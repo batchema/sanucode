@@ -44,6 +44,14 @@ describe("workspace tab groups", () => {
     expect(editor.rightOpen).toBe(false);
     expect(reconcileLayout(editor, ["file"], ["chat"], "main")).toBe(editor);
   });
+  it("docks an external terminal below and respects subsequent moves", () => {
+    const terminal = "terminal:one";
+    const opened = reconcileLayout(initialLayout, [terminal], [], "main");
+    expect(opened.bottomOpen).toBe(true);
+    expect(opened.bottom).toEqual(group("bottom", [terminal]));
+    const moved = place(opened, terminal, "right");
+    expect(reconcileLayout(moved, [terminal], [], "main")).toBe(moved);
+  });
   it("collapses an empty source after a nested split, preserving the other groups", () => {
     const start = {
       ...initialLayout,

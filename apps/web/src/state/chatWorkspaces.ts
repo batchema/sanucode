@@ -9,9 +9,15 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../connection/catalog";
-import { type DraftThreadState, useComposerDraftStore } from "../composerDraftStore";
+import {
+  DraftId,
+  discardEmptyWorkspaceDraft,
+  type DraftThreadState,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { useRightPanelStore } from "../rightPanelStore";
+import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { useRightPanelStore, workspaceLayoutRef } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { serverEnvironment } from "./server";
@@ -21,6 +27,20 @@ export const chatWorkspaceEnvironment = createChatWorkspaceAtoms(connectionAtomR
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
+
+export const workLayoutKey = (ref: ScopedThreadRef) => "sanucode:work:v1:" + scopedThreadKey(ref);
+
+export function retireWorkspace(environmentId: EnvironmentId, id: ChatWorkspaceId) {
+  const layout = workspaceLayoutRef({ environmentId, id });
+  useRightPanelStore.getState().removeThread(layout);
+  removeLocalStorageItem(workLayoutKey(layout));
+  for (const [key, draft] of Object.entries(
+    useComposerDraftStore.getState().draftThreadsByThreadKey,
+  )) {
+    if (draft.environmentId === environmentId && draft.chatWorkspaceId === id)
+      discardEmptyWorkspaceDraft(DraftId.make(key));
+  }
+}
 
 export function toPanelWorkspace(
   { threadIds, worktreePath, ...workspace }: EnvironmentChatWorkspace,
@@ -101,6 +121,7 @@ function withDraftChats(
  */
 export function startChatWorkspaceSync() {
   const synced = new Map<EnvironmentId, unknown>();
+  const listedIds = new Map<EnvironmentId, Set<ChatWorkspaceId>>();
   let drafts = draftChatsOf(useComposerDraftStore.getState().draftThreadsByThreadKey);
   const stopServerSync = appAtomRegistry.subscribe(
     allPanelWorkspacesAtom,
@@ -108,6 +129,21 @@ export function startChatWorkspaceSync() {
       for (const [environmentId, workspaces] of environments) {
         if (workspaces === null || synced.get(environmentId) === workspaces) continue;
         synced.set(environmentId, workspaces);
+        // A missing project can hide a live workspace. Only the server list confirms a close.
+        const listed = appAtomRegistry.get(
+          chatWorkspaceEnvironment.environmentWorkspacesAtom(environmentId),
+        );
+        if (
+          listed &&
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+            .capabilities.chatWorkspaces
+        ) {
+          const ids = new Set(listed.map((w) => w.id));
+          for (const id of listedIds.get(environmentId) ?? []) {
+            if (!ids.has(id)) retireWorkspace(environmentId, id);
+          }
+          listedIds.set(environmentId, ids);
+        }
         useRightPanelStore
           .getState()
           .syncWorkspaces(environmentId, withDraftChats(workspaces, drafts));

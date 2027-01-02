@@ -15,12 +15,13 @@ export type Pane =
       readonly first: Pane;
       readonly second: Pane;
     };
+const positiveSize = Schema.Finite.check(Schema.isGreaterThan(0));
 const PaneSchema: Schema.Codec<Pane, Pane> = Schema.Union([
   Group,
   Schema.Struct({
     id: Schema.String,
     vertical: Schema.Boolean,
-    ratio: Schema.Finite,
+    ratio: positiveSize.check(Schema.isLessThan(1)),
     first: Schema.suspend(() => PaneSchema),
     second: Schema.suspend(() => PaneSchema),
   }),
@@ -32,9 +33,9 @@ export const LayoutSchema = Schema.Struct({
   explorer: Schema.Boolean,
   rightOpen: Schema.Boolean,
   bottomOpen: Schema.Boolean,
-  width: Schema.Finite,
-  height: Schema.Finite,
-  left: Schema.Finite,
+  width: positiveSize,
+  height: positiveSize,
+  left: positiveSize,
   pinned: Schema.Array(Schema.String),
 });
 export type Layout = typeof LayoutSchema.Type;
@@ -83,7 +84,7 @@ function mapPane(node: Pane, update: (g: Group) => Pane): Pane {
   return first === node.first && second === node.second ? node : { ...node, first, second };
 }
 export function resizePane(node: Pane, id: string, ratio: number): Pane {
-  if ("tabs" in node) return node;
+  if ("tabs" in node || !(ratio > 0 && ratio < 1)) return node;
   if (node.id === id) return { ...node, ratio };
   return {
     ...node,
@@ -189,6 +190,10 @@ export function reconcileLayout(
   const retained = retain(layout, valid);
   let next = retained === layout ? layout : prune(retained);
   const placed = new Set(allGroups(next).flatMap((g) => g.tabs));
-  for (const id of tools) if (!placed.has(id)) next = place(next, id, target);
+  for (const id of tools) {
+    if (placed.has(id)) continue;
+    const destination = id.startsWith("terminal:") ? groups(next.bottom)[0]!.id : target;
+    next = place(next, id, destination);
+  }
   return next;
 }

@@ -75,7 +75,7 @@ export function WorkspaceBranchMenu(props: {
       description: toBranchActionErrorMessage(squashAtomCommandFailure(result), messages),
     });
   };
-  if (footer && !status.data?.isRepo) {
+  if (footer && status.data?.isRepo === false) {
     return (
       <span className="flex min-w-0 items-center gap-1.5 ps-2">
         <FolderIcon className="size-3.5 shrink-0" />
@@ -85,7 +85,8 @@ export function WorkspaceBranchMenu(props: {
       </span>
     );
   }
-  const label = current ?? (footer ? fileDisplayName(cwd) + " · " + gt`Detached` : gt`Detached`);
+  const detached = footer && status.data?.isRepo && !current;
+  const label = current ?? (footer ? fileDisplayName(cwd) : gt`Detached`);
   return (
     <BranchPicker
       items={items}
@@ -127,10 +128,17 @@ export function WorkspaceBranchMenu(props: {
             : "min-w-0 max-w-48 shrink [-webkit-app-region:no-drag]"
         }
         aria-label={gt`Workspace branch: ${{ branch: label }}`}
+        aria-description={detached ? gt`Detached` : undefined}
       >
         <GitBranchIcon className="size-3.5 shrink-0" />
-        <span dir="ltr" className="truncate font-mono">
-          {label}
+        <span className="truncate font-mono">
+          <bdi dir={current ? "ltr" : "auto"}>{label}</bdi>
+          {detached && (
+            <>
+              {" "}
+              · <bdi>{gt`Detached`}</bdi>
+            </>
+          )}
         </span>
         <Chevron className="size-3 shrink-0" />
       </ComboboxTrigger>

@@ -1,14 +1,3 @@
-import { observeResize } from "../../lib/observeResize";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import {
-  type ReactNode,
-  type DragEvent,
-  type MouseEvent,
-  type PointerEvent,
-  useState,
-  useLayoutEffect,
-  useRef,
-} from "react";
 import {
   type Dock,
   type Edge,
@@ -23,6 +12,7 @@ import {
   resizePane,
   span,
 } from "@t3tools/client-runtime/state/workspace-layout";
+import { useGT } from "gt-react";
 import {
   Columns2,
   Ellipsis,
@@ -33,11 +23,22 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useGT } from "gt-react";
+import {
+  type ReactNode,
+  type DragEvent,
+  type MouseEvent,
+  type PointerEvent,
+  useState,
+  useLayoutEffect,
+  useRef,
+} from "react";
+
+import { contextMenuSourceOf } from "../../contextMenuSource";
+import { observeResize } from "../../lib/observeResize";
+import { readLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { contextMenuSourceOf } from "../../contextMenuSource";
-import { readLocalApi } from "../../localApi";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type Update = (f: (l: Layout) => Layout) => void;
 export interface Tool {
@@ -61,6 +62,12 @@ interface Props {
   content: (g: Group) => ReactNode;
   focus: (g: Group) => void;
 }
+const dropZone = {
+  left: "inset-y-0 left-0 right-1/2",
+  right: "inset-y-0 left-1/2 right-0",
+  top: "inset-x-0 top-0 bottom-1/2",
+  bottom: "inset-x-0 top-1/2 bottom-0",
+};
 const tabType = "application/x-sanu-work-tab";
 
 export function Divider({
@@ -85,16 +92,27 @@ export function Divider({
       origin = e[axis],
       basis = panel.style.flexBasis;
     handle.setPointerCapture(e.pointerId);
+    let frame: number | undefined;
+    let pixels = initial;
+    const apply = () => {
+      panel.style.flexBasis = pixels + "px";
+      frame = undefined;
+    };
     handle.onpointermove = (event) => {
-      panel.style.flexBasis =
-        Math.max(0, initial + (event[axis] - origin) * (reverse ? -1 : 1)) + "px";
+      pixels = Math.max(0, initial + (event[axis] - origin) * (reverse ? -1 : 1));
+      if (frame === undefined) frame = requestAnimationFrame(apply);
     };
     handle.onlostpointercapture = () => {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        apply();
+      }
       const size = panel.getBoundingClientRect()[dimension];
+      const total = parent.getBoundingClientRect()[dimension];
       panel.style.flexBasis = basis;
       handle.onpointermove = null;
       handle.onlostpointercapture = null;
-      save(size, parent.getBoundingClientRect()[dimension]);
+      if (size > 0 && total > 0) save(size, total);
     };
   }
   return (
@@ -149,13 +167,12 @@ export function PaneGroup(props: Props) {
   return (
     <div className={`flex min-w-0 min-h-0 flex-1 ${vertical ? "flex-col" : ""}`}>
       <div
-        className={showFirst ? "flex min-w-0 min-h-0" : "hidden"}
+        className={showFirst ? `flex min-w-0 min-h-0 ${zoom ? "flex-1" : "shrink-0"}` : "hidden"}
         style={
           zoom
-            ? { flex: 1 }
+            ? undefined
             : {
                 flexBasis: node.ratio * 100 + "%",
-                flexShrink: 0,
                 [min]: first,
                 [vertical ? "maxHeight" : "maxWidth"]: `calc(100% - ${second + 1}px)`,
               }
@@ -167,13 +184,13 @@ export function PaneGroup(props: Props) {
         <Divider
           vertical={vertical}
           save={(n, total) => {
-            if (total) update((l) => ({ ...l, [dock]: resizePane(l[dock], node.id, n / total) }));
+            update((l) => ({ ...l, [dock]: resizePane(l[dock], node.id, n / total) }));
           }}
         />
       )}
       <div
         className={showSecond ? "flex min-w-0 min-h-0 flex-1" : "hidden"}
-        style={zoom ? {} : { [min]: second }}
+        style={zoom ? undefined : { [min]: second }}
       >
         <PaneGroup {...props} node={node.second} />
       </div>
@@ -269,13 +286,26 @@ function Leaf(props: Props & { group: Group }) {
     const tab = list.querySelector<HTMLElement>(`[data-work-tab="${CSS.escape(g.active)}"]`);
     if (!tab) return;
     const reveal = () => {
+      if (list.scrollWidth <= list.clientWidth) return;
       const bounds = list.getBoundingClientRect(),
         item = tab.getBoundingClientRect();
       if (item.left < bounds.left) list.scrollLeft += item.left - bounds.left;
       else if (item.right > bounds.right) list.scrollLeft += item.right - bounds.right;
     };
     reveal();
-    return observeResize(list, reveal);
+    // Keep layout reads out of the shared observer's synchronous React flush.
+    let frame: number | undefined;
+    const stop = observeResize(list, () => {
+      if (frame === undefined)
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          reveal();
+        });
+    });
+    return () => {
+      stop();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [g.active]);
   const hide = dock === "right" ? gt`Hide right sidebar` : gt`Hide bottom panel`;
   const expand = zoom ? gt`Restore layout` : gt`Maximize group`;
@@ -341,7 +371,9 @@ function Leaf(props: Props & { group: Group }) {
                   }
                 >
                   <Icon className="size-3.5 shrink-0" />
-                  <span className="truncate">{title(id)}</span>
+                  <span className="truncate" dir="auto">
+                    {title(id)}
+                  </span>
                 </SharedTooltipTrigger>
                 <Button
                   variant="ghost-muted"
@@ -396,19 +428,7 @@ function Leaf(props: Props & { group: Group }) {
       </div>
       {hint && !hint.before && (
         <div
-          className="pointer-events-none absolute z-50 rounded border border-primary bg-primary/15"
-          style={{
-            inset:
-              hint.edge === "left"
-                ? "0 50% 0 0"
-                : hint.edge === "right"
-                  ? "0 0 0 50%"
-                  : hint.edge === "top"
-                    ? "0 0 50%"
-                    : hint.edge === "bottom"
-                      ? "50% 0 0"
-                      : "0",
-          }}
+          className={`pointer-events-none absolute z-50 rounded border border-primary bg-primary/15 ${hint.edge ? dropZone[hint.edge] : "inset-0"}`}
         />
       )}
     </section>

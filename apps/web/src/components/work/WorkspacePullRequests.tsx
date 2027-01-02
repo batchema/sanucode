@@ -1,9 +1,11 @@
-import { T, useGT } from "gt-react";
-import { useState } from "react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
+import { T, useGT } from "gt-react";
+import { useState } from "react";
+
 import { pullRequestEnvironment } from "../../state/pullRequests";
 import { useEnvironmentQuery } from "../../state/query";
+import { textDirection } from "../../textDirection";
 import { PullRequestRowGlyph } from "../pullRequest/PullRequestListRow";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
@@ -59,9 +61,11 @@ export function WorkspacePullRequests({
                 mergeability={entry.mergeability}
               />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-sm">{entry.title}</div>
+                <div dir={textDirection(entry.title)} className="truncate text-sm">
+                  {entry.title}
+                </div>
                 <div className="truncate text-xs text-muted-foreground">
-                  #{entry.number} · {entry.headBranch}
+                  #{entry.number} · <bdi dir="ltr">{entry.headBranch}</bdi>
                 </div>
               </div>
             </button>

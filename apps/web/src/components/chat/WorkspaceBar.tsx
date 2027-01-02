@@ -52,7 +52,7 @@ export function WorkspaceMenu(props: WorkspaceMenuProps & { readonly children?: 
   const { checkout, workspace } = props;
   const gt = useGT();
   const canManage = useAtomValue(chatWorkspaceEnvironment.canManageAtom(workspace.environmentId));
-  return canManage ? (
+  return canManage || props.children ? (
     <Menu>
       <MenuTrigger
         render={<Button variant="ghost" size="compact" />}
@@ -66,15 +66,20 @@ export function WorkspaceMenu(props: WorkspaceMenuProps & { readonly children?: 
       </MenuTrigger>
       <MenuPopup align="start">
         {props.children}
-        <MenuItem onClick={() => requestRenameWorkspace(checkout)}>
-          <PencilIcon />
-          <T>Rename</T>
-        </MenuItem>
-        <MenuSeparator />
-        <MenuItem onClick={() => void closeWorkspace(workspace)}>
-          <XIcon />
-          <T>Close workspace</T>
-        </MenuItem>
+        {canManage && (
+          <>
+            {props.children && <MenuSeparator />}
+            <MenuItem onClick={() => requestRenameWorkspace(checkout)}>
+              <PencilIcon />
+              <T>Rename</T>
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem onClick={() => void closeWorkspace(workspace)}>
+              <XIcon />
+              <T>Close workspace</T>
+            </MenuItem>
+          </>
+        )}
       </MenuPopup>
     </Menu>
   ) : (

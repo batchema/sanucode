@@ -1,3 +1,4 @@
+import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import {
   combineTerminalSessionState,
@@ -25,7 +26,7 @@ import {
   useEnvironmentScope,
   useEnvironmentsWithScope,
 } from "./session";
-import { mSource, msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
 const EMPTY_KNOWN_TERMINAL_SESSIONS = Object.freeze<ReadonlyArray<KnownTerminalSession>>([]);
 
@@ -231,6 +232,20 @@ export function useKnownTerminalSessions(input: {
       ? NO_KNOWN_TERMINAL_SESSIONS_ATOM
       : knownTerminalSessionsAtom(input.environmentId, input.threadId),
   );
+}
+
+export function terminalSessionLabels(
+  sessions: readonly KnownTerminalSession[] | null,
+  messages: M,
+) {
+  const labels = new Map<string, string>();
+  for (const { target, state } of sessions ?? []) {
+    labels.set(
+      target.terminalId,
+      resolveTerminalSessionLabel(target.terminalId, state.summary, messages),
+    );
+  }
+  return labels;
 }
 
 interface TerminalDrawerSessions {

@@ -32,7 +32,7 @@ function WorkspacePage() {
   if (!workspace && list && !list.some((w) => w.id === workspaceId))
     return <Navigate replace to="/" />;
   if (!workspace || !project) return null;
-  const session = workspaceSessionRef(workspace);
+  const session = workspaceSessionRef({ environmentId: workspace.environmentId, id: workspace.id });
   const worktreePath = workspace.cwd === project.workspaceRoot ? null : workspace.cwd;
   return (
     <WorkspaceToolContext value={{ ref: session, projectId: project.id, worktreePath }}>

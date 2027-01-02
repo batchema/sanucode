@@ -152,7 +152,9 @@ function FileSearchField({
         size="sm"
         value={props.value}
         aria-label={props.ariaLabel}
-        placeholder={props.compact ? gt`Search` : gt`Search files`}
+        placeholder={
+          props.compact ? gt({ context: "search field placeholder" })`Search` : gt`Search files`
+        }
         data-workspace-focus-default
         spellCheck={false}
         onChange={(event) => props.onValueChange(event.target.value)}

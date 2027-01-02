@@ -1,4 +1,4 @@
-import { useWorkspaceToolLocation } from "./work/toolContext";
+import { useToolWorkspace } from "./work/toolContext";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -19,9 +19,13 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "../rightPanelStore";
-import { useProject, useThreadWorkspace } from "../state/entities";
+import { useProject } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
-import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
+import {
+  terminalSessionLabels,
+  useKnownTerminalSessions,
+  useTerminalDrawerSessions,
+} from "../state/terminalSessions";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
@@ -75,8 +79,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const terminalActions = useThreadTerminalActions(threadRef);
-  const toolWorkspace = useWorkspaceToolLocation(threadRef);
-  const serverWorkspace = useThreadWorkspace(threadRef) ?? toolWorkspace;
+  const serverWorkspace = useToolWorkspace(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   const projectRef = serverWorkspace
     ? scopeProjectRef(threadRef.environmentId, serverWorkspace.projectId)
@@ -100,13 +103,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const drawerTerminalSessions =
     knownTerminalSessions?.filter((session) => !panelTerminalIds.has(session.target.terminalId)) ??
     [];
-  const terminalLabelsById = new Map<string, string>();
-  for (const session of drawerTerminalSessions) {
-    terminalLabelsById.set(
-      session.target.terminalId,
-      resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, messages),
-    );
-  }
+  const terminalLabelsById = terminalSessionLabels(drawerTerminalSessions, messages);
   const terminalLaunchLocationsById = new Map<string, TerminalLaunchLocationWithEnv>();
   for (const session of drawerTerminalSessions) {
     const summary = session.state.summary;
@@ -292,8 +289,7 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   closeShortcutLabel,
 }: PersistentThreadTerminalPanelProps) {
   const messages = useMessages();
-  const toolWorkspace = useWorkspaceToolLocation(threadRef);
-  const serverWorkspace = useThreadWorkspace(threadRef) ?? toolWorkspace;
+  const serverWorkspace = useToolWorkspace(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   const projectRef = serverWorkspace
     ? scopeProjectRef(threadRef.environmentId, serverWorkspace.projectId)
