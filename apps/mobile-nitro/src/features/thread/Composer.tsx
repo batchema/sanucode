@@ -90,6 +90,7 @@ import {
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import type { KeyboardInsetView } from "app-t3uikit";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
@@ -709,6 +710,7 @@ export const Composer = memo(function Composer(props: {
   readonly run?: {
     readonly controls: ThreadRunControls;
     readonly userInput: ThreadPendingUserInput | null;
+    readonly keyboardHost: RefObject<KeyboardInsetView | null>;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
@@ -1696,11 +1698,34 @@ export const Composer = memo(function Composer(props: {
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
-  const editorHeight = Math.min(
-    MAX_INPUT_HEIGHT,
-    Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
-  );
-  const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
+  const [collapsedRequest, setCollapsedRequest] = useState<string | null>(null);
+  const [availableHeight, setAvailableHeight] = useState<number>();
+  const request = props.run?.userInput;
+  const collapsed = request?.requestId === collapsedRequest;
+  const questionHost = request && !collapsed ? props.run?.keyboardHost : undefined;
+  useEffect(() => {
+    const host = questionHost?.current;
+    if (!host) return;
+    host.setOnAvailableHeightChange(setAvailableHeight);
+    return () => host.setOnAvailableHeightChange(undefined);
+  }, [questionHost]);
+  const maxHeight =
+    questionHost && availableHeight !== undefined
+      ? Math.max(0, availableHeight - composerBottom - 6)
+      : undefined;
+  // Leave room for the pinned action row and at least one option before growing the draft.
+  const inputLimit =
+    maxHeight === undefined
+      ? MAX_INPUT_HEIGHT
+      : Math.max(
+          BUTTON,
+          Math.min(
+            MAX_INPUT_HEIGHT,
+            maxHeight - 144 - 6 - BUTTON - 2 * rowPaddingVertical - (showAttachmentStrip ? 86 : 0),
+          ),
+        );
+  const editorHeight = Math.min(inputLimit, Math.max(BUTTON, textSize.height + 2 * TEXT_INSET));
+  const editorScrolls = textSize.height + 2 * TEXT_INSET > inputLimit;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {
@@ -1934,9 +1959,11 @@ export const Composer = memo(function Composer(props: {
       left: sides.left + 12,
       right: sides.right + 12,
       bottom: composerBottom,
+      justifyContent: "flex-end" as const,
+      maxHeight,
       gap: 6,
     }),
-    [sides.left, sides.right, composerBottom],
+    [sides.left, sides.right, composerBottom, maxHeight],
   );
   const pillContainerLayout = useMemo(
     () => ({
@@ -1992,11 +2019,13 @@ export const Composer = memo(function Composer(props: {
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
-      {props.run?.userInput ? (
+      {request ? (
         <PendingUserInputCard
-          key={props.run.userInput.requestId}
+          key={request.requestId}
           threadRef={props.threadRef}
-          request={props.run.userInput}
+          request={request}
+          collapsed={collapsed}
+          onCollapsedChange={(next) => setCollapsedRequest(next ? request.requestId : null)}
           canOperate={canOperate}
           onStop={onStop}
           composerShowsStop={showStop}

@@ -17,6 +17,26 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  func setOnAvailableHeightChange(listener: (any Callback<Double, Void>)?) throws {
+    view.onAvailableHeightChange = listener
+  }
+
+  func appendChild(child: any HybridViewSpec) throws {
+    view.mount(child.view, below: nil)
+    child.parentReference = self
+  }
+
+  func insertBefore(child: any HybridViewSpec, beforeChild: any HybridViewSpec) throws {
+    if child === beforeChild { return }
+    view.mount(child.view, below: beforeChild.view)
+    child.parentReference = self
+  }
+
+  func removeChild(child: any HybridViewSpec) throws {
+    view.unmount(child.view)
+    child.parentReference = nil
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -24,6 +44,16 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 /// `layoutSubviews` changes moves with the keyboard.
 final class KeyboardInsetHostView: UIView {
   private let tracker = UIView()
+  /// The views JS mounted. UIKit parents its own views here too, such as the selection handles'
+  /// portals while composer text is selected, so the last subview is not always the composer.
+  private var mountedChildren: [UIView] = []
+  var onAvailableHeightChange: (any Callback<Double, Void>)? {
+    didSet {
+      lastAvailableHeight = nil
+      setNeedsLayout()
+    }
+  }
+  private var lastAvailableHeight: CGFloat?
   private var appliedInset: CGFloat = 0
   private var appliedIndicatorInset: CGFloat = 0
   private weak var insetScrollView: UIScrollView?
@@ -86,6 +116,24 @@ final class KeyboardInsetHostView: UIView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  func mount(_ child: UIView, below sibling: UIView?) {
+    mountedChildren.removeAll { $0 === child }
+    if let sibling, let index = mountedChildren.firstIndex(where: { $0 === sibling }) {
+      mountedChildren.insert(child, at: index)
+      insertSubview(child, belowSubview: sibling)
+    } else {
+      mountedChildren.append(child)
+      insertSubview(child, belowSubview: scrollToEnd)
+    }
+    setNeedsLayout()
+  }
+
+  func unmount(_ child: UIView) {
+    mountedChildren.removeAll { $0 === child }
+    child.removeFromSuperview()
+    setNeedsLayout()
+  }
+
   private var lastSafeAreaLeft: CGFloat = -1
   private var lastSafeAreaRight: CGFloat = -1
   private var lastBottomSafeArea: CGFloat = -1
@@ -112,17 +160,30 @@ final class KeyboardInsetHostView: UIView {
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
-    let composer = children.last
-    let targetTransform = CGAffineTransform(
-      translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
+    let composer = mountedChildren.last
+    var lift = overlap - railDrop(of: composer, overlap: overlap)
+    if anchorsToEnd, overlap > 0, let composer {
+      // The tab bar can change the safe area before the composer gets its new resting margin.
+      let restingBottom = composer.center.y + composer.bounds.height / 2
+      if restingBottom > bounds.maxY - safeAreaInsets.bottom {
+        lift = max(lift, restingBottom - tracker.frame.minY + 6)
+      }
+    }
+    if let onAvailableHeightChange, bounds.height > 0 {
+      let available = max(0, bounds.height - safeAreaInsets.top - lift)
+      if lastAvailableHeight != available {
+        lastAvailableHeight = available
+        onAvailableHeightChange.callAndForget(Double(available))
+      }
+    }
+    let targetTransform = CGAffineTransform(translationX: 0, y: -lift)
     if let composer, composer.transform != targetTransform {
       composer.transform = targetTransform
     }
     // The composer's frame includes its transform, so this follows the keyboard and a growing draft.
     let rise = max(0, bounds.height - (composer?.frame.minY ?? bounds.height)) * contentRise
     let contentTransform = CGAffineTransform(translationX: 0, y: -rise)
-    for child in children.dropLast() where child.transform != contentTransform {
+    for child in mountedChildren.dropLast() where child.transform != contentTransform {
       child.transform = contentTransform
     }
     let composerChanged = composer !== observedComposer
@@ -139,9 +200,6 @@ final class KeyboardInsetHostView: UIView {
     if scrollToEnd.frame != scrollToEndFrame {
       scrollToEnd.frame = scrollToEndFrame
     }
-    if subviews.last !== scrollToEnd {
-      bringSubviewToFront(scrollToEnd)
-    }
     // Measure exact coverage from the composer's actual top edge (including its bottom margin,
     // any Duo railDrop, and keyboard overlap) above the scroll view's automatic bottom safe area.
     let totalInset: CGFloat
@@ -150,14 +208,15 @@ final class KeyboardInsetHostView: UIView {
       composer.bounds.height < bounds.height * 0.9,
       composer.center.y + composer.bounds.height / 2 > bounds.height * 0.5
     {
-      totalInset = max(overlap, bounds.height - composer.frame.minY - safeAreaInsets.bottom)
+      let visibleTop = max(safeAreaInsets.top, composer.frame.minY)
+      totalInset = max(overlap, bounds.height - visibleTop - safeAreaInsets.bottom)
     } else {
       totalInset = overlap
     }
     // The list keeps its newest row above the composer, however tall the draft grows, while its
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
-    applyInset(totalInset, indicator: overlap, searching: children.dropLast())
+    applyInset(totalInset, indicator: overlap, searching: mountedChildren.dropLast())
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
