@@ -1113,9 +1113,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "terminal-close-confirmation",
-    title: msg("Terminal close confirmation"),
+    title: msg("Terminal deletion confirmation"),
     to: "/settings/general",
-    searchTerms: [msg("Confirmations"), "ask before delete stop process shell console history"],
+    searchTerms: [
+      msg("Confirmations"),
+      "ask before close delete stop process shell console history",
+    ],
   },
   {
     id: "quit-confirmation",

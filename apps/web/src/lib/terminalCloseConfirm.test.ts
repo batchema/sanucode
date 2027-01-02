@@ -1,9 +1,12 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const { confirmMock, settingsMock, hydrateMock } = vi.hoisted(() => {
+const { confirmMock, settingsMock, hydrateMock, check } = vi.hoisted(() => {
   const confirmMock = vi.fn<(message: string, options?: unknown) => Promise<boolean>>();
   return {
     confirmMock,
+    check: vi.fn<() => Promise<boolean>>(),
     settingsMock: { confirmTerminalClose: true },
     hydrateMock: vi.fn<() => Promise<void>>(),
   };
@@ -12,6 +15,10 @@ const { confirmMock, settingsMock, hydrateMock } = vi.hoisted(() => {
 vi.mock("~/hooks/useSettings", () => ({
   getClientSettings: () => settingsMock,
   ensureClientSettingsHydrated: () => hydrateMock(),
+}));
+
+vi.mock("~/state/terminal", () => ({
+  terminalEnvironment: { shouldConfirmClose: check },
 }));
 
 vi.mock("~/confirmDialog", () => ({
@@ -26,20 +33,26 @@ describe("terminal close confirmation", () => {
     hydrateMock.mockReset();
     hydrateMock.mockResolvedValue(undefined);
     confirmMock.mockReset();
+    check.mockReset().mockResolvedValue(true);
   });
 
-  it("closes single and multiple terminals immediately when confirmation is disabled", async () => {
+  it("only asks when enabled and the selection includes an active job", async () => {
     const view = {} as Window;
+    const ref = scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("thread"));
+    const close = (...ids: [string, ...string[]]) => confirmTerminalClose(ref, ids, view);
     settingsMock.confirmTerminalClose = false;
+    await expect(close("term-1")).resolves.toBe(true);
+    await expect(close("term-1", "term-2")).resolves.toBe(true);
+    expect(check).not.toHaveBeenCalled();
 
-    await expect(confirmTerminalClose(["Terminal 1"], view)).resolves.toBe(true);
-    await expect(confirmTerminalClose(["Terminal 1", "Terminal 2"], view)).resolves.toBe(true);
+    settingsMock.confirmTerminalClose = true;
+    check.mockResolvedValueOnce(false);
+    await expect(close("term-1")).resolves.toBe(true);
     expect(confirmMock).not.toHaveBeenCalled();
     expect(isTerminalCloseConfirmPending(view)).toBe(false);
 
-    settingsMock.confirmTerminalClose = true;
     confirmMock.mockResolvedValue(false);
-    await expect(confirmTerminalClose(["Terminal 1"], view)).resolves.toBe(false);
+    await expect(close("term-1", "term-2")).resolves.toBe(false);
     expect(confirmMock).toHaveBeenCalledOnce();
   });
 });

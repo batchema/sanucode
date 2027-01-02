@@ -133,7 +133,7 @@ function TerminalHeader(props: {
         Platform.OS === "android" && props.isEnvironmentReady
           ? [
               {
-                accessibilityLabel: gt`Close terminal`,
+                accessibilityLabel: gt`Delete terminal`,
                 icon: "trash",
                 // Tabler's trash is 18 units tall; the terminal glyph beside it is 16.
                 iconScale: 16 / 18,
@@ -774,21 +774,30 @@ function ThreadTerminal(props: {
     );
   };
 
-  const handleCloseTerminal = () => {
+  const handleCloseTerminal = async () => {
+    const { environmentId, id: threadId } = selectedThread;
+    const close = async () => {
+      if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
+      const result = await closeTerminal({
+        environmentId,
+        input: { threadId, terminalId, deleteHistory: true },
+      });
+      if (AsyncResult.isSuccess(result)) terminalExited();
+      else Dialog.alert(gt`Couldn't delete terminal`, gt`Check the connection and try again.`);
+    };
+    if (
+      !(await terminalEnvironment.shouldConfirmClose(appAtomRegistry, { environmentId, threadId }, [
+        terminalId,
+      ]))
+    ) {
+      return close();
+    }
     Dialog.confirm({
-      title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary, messages) }}"?`,
-      message: gt`This stops the running process and clears its history.`,
-      confirmText: gt`Confirm`,
+      title: gt`Delete this terminal?`,
+      message: gt`A process is still running in this terminal.`,
+      confirmText: gt`Delete`,
       destructive: true,
-      onConfirm: async () => {
-        if (!readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope)) return;
-        const result = await closeTerminal({
-          environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id, terminalId, deleteHistory: true },
-        });
-        if (AsyncResult.isSuccess(result)) terminalExited();
-        else Dialog.alert(gt`Couldn't close terminal`, gt`Check the connection and try again.`);
-      },
+      onConfirm: close,
     });
   };
 

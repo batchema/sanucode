@@ -5,7 +5,6 @@ import {
 } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
@@ -35,14 +34,11 @@ import { useStableCallback } from "./useStableCallback";
 
 /**
  * Closing releases preview and terminal sessions, and deletes a side chat that never ran.
- * Agent-driven browsers and terminal tabs require confirmation.
+ * Agent-driven browsers and terminals with active jobs require confirmation.
  */
-export function useRightPanelSurfaceClose(input: {
-  readonly threadRef: ScopedThreadRef | null;
-  readonly terminalLabelsById: ReadonlyMap<string, string>;
-}) {
+export function useRightPanelSurfaceClose(input: { readonly threadRef: ScopedThreadRef | null }) {
   const m = useMessages();
-  const { threadRef, terminalLabelsById } = input;
+  const { threadRef } = input;
   const view = useOwnerWindow();
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
   const deleteThread = useAtomCommand(threadEnvironment.delete, "side chat delete");
@@ -159,49 +155,23 @@ export function useRightPanelSurfaceClose(input: {
     }
     focusPanelTerminalAfterClose(threadRef, activeSurfaceId);
   };
-  const labelFor = (terminalId: string) =>
-    terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m);
   const closeSurfaces = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
     closeAfterAgentBrowserConfirmation(toClose, () => {
-      const labels = readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
-        ? toClose.flatMap((surface) =>
-            surface.kind === "terminal" ? surface.terminalIds.map(labelFor) : [],
-          )
+      const terminalIds = readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
+        ? toClose.flatMap((surface) => (surface.kind === "terminal" ? surface.terminalIds : []))
         : [];
-      const [first, ...rest] = labels;
-      if (first === undefined) {
+      if (terminalIds.length === 0) {
         finishClose(toClose);
         return;
       }
-      void confirmTerminalClose([first, ...rest], view).then((confirmed) => {
+      void confirmTerminalClose(threadRef, terminalIds, view).then((confirmed) => {
         if (confirmed) finishClose(toClose);
       });
     });
   };
 
-  const closeSurface = useStableCallback((surface: RightPanelSurface) => {
-    if (!threadRef) return;
-    if (surface.kind === "preview") {
-      closeSurfaces([surface]);
-      return;
-    }
-    if (
-      surface.kind !== "terminal" ||
-      !readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
-    ) {
-      finishClose([surface]);
-      return;
-    }
-    const otherLabels = surface.terminalIds
-      .filter((terminalId) => terminalId !== surface.activeTerminalId)
-      .map(labelFor);
-    void confirmTerminalClose([labelFor(surface.activeTerminalId), ...otherLabels], view).then(
-      (confirmed) => {
-        if (confirmed) finishClose([surface]);
-      },
-    );
-  });
+  const closeSurface = useStableCallback((surface: RightPanelSurface) => closeSurfaces([surface]));
   const closeOtherSurfaces = useStableCallback((surface: RightPanelSurface) =>
     closeSurfaces(surfaces.filter((entry) => entry.id !== surface.id)),
   );

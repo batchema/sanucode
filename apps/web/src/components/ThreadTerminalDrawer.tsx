@@ -1715,8 +1715,8 @@ function TerminalSidebarGroup({
           const terminalLabel = terminalLabelById.get(terminalId) ?? gt`Terminal`;
           const closeTerminalLabel =
             isActive && closeShortcutLabel
-              ? gt`Close ${{ terminal: terminalLabel }} (${{ shortcut: closeShortcutLabel }})`
-              : gt`Close ${{ terminal: terminalLabel }}`;
+              ? gt`Delete Terminal (${{ shortcut: closeShortcutLabel }})`
+              : gt`Delete Terminal`;
           return (
             <div
               key={terminalId}
@@ -1961,8 +1961,8 @@ export default function ThreadTerminalDrawer({
     ? gt`New Terminal (${{ shortcut: newShortcutLabel }})`
     : gt`New Terminal`;
   const closeTerminalActionLabel = closeShortcutLabel
-    ? gt`Close Terminal (${{ shortcut: closeShortcutLabel }})`
-    : gt`Close Terminal`;
+    ? gt`Delete Terminal (${{ shortcut: closeShortcutLabel }})`
+    : gt`Delete Terminal`;
   const hideTerminalButton = onHideTerminal && (
     <TerminalActionButton
       className={
@@ -1994,8 +1994,7 @@ export default function ThreadTerminalDrawer({
   };
   const confirmCloseTerminal = (terminalId: string) => {
     if (!canOperateTerminal) return;
-    const label = terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, messages);
-    void confirmTerminalClose([label], view).then((confirmed) => {
+    void confirmTerminalClose(threadRef, [terminalId], view).then((confirmed) => {
       if (confirmed && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
         onCloseTerminal(terminalId, threadRef);
       }

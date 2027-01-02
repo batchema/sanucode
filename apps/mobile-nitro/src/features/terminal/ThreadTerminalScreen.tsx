@@ -527,19 +527,26 @@ function ThreadTerminal(props: {
   };
 
   const closeTerminal = async () => {
-    const confirmed = await confirm({
-      title: m(msg`Close terminal "${{ label: terminalLabel }}"?`),
-      message: m(msg("This stops the running process and clears its history.")),
-      confirmText: m(msg("Confirm")),
-      destructive: true,
-    });
+    const needsConfirmation = await terminalEnvironment.shouldConfirmClose(
+      appAtomRegistry,
+      { environmentId, threadId },
+      [terminalId],
+    );
+    const confirmed =
+      !needsConfirmation ||
+      (await confirm({
+        title: m(msg("Delete this terminal?")),
+        message: m(msg("A process is still running in this terminal.")),
+        confirmText: m(msg("Delete")),
+        destructive: true,
+      }));
     if (!confirmed || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
     const result = await runAtomCommand(appAtomRegistry, terminalEnvironment.close, {
       environmentId,
       input: { threadId, terminalId, deleteHistory: true },
     });
     if (result._tag === "Success") terminalExited();
-    else alert(m(msg("Couldn't close terminal")), m(msg("Check the connection and try again.")));
+    else alert(m(msg("Couldn't delete terminal")), m(msg("Check the connection and try again.")));
   };
 
   const setFontSize = (direction: -1 | 1) =>
@@ -643,7 +650,7 @@ function ThreadTerminal(props: {
         },
         {
           id: "terminal-close",
-          title: m(msg("Close terminal")),
+          title: m(msg("Delete terminal")),
           icon: "trash",
           destructive: true,
           disabled: !canOperate,

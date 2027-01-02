@@ -676,7 +676,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Archive confirmation`]
       : []),
     ...(settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose
-      ? [gt`Terminal close confirmation`]
+      ? [gt`Terminal deletion confirmation`]
       : []),
     ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
       ? [gt`Delete confirmation`]
@@ -1180,11 +1180,11 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("terminal-close-confirmation")}
-          description={<T>Ask before closing terminals and stopping their running processes.</T>}
+          description={<T>Ask before deleting a terminal with a running process.</T>}
           resetAction={
             settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose ? (
               <SettingResetButton
-                ariaLabel={gt`Reset terminal close confirmation to default`}
+                ariaLabel={gt`Reset terminal deletion confirmation to default`}
                 onClick={() =>
                   updateSettings({
                     confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
@@ -1199,7 +1199,7 @@ export function GeneralSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ confirmTerminalClose: Boolean(checked) })
               }
-              aria-label={gt`Confirm terminal closing`}
+              aria-label={gt`Confirm terminal deletion`}
             />
           }
         />

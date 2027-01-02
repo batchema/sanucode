@@ -154,7 +154,6 @@ export function WorkDesk({ workspace, project, session, worktreePath, initialCha
   const terminalLabels = terminalSessionLabels(terminal.knownSessions, messages);
   const { closeSurface } = useRightPanelSurfaceClose({
     threadRef: session,
-    terminalLabelsById: terminalLabels,
   });
   const layout = reconcileLayout(
     saved,
@@ -566,12 +565,8 @@ export function WorkDesk({ workspace, project, session, worktreePath, initialCha
             onNewTerminal: () => addTerminal(g.id),
             onActiveTerminalChange: (id) => panelStore().activateTerminal(session, g.active, id),
             onCloseTerminal: (id) => {
-              if (surface?.kind === "terminal" && surface.terminalIds.length === 1)
-                closeSurface(surface);
-              else {
-                panelStore().closeTerminal(session, g.active, id);
-                terminal.closeTerminalSession(id, session);
-              }
+              panelStore().closeTerminal(session, g.active, id);
+              terminal.closeTerminalSession(id, session);
             },
           }}
           pullRequest={{
