@@ -58,7 +58,7 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+- Show or record tabs only on request. Don't replay prior preview calls. Use web fetch or search for public pages. For requested browser work, use preview tools only.`,
 ];
 
 export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
@@ -72,7 +72,11 @@ export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## ${APP_NAME} browser
 
-When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+Use \`preview_*\` for browser work. Start with \`preview_status\`.
+- When checking local edits on your own, open a fresh background tab with \`preview_open(open=false, reuseExistingTab=false)\`. Use only its \`tabId\`.
+- For requested checks, reuse the named or available tab. Otherwise call \`preview_open\`. Prefer snapshot locators.
+- Close your tabs with \`t3_preview_close\` before replying unless the user asked for them or is using them.
+- Run project tests normally. Switch browsers only if asked, tools are missing or can't do the job, or two calls fail on one step. Quote errors before switching.
 `;
 
 const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
