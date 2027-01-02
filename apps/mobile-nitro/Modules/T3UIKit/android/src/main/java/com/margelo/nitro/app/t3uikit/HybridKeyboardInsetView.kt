@@ -73,6 +73,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       requestLayout()
     }
 
+  private val imeAnimations = mutableSetOf<WindowInsetsAnimationCompat>()
   private var imeWindowPx = 0
   private var navWindowPx = 0
   // How far the riding children currently lift for the keyboard.
@@ -102,19 +103,37 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
 
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-      updateIme(insets)
+      if (imeAnimations.isEmpty()) {
+        updateIme(insets)
+      } else if (onAvailableHeightChange != null) {
+        // Android sends the destination before the first frame. Shrink the card up front,
+        // but wait until the keyboard has receded before giving that space back.
+        val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+        reportAvailableHeight(max(imeBottomPx, keyboardLiftPx(ime, nav)))
+      }
       insets
     }
 
     ViewCompat.setWindowInsetsAnimationCallback(
       this,
       object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+        override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+          if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) imeAnimations.add(animation)
+        }
+
         override fun onProgress(
           insets: WindowInsetsCompat,
           runningAnimations: MutableList<WindowInsetsAnimationCompat>,
         ): WindowInsetsCompat {
           updateIme(insets)
           return insets
+        }
+
+        override fun onEnd(animation: WindowInsetsAnimationCompat) {
+          if (!imeAnimations.remove(animation) || imeAnimations.isNotEmpty()) return
+          ViewCompat.getRootWindowInsets(this@KeyboardInsetHostView)?.let { updateIme(it) }
+          reportAvailableHeight(imeBottomPx)
         }
       },
     )
@@ -181,8 +200,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   // The riding children lift together just far enough to keep the lowest 8 dp above the keyboard.
   // Resting at the navigation inset plus 8 dp that is the keyboard's overlap past the navigation
   // bar; a composer resting lower, beside an expanded split's sidebar tab bar, travels further.
-  private fun keyboardLiftPx(): Int {
-    if (imeWindowPx <= navWindowPx) return 0
+  private fun keyboardLiftPx(ime: Int, nav: Int): Int {
+    if (ime <= nav) return 0
     var lowestGap = -1
     for (i in 0 until childCount) {
       val child = getChildAt(i)
@@ -190,11 +209,11 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       val gap = height - child.bottom
       if (lowestGap < 0 || gap < lowestGap) lowestGap = gap
     }
-    if (lowestGap < 0) return imeWindowPx - navWindowPx
+    if (lowestGap < 0) return ime - nav
     val location = IntArray(2)
     getLocationInWindow(location)
     val belowView = (rootView.height - location[1] - height).coerceAtLeast(0)
-    return (imeWindowPx - belowView - lowestGap + (8 * density).roundToInt()).coerceAtLeast(0)
+    return (ime - belowView - lowestGap + (8 * density).roundToInt()).coerceAtLeast(0)
   }
 
   private fun findEndAnchoredList(root: ViewGroup): EndAnchoredList? {
@@ -241,17 +260,20 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     return maxOverlay
   }
 
+  private fun reportAvailableHeight(lift: Int) {
+    val listener = onAvailableHeightChange ?: return
+    if (height <= 0) return
+    val available = (height - lift).coerceAtLeast(0)
+    if (available == lastAvailableHeight) return
+    lastAvailableHeight = available
+    listener.callAndForget(available / density.toDouble())
+  }
+
   private fun applyInsetsToChildren() {
     syncBoundList()
     val overlayHeight = computeComposerOverlayHeightPx()
-    imeBottomPx = keyboardLiftPx()
-    if (onAvailableHeightChange != null && height > 0) {
-      val available = (height - imeBottomPx).coerceAtLeast(0)
-      if (available != lastAvailableHeight) {
-        lastAvailableHeight = available
-        onAvailableHeightChange?.callAndForget(available / density.toDouble())
-      }
-    }
+    imeBottomPx = keyboardLiftPx(imeWindowPx, navWindowPx)
+    if (imeAnimations.isEmpty()) reportAvailableHeight(imeBottomPx)
     val translation = -imeBottomPx.toFloat()
 
     var coveredPx = 0
@@ -290,6 +312,11 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     if (indexOfChild(scrollToEndButton) != childCount - 1) {
       scrollToEndButton.bringToFront()
     }
+  }
+
+  override fun onDetachedFromWindow() {
+    imeAnimations.clear()
+    super.onDetachedFromWindow()
   }
 
   override fun onAttachedToWindow() {
