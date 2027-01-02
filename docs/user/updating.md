@@ -9,7 +9,8 @@ On a machine that is always on (up about 22 hours a day for two of the last thre
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
 - Hover to preview what will update; click while running to view per-machine progress or retry failures.
-- All eligible machines start selected. Clear a machine to leave its app, server, and providers alone for this run. To stagger restarts, update one machine at a time.
+- Click **Update** beside a machine to update only that machine and its providers, even if other machines are checked.
+- To update several machines together, use the checkboxes and the button at the bottom. All eligible machines start selected.
 - The confirmation shows which machines are skipped (offline or manual-only) and how many active threads on selected machines will be interrupted or can resume.
 - Choose **Later** on the desktop restart countdown to restart when ready.
 

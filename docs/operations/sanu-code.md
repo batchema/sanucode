@@ -42,9 +42,10 @@ Rust and the Xcode Command Line Tools. Installing needs `tmux` (`brew install tm
 ### Update connected machines
 
 When **Update** appears in the sidebar, open it to review the machines and the commit on
-`main`. All eligible machines start selected. Clear any you want to leave running, then
-confirm. To stagger restarts, update one machine and reopen **Update** for the others.
-Only selected machines receive provider updates as part of this run.
+`main`. To stagger restarts, click **Update** beside one machine. This updates only that
+machine and its providers, regardless of the checkboxes. Reopen **Update** for the others.
+To update several machines together, use the checkboxes and the button at the bottom.
+All eligible machines start selected.
 
 Selected servers restart automatically. If you include the Mac app from that Mac, it asks when to
 restart once the build is ready. Choose **Later** to keep working and reopen the prompt

@@ -131,31 +131,34 @@ export function useUpdateEverything(
     providerMachines: channelSwitch ? [] : providerUpdates.machines,
     skipped,
   };
-  const selected = selectUpdateTargets(plan, selection);
-  const servers = channelSwitch ? availableServers : selected.servers;
-  const { providerMachines } = selected;
+  const preview = selectUpdateTargets(plan, selection);
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,
   });
 
-  const view = describeUpdateEverything(plan, resolve, selected);
+  const view = describeUpdateEverything(plan, resolve, preview);
 
   return {
     hasUpdates: availableServers.length > 0 || plan.providerMachines.length > 0,
     machines,
     ...view,
-    updatesLocal: selected.localVersion !== null,
+    updatesLocal: preview.localVersion !== null,
     restarts,
     run: async ({
+      selection: confirmed,
       downloadLocal,
       resolveInstallVersion,
       installLocal,
     }: {
+      selection?: UpdateSelection;
       downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
       resolveInstallVersion?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
       installLocal?: (reportError: ReportLocalUpdateError, version: string) => Promise<boolean>;
     }) => {
+      const selected = confirmed ? selectUpdateTargets(plan, confirmed) : preview;
+      const servers = channelSwitch ? availableServers : selected.servers;
+      const { providerMachines } = selected;
       const localFailures: Array<string> = [];
       const reportLocalError: ReportLocalUpdateError = (title, description) => {
         localFailures.push(`${title}: ${description}`);

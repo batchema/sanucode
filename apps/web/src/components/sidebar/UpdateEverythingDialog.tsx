@@ -56,7 +56,7 @@ interface UpdateEverythingDialogProps {
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
-  readonly onConfirm: () => void;
+  readonly onConfirm: (selection: UpdateSelection) => void;
   /** Overrides the "Update N machines?" title, for an update-track switch. */
   readonly title?: string;
   readonly confirmLabel?: string;
@@ -138,6 +138,19 @@ function UpdateEverythingDialogContent({
     else groups.set(key, [row]);
   }
   const selectable = onSelectionChange && (groups.size > 1 || selection !== null);
+  const updateLabel = gt({ context: "verb, confirms the update" })`Update`;
+  const batchLabel =
+    !selectable || chosen.size === 0
+      ? updateLabel
+      : chosen.size === groups.size
+        ? gt`Update all`
+        : gt`${plural(
+            { count: chosen.size },
+            {
+              one: part`Update ${{ count: chosen.size }} machine`,
+              other: part`Update ${{ count: chosen.size }} machines`,
+            },
+          )}`;
   const selectedRestarts = restarts.filter((machine) => selectedIds.has(machine.environmentId));
   const stopped = useAtomValue(
     runningThreadCountAtom(
@@ -244,10 +257,10 @@ function UpdateEverythingDialogContent({
                     const checked = chosen.has(id);
                     const Row = selectable ? "label" : "div";
                     return (
-                      <li key={id ?? "this-app"}>
+                      <li key={id ?? "this-app"} className="flex items-center pe-3">
                         <Row
                           className={cn(
-                            "flex items-center gap-3 px-3 py-2.5 text-sm",
+                            "flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-sm",
                             selectable && "cursor-pointer hover:bg-muted/60",
                             !checked && "text-muted-foreground",
                           )}
@@ -276,6 +289,17 @@ function UpdateEverythingDialogContent({
                             ))}
                           </span>
                         </Row>
+                        {selectable ? (
+                          <Button
+                            size="compact"
+                            variant="outline"
+                            aria-label={gt`Update ${{ name: machines.map((row) => row.label).join(", ") }}`}
+                            disabled={disabledReason !== null || busy}
+                            onClick={() => onConfirm(new Set([id]))}
+                          >
+                            {updateLabel}
+                          </Button>
+                        ) : null}
                       </li>
                     );
                   })}
@@ -359,9 +383,9 @@ function UpdateEverythingDialogContent({
         </AlertDialogClose>
         <Button
           disabled={disabledReason !== null || busy || (title === undefined && chosen.size === 0)}
-          onClick={onConfirm}
+          onClick={() => onConfirm(chosen)}
         >
-          {confirmLabel ?? gt({ context: "verb, confirms the update" })`Update`}
+          {confirmLabel ?? batchLabel}
         </Button>
       </AlertDialogFooter>
     </>
@@ -379,7 +403,7 @@ function MachineDetails({
 }) {
   const m = useMessages();
   return (
-    <span className="flex items-center gap-2">
+    <span className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
       <span className="min-w-0 flex-1">
         <span className="flex font-medium">
           <span className="sr-only">{row.label}</span>
